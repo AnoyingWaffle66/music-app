@@ -1,0 +1,400 @@
+
+# Repository Architecture
+
+This document describes the purpose of each directory and the responsibilities assigned to its contents.
+
+## Repository Structure
+
+```text
+music-app/
+├── apps/
+│   ├── desktop/
+│   ├── mobile/
+│   └── server/
+│
+├── packages/
+│   ├── shared-types/
+│   ├── core/
+│   ├── shuffle/
+│   ├── queue/
+│   ├── library/
+│   └── api-client/
+│
+├── workers/
+│   └── media-processor/
+│
+├── infrastructure/
+│   ├── docker/
+│   └── database/
+│
+├── docs/
+│
+├── package.json
+├── pnpm-workspace.yaml
+├── turbo.json
+├── tsconfig.base.json
+├── .gitignore
+└── .npmrc
+```
+
+## 1. Applications — `apps/`
+
+Contains the applications and services that run as separate processes or user-facing programs.
+
+### `apps/desktop/`
+
+**Technology:** Tauri 2, React, TypeScript, Rust.
+
+Contains the desktop music player for Windows, Linux, and macOS.
+
+Responsibilities:
+
+- Desktop user interface.
+- Local music playback.
+- Local music directory selection and scanning.
+- Track, album, artist, and playlist browsing.
+- Playback controls and queue interaction.
+- Local settings and cached library data.
+- Communication with the self-hosted server.
+- Offline music downloads.
+- Desktop operating-system integration.
+
+React and TypeScript implement the interface and application logic. Rust provides access to native desktop functionality. Audio playback is implemented behind the shared playback interface defined in `packages/core/`.
+
+### `apps/mobile/`
+
+**Technology:** React Native, Expo, TypeScript.
+
+Contains the mobile music player for Android and iOS.
+
+Responsibilities:
+
+- Mobile user interface.
+- Local and server-based music playback.
+- Track, album, artist, and playlist browsing.
+- Playback controls and queue interaction.
+- Offline music downloads and local caching.
+- Local settings and cached library data.
+- Communication with the self-hosted server.
+- Mobile operating-system integration, including background playback.
+
+Mobile-specific audio, filesystem, notification, and background execution code belongs in this application or its native platform modules.
+
+### `apps/server/`
+
+**Technology:** Node.js, Fastify, TypeScript.
+
+Contains the HTTP API and server-side application logic.
+
+Responsibilities:
+
+- HTTP API endpoints.
+- User authentication and authorization.
+- Server-side music library metadata.
+- Playlist and favorite storage.
+- Device and library synchronization.
+- Playback progress and listening history.
+- Access to music files stored on the server.
+- Database access.
+- Coordination of server-side media processing.
+
+The server stores music metadata and application data in PostgreSQL. Audio files are stored in the server's filesystem or another file/object storage location, not as database blobs.
+
+---
+
+## 2. Shared Packages — `packages/`
+
+Contains reusable TypeScript modules shared by the desktop application, mobile application, and server.
+
+Packages contain application logic, data definitions, and interfaces. They do not contain application screens or platform-specific user-interface code.
+
+### `packages/shared-types/`
+
+Contains shared TypeScript data structures and type definitions.
+
+Examples:
+
+- `Track`
+- `Album`
+- `Artist`
+- `Playlist`
+- `User`
+- `PlaybackProgress`
+- API request and response types
+
+These definitions establish consistent data structures across applications and services.
+
+### `packages/core/`
+
+Contains platform-independent music-player logic and interfaces.
+
+Responsibilities:
+
+- Playback controller interface.
+- Player state and status definitions.
+- Playback events.
+- Volume and repeat-mode definitions.
+- Common playback abstractions.
+
+The desktop and mobile applications provide platform-specific implementations of the playback interfaces.
+
+### `packages/shuffle/`
+
+Contains shuffle algorithms and shuffle-state management.
+
+Responsibilities:
+
+- Track randomization.
+- Shuffle sequence generation.
+- Shuffle history.
+- Avoiding immediate track repetition.
+- Rebuilding a shuffled sequence.
+
+### `packages/queue/`
+
+Contains playback queue management.
+
+Responsibilities:
+
+- Adding and removing tracks.
+- Reordering queued tracks.
+- Selecting the next and previous track.
+- Queue history.
+- Repeat modes.
+- Integration with shuffle behavior.
+
+The queue represents playback order. It does not modify the underlying order of tracks in a playlist or library.
+
+### `packages/library/`
+
+Contains platform-independent music library operations and data management.
+
+Responsibilities:
+
+- Track, album, and artist organization.
+- Playlist management.
+- Favorites.
+- Library filtering and sorting.
+- Library search.
+- Library-level operations on music metadata.
+
+Filesystem scanning and platform-specific file access are handled by the applications or media-processing components, not by this package.
+
+### `packages/api-client/`
+
+Contains the client used by applications to communicate with `apps/server`.
+
+Responsibilities:
+
+- HTTP request handling.
+- API endpoint methods.
+- Authentication headers and session handling.
+- Request and response validation.
+- API error handling.
+- Serialization and deserialization.
+
+The desktop and mobile applications use this package instead of maintaining separate implementations of the server API.
+
+---
+
+## 3. Background Processing — `workers/`
+
+Contains background processing components that perform work outside the main application request and UI flows.
+
+### `workers/media-processor/`
+
+Contains music-file analysis and metadata extraction functionality.
+
+Responsibilities:
+
+- Reading ID3 and other audio metadata tags.
+- Extracting track, album, artist, and genre information.
+- Reading audio duration, bitrate, and sample rate.
+- Extracting embedded album artwork.
+- Detecting supported audio formats.
+- Transcoding or converting audio when required.
+
+The processor can be invoked by a desktop library scanner or by server-side background jobs. It does not own the music library database or the user interface.
+
+---
+
+## 4. Infrastructure — `infrastructure/`
+
+Contains configuration and supporting files used to run and maintain the project's services.
+
+### `infrastructure/docker/`
+
+Contains container and service deployment configuration.
+
+Examples:
+
+- Dockerfiles.
+- Docker Compose files.
+- Development service definitions.
+- Production container configuration.
+
+### `infrastructure/database/`
+
+Contains database-specific resources.
+
+Examples:
+
+- SQL initialization scripts.
+- Database migrations, if maintained outside `apps/server/`.
+- Seed data.
+- Database maintenance scripts.
+- Database schema documentation.
+
+The server uses PostgreSQL for shared application data. Desktop and mobile applications can use SQLite for local data and caching.
+
+---
+
+## 5. Documentation — `docs/`
+
+Contains project documentation.
+
+Examples:
+
+- Architecture documentation.
+- API documentation.
+- Database schema documentation.
+- Development environment instructions.
+- Deployment instructions.
+- Data model descriptions.
+
+---
+
+## 6. Root Configuration Files
+
+| File | Responsibility |
+|---|---|
+| `package.json` | Root scripts and development dependencies. |
+| `pnpm-workspace.yaml` | Declares the directories included in the pnpm workspace. |
+| `turbo.json` | Defines task pipelines and caching behavior for Turborepo. |
+| `tsconfig.base.json` | Shared TypeScript compiler configuration. |
+| `.gitignore` | Lists generated files and directories excluded from Git. |
+| `.npmrc` | Configures pnpm and package installation behavior. |
+
+---
+
+## 7. Application Architecture
+
+The following diagram illustrates the relationship between applications, shared packages, the backend, and storage.
+
+```mermaid
+flowchart TB
+    subgraph Clients["User-Facing Applications"]
+        Desktop["Desktop App<br/>Tauri + React"]
+        Mobile["Mobile App<br/>React Native + Expo"]
+    end
+
+    subgraph Shared["Shared TypeScript Packages"]
+        Types["shared-types"]
+        Core["core"]
+        Queue["queue"]
+        Shuffle["shuffle"]
+        Library["library"]
+        API["api-client"]
+    end
+
+    Server["Backend API<br/>Fastify"]
+
+    subgraph Storage["Server Storage"]
+        DB[("PostgreSQL<br/>Metadata and Application Data")]
+        Files[("Music Files<br/>Filesystem or Object Storage")]
+    end
+
+    Processor["Media Processor"]
+
+    Desktop --> Core
+    Desktop --> Queue
+    Desktop --> Library
+    Desktop --> API
+
+    Mobile --> Core
+    Mobile --> Queue
+    Mobile --> Library
+    Mobile --> API
+
+    Queue --> Shuffle
+
+    Core --> Types
+    Queue --> Types
+    Library --> Types
+    API --> Types
+
+    API <-->|HTTP| Server
+
+    Server --> DB
+    Server --> Files
+    Server --> Processor
+
+    Processor --> Files
+    Processor --> DB
+```
+
+## 8. Local Playback and Server Playback
+
+The server is optional for local playback. A desktop or mobile client can play music available on its own device without connecting to a server.
+
+```mermaid
+flowchart TD
+    User["User Selects a Track"]
+    Client["Desktop or Mobile Application"]
+    Local{"Track Stored Locally?"}
+
+    LocalPlayer["Local Playback Implementation"]
+
+    ServerCheck{"Server Configured?"}
+    Request["Request Track from Server"]
+    Server["Self-Hosted Server"]
+    Storage[("Server Music Storage")]
+
+    Output["Audio Output"]
+    Unavailable["Track Unavailable Offline"]
+
+    User --> Client
+    Client --> Local
+
+    Local -->|Yes| LocalPlayer
+    Local -->|No| ServerCheck
+
+    ServerCheck -->|Yes| Request
+    ServerCheck -->|No| Unavailable
+
+    Request --> Server
+    Server --> Storage
+    Storage --> Server
+    Server --> Request
+    Request --> Output
+
+    LocalPlayer --> Output
+```
+
+## 9. Data Storage Responsibilities
+
+| Data | Primary Storage |
+|---|---|
+| Server users and authentication data | PostgreSQL |
+| Server library metadata | PostgreSQL |
+| Server playlists and favorites | PostgreSQL |
+| Server playback progress and listening history | PostgreSQL |
+| Actual server music files | Filesystem or object storage |
+| Desktop cached library data | Local storage, such as SQLite |
+| Mobile cached library data | Local storage, such as SQLite |
+| Offline music downloads | Device filesystem |
+| Application preferences | Platform-appropriate local storage |
+
+---
+
+## 10. Dependency Boundaries
+
+- `apps/` contains application-specific code and user interfaces.
+- `packages/` contains reusable, platform-independent TypeScript logic and types.
+- `workers/` contains background processing code.
+- `infrastructure/` contains deployment and database support configuration.
+- `docs/` contains project documentation.
+- Platform-specific audio and filesystem implementations remain in the relevant application.
+- Shared packages communicate through defined types and interfaces rather than importing application code.
+- Audio files are stored separately from PostgreSQL metadata.
+- Device-specific filesystem paths are not used as cross-device track identifiers.
