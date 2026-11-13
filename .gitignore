@@ -17,3 +17,5 @@ target/
 *.sqlite3
 media/
 storage/
+
+.vscode/
