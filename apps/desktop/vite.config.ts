@@ -1,7 +1,15 @@
 ﻿import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+
 export default defineConfig({
-  plugins: [react()],
-  clearScreen: false,
-  server: { host: "localhost", port: 1420, strictPort: true }
+    plugins: [react()],
+    clearScreen: false,
+    resolve: {
+        dedupe: ["react", "react-dom"],
+    },
+    server: {
+        host: "localhost",
+        port: 1420,
+        strictPort: true,
+    },
 });

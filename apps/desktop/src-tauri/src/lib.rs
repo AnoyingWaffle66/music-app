@@ -1,38 +1,34 @@
+
 mod audio;
 
 use audio::player::AudioPlayer;
-use std::sync::Mutex;
+use tauri::State;
 
 #[tauri::command]
-fn pause_track(
-    player: tauri::State<'_, Mutex<AudioPlayer>>,
+fn play_file(
+    path: String,
+    player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
-    let player = player.lock()
-        .map_err(|e| e.to_string())?;
-
-    player.pause();
-
-    Ok(())
+    player.play(path)
 }
 
 #[tauri::command]
-fn play_track(
-    path: String,
-    player: tauri::State<'_, std::sync::Mutex<AudioPlayer>>,
-) -> Result <(), String> {
-    player.lock()
-        .map_err(|e| e.to_string())?
-        .play(path)
+fn pause_file(
+    player: State<'_, AudioPlayer>,
+) -> Result<(), String> {
+    player.pause()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .manage(Mutex::new(
-            AudioPlayer::new().expect("Failed to initialize audio player")
-        ))
+        .manage(
+            AudioPlayer::new()
+                .expect("Failed to initialize audio output")
+        )
         .invoke_handler(tauri::generate_handler![
-            pause_track
+            play_file,
+            pause_file
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");

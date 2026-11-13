@@ -1,64 +1,115 @@
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+
+use rodio::{Decoder, OutputStream, Sink};
 use std::fs::File;
 use std::io::BufReader;
+use std::sync::mpsc::{self, Sender, SyncSender};
+use std::thread;
+
+enum AudioCommand {
+    Play {
+        path: String,
+        reply: SyncSender<Result<(), String>>,
+    },
+    Pause {
+        reply: SyncSender<Result<(), String>>,
+    },
+}
 
 pub struct AudioPlayer {
-    _stream: OutputStream,
-    stream_handle: OutputStreamHandle,
-    sink: Option<Sink>,
+    sender: Sender<AudioCommand>,
 }
 
 impl AudioPlayer {
     pub fn new() -> Result<Self, String> {
-        let (stream, stream_handle) =
-            OutputStream::try_default()
-                .map_err(|e| e.to_string())?;
+        let (sender, receiver) = mpsc::channel();
+        let (init_sender, init_receiver) = mpsc::sync_channel(1);
 
-        Ok(Self {
-            _stream: stream,
-            stream_handle,
-            sink: None,
-        })
+        thread::spawn(move || {
+            let (stream, stream_handle) = match OutputStream::try_default() {
+                Ok(output) => output,
+                Err(error) => {
+                    let _ = init_sender.send(Err(error.to_string()));
+                    return;
+                }
+            };
+
+            // Keep the output stream alive for the lifetime of this thread.
+            let _stream = stream;
+
+            let _ = init_sender.send(Ok(()));
+
+            let mut sink: Option<Sink> = None;
+
+            while let Ok(command) = receiver.recv() {
+                match command {
+                    AudioCommand::Play { path, reply } => {
+                        let result = (|| {
+                            let file = File::open(path)
+                                .map_err(|e| e.to_string())?;
+
+                            let source = Decoder::new(BufReader::new(file))
+                                .map_err(|e| e.to_string())?;
+
+                            let new_sink = Sink::try_new(&stream_handle)
+                                .map_err(|e| e.to_string())?;
+
+                            if let Some(old_sink) = sink.take() {
+                                old_sink.stop();
+                            }
+
+                            new_sink.append(source);
+                            sink = Some(new_sink);
+
+                            Ok(())
+                        })();
+
+                        let _ = reply.send(result);
+                    }
+
+                    AudioCommand::Pause { reply } => {
+                        if let Some(current_sink) = &sink {
+                            current_sink.pause();
+                        }
+
+                        let _ = reply.send(Ok(()));
+                    }
+                }
+            }
+        });
+
+        init_receiver
+            .recv()
+            .map_err(|e| e.to_string())??;
+
+        Ok(Self { sender })
     }
 
-    pub fn play(&mut self, path: String) -> Result<(), String> {
-        let file = File::open(path)
+    pub fn play(&self, path: String) -> Result<(), String> {
+        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
+
+        self.sender
+            .send(AudioCommand::Play {
+                path,
+                reply: reply_sender,
+            })
             .map_err(|e| e.to_string())?;
 
-        let source = Decoder::new(BufReader::new(file))
+        reply_receiver
+            .recv()
+            .map_err(|e| e.to_string())?
+    }
+
+    pub fn pause(&self) -> Result<(), String> {
+        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
+
+        self.sender
+            .send(AudioCommand::Pause {
+                reply: reply_sender,
+            })
             .map_err(|e| e.to_string())?;
 
-        let sink = Sink::try_new(&self.stream_handle)
-            .map_err(|e| e.to_string())?;
-
-        sink.append(source);
-
-        self.sink = Some(sink);
-
-        Ok(())
-    }
-
-    pub fn pause(&self) {
-        if let Some(sink) = &self.sink {
-            sink.pause();
-        }
-    }
-
-    pub fn resume(&self) {
-        if let Some(sink) = &self.sink {
-            sink.play();
-        }
-    }
-
-    pub fn stop(&mut self) {
-        if let Some(sink) = self.sink.take() {
-            sink.stop();
-        }
-    }
-
-    pub fn set_volume(&self, volume: f32) {
-        if let Some(sink) = &self.sink {
-            sink.set_volume(volume.clamp(0.0, 1.0));
-        }
+        reply_receiver
+            .recv()
+            .map_err(|e| e.to_string())?
     }
 }

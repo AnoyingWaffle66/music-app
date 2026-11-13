@@ -1,3 +1,3 @@
 ﻿fn main() {
-    music_player_lib::run();
+    music_player::run();
 }
