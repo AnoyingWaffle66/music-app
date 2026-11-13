@@ -17,5 +17,8 @@
     "prettier": "^3.10.1",
     "turbo": "^2.11.11",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "rc-slider": "^11.1.9"
   }
 }

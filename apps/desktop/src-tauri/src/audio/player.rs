@@ -13,17 +13,22 @@ enum AudioCommand {
     Pause {
         reply: SyncSender<Result<(), String>>,
     },
+    VolumeSet {
+        volume: f32,
+        reply: SyncSender<Result<(), String>>,
+    }
 }
 
 pub struct AudioPlayer {
     sender: Sender<AudioCommand>,
+    // volume: f32,
 }
 
 impl AudioPlayer {
     pub fn new() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
         let (init_sender, init_receiver) = mpsc::sync_channel(1);
-
+        
         thread::spawn(move || {
             let (stream, stream_handle) = match OutputStream::try_default() {
                 Ok(output) => output,
@@ -32,13 +37,14 @@ impl AudioPlayer {
                     return;
                 }
             };
-
+            
             // Keep the output stream alive for the lifetime of this thread.
             let _stream = stream;
-
+            
             let _ = init_sender.send(Ok(()));
-
+            
             let mut sink: Option<Sink> = None;
+            let mut volume = 1.0f32;
 
             while let Ok(command) = receiver.recv() {
                 match command {
@@ -52,6 +58,8 @@ impl AudioPlayer {
 
                             let new_sink = Sink::try_new(&stream_handle)
                                 .map_err(|e| e.to_string())?;
+
+                            new_sink.set_volume(volume);
 
                             if let Some(old_sink) = sink.take() {
                                 old_sink.stop();
@@ -69,6 +77,16 @@ impl AudioPlayer {
                     AudioCommand::Pause { reply } => {
                         if let Some(current_sink) = &sink {
                             current_sink.pause();
+                        }
+
+                        let _ = reply.send(Ok(()));
+                    }
+
+                    AudioCommand::VolumeSet { reply, volume: new_volume} => {
+                        volume = new_volume.clamp(0.0, 1.0);
+
+                        if let Some(current_sink) = &sink {
+                            current_sink.set_volume(volume.clamp(0.0, 1.0));
                         }
 
                         let _ = reply.send(Ok(()));
@@ -106,6 +124,20 @@ impl AudioPlayer {
             .send(AudioCommand::Pause {
                 reply: reply_sender,
             })
+            .map_err(|e| e.to_string())?;
+
+        reply_receiver
+            .recv()
+            .map_err(|e| e.to_string())?
+    }
+
+    pub fn set_volume(&self, volume: f32) -> Result<(), String> {
+        let volume = volume.clamp(0.0, 1.0);
+
+        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
+        
+        self.sender
+            .send(AudioCommand::VolumeSet { volume: volume, reply: reply_sender })
             .map_err(|e| e.to_string())?;
 
         reply_receiver
