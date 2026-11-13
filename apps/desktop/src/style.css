@@ -1,0 +1,4 @@
+﻿:root { font-family: Inter, system-ui, sans-serif; color: #f5f5f5; background: #151515; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+.app { padding: 3rem; }

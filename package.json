@@ -1,0 +1,21 @@
+{
+  "name": "self-hosted-music-player",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "turbo run dev --parallel",
+    "dev:desktop": "pnpm --filter @music/desktop tauri dev",
+    "dev:mobile": "pnpm --filter @music/mobile start",
+    "dev:server": "pnpm --filter @music/server dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.11",
+    "typescript": "^7.0.2"
+  }
+}
