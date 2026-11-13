@@ -27,6 +27,13 @@ fn set_volume(
     player.set_volume(volume)
 }
 
+#[tauri::command]
+fn resume_file(
+    player: State<'_, AudioPlayer>,
+) -> Result<(), String> {
+    player.resume()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -37,7 +44,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             play_file,
             pause_file,
-            set_volume
+            set_volume,
+            resume_file
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");

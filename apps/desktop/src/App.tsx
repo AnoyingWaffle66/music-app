@@ -1,13 +1,16 @@
 ﻿import { useEffect, useState } from "react";
 import Slider from "rc-slider";
 import { invoke } from "@tauri-apps/api/core";
+import { PlaybackState } from "./enums/PlaybackState";
 import "./App.css";
 import "rc-slider/assets/index.css";
+import { PlaybackButton } from "./playback-button/PlaybackButton";
 
 function App() {
     const [filePath, setFilePath] = useState("");
     const [status, setStatus] = useState("Ready");
     const [volumeValue, setVolumeValue] = useState(1.0);
+    const [playbackState, setPlayBackState] = useState(PlaybackState.STOPPED);
 
     async function playFile() {
         try {
@@ -16,7 +19,9 @@ function App() {
             });
 
             setStatus("Playing");
+            setPlayBackState(PlaybackState.PLAYING);
         } catch (error) {
+            console.error(String(error))
             setStatus(`Error: ${String(error)}`);
         }
     }
@@ -26,10 +31,25 @@ function App() {
             await invoke("pause_file");
 
             setStatus("Paused");
+            setPlayBackState(PlaybackState.PAUSED);
         } catch (error) {
+            console.error(String(error))
             setStatus(`Error: ${String(error)}`);
         }
     }
+
+    async function resumeFile() {
+        try {
+            await invoke("resume_file");
+
+            setStatus("Playing");
+            setPlayBackState(PlaybackState.PLAYING)
+        } catch (error) {
+            console.error(String(error))
+            setStatus(`Error: ${String(error)}`)
+        }
+    }
+
     useEffect(() => {
         async function setVolume(volume: number) {
             try {
@@ -62,12 +82,20 @@ function App() {
                 />
 
                 <div className="buttons">
-                    <button
-                        onClick={playFile}
-                        disabled={!filePath.trim()}
-                    >
-                        Play
-                    </button>
+                    <PlaybackButton state={playbackState} onClick={() => {
+                        switch(playbackState) {
+                            case PlaybackState.PLAYING:
+                                pauseFile();
+                                break;
+                            case PlaybackState.PAUSED:
+                                resumeFile();
+                                break;
+                            case PlaybackState.STOPPED:
+                                playFile();
+                                break;
+                        }
+                    }
+                    }></PlaybackButton>
 
                     <button onClick={pauseFile}>
                         Pause

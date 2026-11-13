@@ -13,6 +13,9 @@ enum AudioCommand {
     Pause {
         reply: SyncSender<Result<(), String>>,
     },
+    Resume {
+        reply: SyncSender<Result<(), String>>,
+    },
     VolumeSet {
         volume: f32,
         reply: SyncSender<Result<(), String>>,
@@ -45,6 +48,7 @@ impl AudioPlayer {
             
             let mut sink: Option<Sink> = None;
             let mut volume = 1.0f32;
+            let mut current_pos = 0.0;
 
             while let Ok(command) = receiver.recv() {
                 match command {
@@ -77,6 +81,16 @@ impl AudioPlayer {
                     AudioCommand::Pause { reply } => {
                         if let Some(current_sink) = &sink {
                             current_sink.pause();
+                            current_pos = current_sink.get_pos().as_secs_f32();
+                        }
+
+                        let _ = reply.send(Ok(()));
+                    }
+
+                    AudioCommand::Resume { reply } => {
+                        if let Some(current_sink) = &sink {
+                            let _ = current_sink.try_seek(std::time::Duration::from_secs_f32(current_pos));
+                            current_sink.play();
                         }
 
                         let _ = reply.send(Ok(()));
@@ -131,11 +145,25 @@ impl AudioPlayer {
             .map_err(|e| e.to_string())?
     }
 
+    pub fn resume(&self) -> Result<(), String> {
+        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
+
+        self.sender
+            .send(AudioCommand::Resume {
+                reply: reply_sender,
+            })
+            .map_err(|e| e.to_string())?;
+
+        reply_receiver
+            .recv()
+            .map_err(|e| e.to_string())?
+    }
+
     pub fn set_volume(&self, volume: f32) -> Result<(), String> {
         let volume = volume.clamp(0.0, 1.0);
 
         let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
-        
+
         self.sender
             .send(AudioCommand::VolumeSet { volume: volume, reply: reply_sender })
             .map_err(|e| e.to_string())?;
