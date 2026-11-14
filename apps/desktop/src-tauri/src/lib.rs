@@ -34,6 +34,27 @@ fn resume_file(
     player.resume()
 }
 
+#[tauri::command]
+fn seek_file(
+    location: f64,
+    player: State<'_, AudioPlayer>,
+) -> Result<(), String> {
+    player.seek(location)
+}
+
+#[tauri::command]
+fn get_position(
+    player: State<'_, AudioPlayer>,
+) -> Result<f64, String> {
+    player.get_position()
+}
+#[tauri::command]
+fn get_duration(
+    player: State<'_, AudioPlayer>,
+) -> Result<f64, String> {
+    player.get_duration()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -45,7 +66,10 @@ pub fn run() {
             play_file,
             pause_file,
             set_volume,
-            resume_file
+            resume_file,
+            seek_file,
+            get_position,
+            get_duration
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");

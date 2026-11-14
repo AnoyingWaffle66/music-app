@@ -1,37 +1,50 @@
 
-use rodio::{Decoder, OutputStream, Sink};
+use rodio::{Decoder, OutputStream, Sink, Source};
 use std::fs::File;
 use std::io::BufReader;
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
+use std::time::Duration;
+
+type AudioResult = Result<(), String>;
+type DurationResult = Result<f64, String>;
 
 enum AudioCommand {
     Play {
         path: String,
-        reply: SyncSender<Result<(), String>>,
+        reply: SyncSender<AudioResult>,
     },
     Pause {
-        reply: SyncSender<Result<(), String>>,
+        reply: SyncSender<AudioResult>,
     },
     Resume {
-        reply: SyncSender<Result<(), String>>,
+        reply: SyncSender<AudioResult>,
     },
     VolumeSet {
         volume: f32,
-        reply: SyncSender<Result<(), String>>,
+        reply: SyncSender<AudioResult>,
+    },
+    SeekPosition {
+        position: f64,
+        reply: SyncSender<AudioResult>,
+    },
+    GetPosition {
+        reply: SyncSender<DurationResult>,
+    },
+    GetDuration {
+        reply: SyncSender<DurationResult>,
     }
 }
 
 pub struct AudioPlayer {
     sender: Sender<AudioCommand>,
-    // volume: f32,
 }
 
 impl AudioPlayer {
     pub fn new() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
         let (init_sender, init_receiver) = mpsc::sync_channel(1);
-        
+
         thread::spawn(move || {
             let (stream, stream_handle) = match OutputStream::try_default() {
                 Ok(output) => output,
@@ -40,72 +53,90 @@ impl AudioPlayer {
                     return;
                 }
             };
-            
+
             // Keep the output stream alive for the lifetime of this thread.
             let _stream = stream;
-            
+
             let _ = init_sender.send(Ok(()));
-            
+
             let mut sink: Option<Sink> = None;
             let mut volume = 1.0f32;
-            let mut current_pos = 0.0;
+            let mut duration: Option<f64> = None;
 
             while let Ok(command) = receiver.recv() {
                 match command {
                     AudioCommand::Play { path, reply } => {
-                        let result = (|| {
-                            let file = File::open(path)
-                                .map_err(|e| e.to_string())?;
+                        let result = play_audio(
+                            path,
+                            &stream_handle,
+                            &mut sink,
+                            volume,
+                            &mut duration,
+                        );
 
-                            let source = Decoder::new(BufReader::new(file))
-                                .map_err(|e| e.to_string())?;
-
-                            let new_sink = Sink::try_new(&stream_handle)
-                                .map_err(|e| e.to_string())?;
-
-                            new_sink.set_volume(volume);
-
-                            if let Some(old_sink) = sink.take() {
-                                old_sink.stop();
-                            }
-
-                            new_sink.append(source);
-                            sink = Some(new_sink);
-
-                            Ok(())
-                        })();
-
-                        let _ = reply.send(result);
+                        send_reply(reply, result);
                     }
 
                     AudioCommand::Pause { reply } => {
                         if let Some(current_sink) = &sink {
                             current_sink.pause();
-                            current_pos = current_sink.get_pos().as_secs_f32();
                         }
 
-                        let _ = reply.send(Ok(()));
+                        send_reply(reply, Ok(()));
                     }
 
                     AudioCommand::Resume { reply } => {
                         if let Some(current_sink) = &sink {
-                            let _ = current_sink.try_seek(std::time::Duration::from_secs_f32(current_pos));
                             current_sink.play();
                         }
 
-                        let _ = reply.send(Ok(()));
+                        send_reply(reply, Ok(()));
                     }
 
-                    AudioCommand::VolumeSet { reply, volume: new_volume} => {
+                    AudioCommand::VolumeSet { volume: new_volume, reply } => {
                         volume = new_volume.clamp(0.0, 1.0);
 
                         if let Some(current_sink) = &sink {
-                            current_sink.set_volume(volume.clamp(0.0, 1.0));
+                            current_sink.set_volume(volume);
                         }
 
-                        let _ = reply.send(Ok(()));
+                        send_reply(reply, Ok(()));
+                    }
+
+                    AudioCommand::SeekPosition { position, reply } => {
+                        let result = if let Some(current_sink) = &sink {
+                            current_sink
+                                .try_seek(Duration::from_secs_f64(position))
+                                .map_err(|e| e.to_string())
+                        } else {
+                            Err("No song is currently playing".to_string())
+                        };
+
+                        send_reply(reply, result);
+                    }
+
+                    AudioCommand::GetPosition { reply } => {
+                        let result = match &sink {
+                            Some(current_sink) => {
+                                Ok(current_sink.get_pos().as_secs_f64())
+                            }
+                            None => Err("No song is currently playing".to_string()),
+                        };
+
+                        send_reply(reply, result);
+                    }
+
+                    AudioCommand::GetDuration { reply } => {
+                        let result = match duration {
+                            Some(value) => Ok(value),
+                            None => Err("No song duration available".to_string()),
+                        };
+
+                        send_reply(reply, result);
                     }
                 }
+
+                // send_reply(reply, result);
             }
         });
 
@@ -116,60 +147,96 @@ impl AudioPlayer {
         Ok(Self { sender })
     }
 
-    pub fn play(&self, path: String) -> Result<(), String> {
+    // Shared request/response handling.
+    fn send_command<T>(
+        &self,
+        build: impl FnOnce(SyncSender<Result<T, String>>) -> AudioCommand,
+    ) -> Result<T, String> {
         let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
 
         self.sender
-            .send(AudioCommand::Play {
-                path,
-                reply: reply_sender,
-            })
+            .send(build(reply_sender))
             .map_err(|e| e.to_string())?;
 
         reply_receiver
             .recv()
             .map_err(|e| e.to_string())?
     }
-
-    pub fn pause(&self) -> Result<(), String> {
-        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
-
-        self.sender
-            .send(AudioCommand::Pause {
-                reply: reply_sender,
-            })
-            .map_err(|e| e.to_string())?;
-
-        reply_receiver
-            .recv()
-            .map_err(|e| e.to_string())?
+    
+    pub fn play(&self, path: String) -> AudioResult {
+        self.send_command(|reply| AudioCommand::Play { path, reply })
+    }
+    
+    pub fn pause(&self) -> AudioResult {
+        self.send_command(|reply| AudioCommand::Pause { reply })
+    }
+    
+    pub fn resume(&self) -> AudioResult {
+        self.send_command(|reply| AudioCommand::Resume { reply })
+    }
+    
+    pub fn set_volume(&self, volume: f32) -> AudioResult {
+        self.send_command(|reply| AudioCommand::VolumeSet {
+            volume: volume.clamp(0.0, 1.0),
+            reply,
+        })
+    }
+    
+    pub fn seek(&self, position: f64) -> AudioResult {
+        self.send_command(|reply| AudioCommand::SeekPosition {
+            position,
+            reply,
+        })
+    }
+    
+    pub fn get_position(&self) -> DurationResult {
+        self.send_command(|reply| AudioCommand::GetPosition { reply })
     }
 
-    pub fn resume(&self) -> Result<(), String> {
-        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
+    pub fn get_duration(&self) -> DurationResult {
+        self.send_command(|reply| AudioCommand::GetDuration { reply })
+    }
+}
 
-        self.sender
-            .send(AudioCommand::Resume {
-                reply: reply_sender,
-            })
-            .map_err(|e| e.to_string())?;
+// Handles the actual playback setup.
+fn play_audio(
+    path: String,
+    stream_handle: &rodio::OutputStreamHandle,
+    sink: &mut Option<Sink>,
+    volume: f32,
+    duration: &mut Option<f64>,
+) -> AudioResult {
+    let file = File::open(path).map_err(|e| e.to_string())?;
 
-        reply_receiver
-            .recv()
-            .map_err(|e| e.to_string())?
+    let source = Decoder::new(BufReader::new(file))
+        .map_err(|e| e.to_string())?;
+
+    let new_sink = Sink::try_new(stream_handle)
+        .map_err(|e| e.to_string())?;
+
+    // Get the duration before moving the source into the sink.
+    let song_duration = source
+        .total_duration()
+        .map(|d| d.as_secs_f64());
+
+    new_sink.set_volume(volume);
+
+    if let Some(old_sink) = sink.take() {
+        old_sink.stop();
     }
 
-    pub fn set_volume(&self, volume: f32) -> Result<(), String> {
-        let volume = volume.clamp(0.0, 1.0);
+    new_sink.append(source);
+    *sink = Some(new_sink);
 
-        let (reply_sender, reply_receiver) = mpsc::sync_channel(1);
+    *duration = song_duration;
 
-        self.sender
-            .send(AudioCommand::VolumeSet { volume: volume, reply: reply_sender })
-            .map_err(|e| e.to_string())?;
+    Ok(())
+}
 
-        reply_receiver
-            .recv()
-            .map_err(|e| e.to_string())?
-    }
+// Shared reply handling.
+fn send_reply<T>(
+    reply: SyncSender<Result<T, String>>,
+    result: Result<T, String>,
+) {
+    let _ = reply.send(result);
 }

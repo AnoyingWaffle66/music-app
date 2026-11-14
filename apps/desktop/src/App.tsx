@@ -1,7 +1,8 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import Slider from "rc-slider";
 import { invoke } from "@tauri-apps/api/core";
 import { PlaybackState } from "./enums/PlaybackState";
+// import { PlaybackProgress } from "";
 import "./App.css";
 import "rc-slider/assets/index.css";
 import { PlaybackButton } from "./playback-button/PlaybackButton";
@@ -11,6 +12,11 @@ function App() {
     const [status, setStatus] = useState("Ready");
     const [volumeValue, setVolumeValue] = useState(1.0);
     const [playbackState, setPlayBackState] = useState(PlaybackState.STOPPED);
+    const [songCounter, setSongCounter] = useState(0);
+    const changingPosition = useRef(false);
+    const positionRequestId = useRef(0);
+    const [position, setPosition] = useState(0);
+    const [duration, setDuration] = useState(0);
 
     async function playFile() {
         try {
@@ -50,6 +56,31 @@ function App() {
         }
     }
 
+    async function seek(seekPos: Number) {
+        try {
+            await invoke("seek_file", {
+                location: seekPos
+            });
+        } catch (error) {
+            console.error(String(error));
+        }
+    }
+
+    useEffect(() => {
+        async function getDuration() {
+            try {
+                const currentDuration = await invoke<number>(
+                    "get_duration"
+                );
+
+                setDuration(currentDuration);
+            } catch (error) {
+                console.error(String(error));
+            }
+        }
+        getDuration();
+    }, [songCounter])
+
     useEffect(() => {
         async function setVolume(volume: number) {
             try {
@@ -62,6 +93,39 @@ function App() {
         }
         setVolume(volumeValue);
     }, [volumeValue])
+
+    useEffect(() => {
+        if (playbackState !== PlaybackState.PLAYING) return;
+
+        let requestInProgress = false;
+
+        const interval = setInterval(async () => {
+            if (changingPosition.current || requestInProgress) return;
+
+            requestInProgress = true;
+            const requestId = positionRequestId.current;
+
+            try {
+                const currentPosition = await invoke<number>(
+                    "get_position"
+                );
+
+                // Ignore stale responses.
+                if (
+                    !changingPosition.current &&
+                    requestId === positionRequestId.current
+                ) {
+                    setPosition(currentPosition);
+                }
+            } catch (error) {
+                console.error(String(error));
+            } finally {
+                requestInProgress = false;
+            }
+        }, 100);
+
+        return () => clearInterval(interval);
+    }, [playbackState]);
 
     return (
         <main className="container">
@@ -92,18 +156,50 @@ function App() {
                                 break;
                             case PlaybackState.STOPPED:
                                 playFile();
+                                setSongCounter(songCounter + 1);
                                 break;
                         }
                     }
-                    }></PlaybackButton>
+                    } />
 
-                    <button onClick={pauseFile}>
+                    {/* <button onClick={pauseFile}>
                         Pause
-                    </button>
+                    </button> */}
                 </div>
 
                 <div>
-                    <Slider min={0.0} max={1.0} step={0.01} value={volumeValue} onChange={(value) => setVolumeValue(Number(value))}></Slider>
+                    Song Position
+                    <Slider 
+                        min={0} 
+                        max={duration} 
+                        step={0.1} 
+                        value={position} 
+                        onChange={(value) => {
+                            changingPosition.current = true;
+                            positionRequestId.current++;
+
+                            setPosition(Number(value))
+                        }}
+                        onChangeComplete={async (value) => {
+                            try {
+                                await seek(Number(value))
+                                setPosition(Number(value))
+                            } finally {
+                                changingPosition.current = false;
+                                positionRequestId.current++;
+                            }
+                        }}
+                    />
+                </div>
+                <div>
+                    Volume
+                    <Slider 
+                        min={0.0} 
+                        max={1.0} 
+                        step={0.01} 
+                        value={volumeValue} 
+                        onChange={(value) => setVolumeValue(Number(value))} 
+                    />
                 </div>
 
                 <p className="status">
