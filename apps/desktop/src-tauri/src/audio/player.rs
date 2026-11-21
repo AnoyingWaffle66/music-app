@@ -105,9 +105,32 @@ impl AudioPlayer {
 
                     AudioCommand::SeekPosition { position, reply } => {
                         let result = if let Some(current_sink) = &sink {
-                            current_sink
-                                .try_seek(Duration::from_secs_f64(position))
-                                .map_err(|e| e.to_string())
+                            if !position.is_finite() || position < 0.0 {
+                                Err("Invalid seek position".to_string())
+                            } else {
+                                // Fade out before changing the playback position.
+                                fade_volume(
+                                    current_sink,
+                                    volume,
+                                    0.0,
+                                    Duration::from_millis(20),
+                                );
+
+                                // Perform the seek.
+                                let seek_result = current_sink
+                                    .try_seek(Duration::from_secs_f64(position))
+                                    .map_err(|e| e.to_string());
+
+                                // Restore the user's volume, even if seeking failed.
+                                fade_volume(
+                                    current_sink,
+                                    0.0,
+                                    volume,
+                                    Duration::from_millis(20),
+                                );
+
+                                seek_result
+                            }
                         } else {
                             Err("No song is currently playing".to_string())
                         };
@@ -231,6 +254,29 @@ fn play_audio(
     *duration = song_duration;
 
     Ok(())
+}
+
+// Smoothly transitions the sink volume between two levels.
+fn fade_volume(
+    sink: &Sink,
+    start_volume: f32,
+    target_volume: f32,
+    duration: Duration,
+) {
+    const FADE_STEPS: u32 = 10;
+
+    let step_duration = duration / FADE_STEPS;
+
+    for step in 1..=FADE_STEPS {
+        let progress = step as f32 / FADE_STEPS as f32;
+
+        let current_volume =
+            start_volume + (target_volume - start_volume) * progress;
+
+        sink.set_volume(current_volume);
+
+        thread::sleep(step_duration);
+    }
 }
 
 // Shared reply handling.

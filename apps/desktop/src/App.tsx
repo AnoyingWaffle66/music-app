@@ -23,7 +23,7 @@ function App() {
             await invoke("play_file", {
                 path: filePath
             });
-
+            setSongCounter(counter => counter + 1);
             setStatus("Playing");
             setPlayBackState(PlaybackState.PLAYING);
         } catch (error) {
@@ -156,7 +156,6 @@ function App() {
                                 break;
                             case PlaybackState.STOPPED:
                                 playFile();
-                                setSongCounter(songCounter + 1);
                                 break;
                         }
                     }
