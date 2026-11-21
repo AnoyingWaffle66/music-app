@@ -27,6 +27,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@music/shared-types':
+        specifier: workspace:^
+        version: link:../../packages/shared-types
       '@tanstack/react-query':
         specifier: ^5.107.1
         version: 5.107.1(@types/react@19.3.0)(react@19.3.1)

@@ -1,4 +1,4 @@
-import { PlaybackState } from "../enums/PlaybackState";
+import { PlaybackState } from "../../enums/PlaybackState";
 
 function PlaybackToString(state: PlaybackState) { // This is temporary, eventually PlaybackState will map to image icons to display over the buttons
     let stateString = "";

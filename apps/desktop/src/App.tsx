@@ -2,10 +2,10 @@
 import Slider from "rc-slider";
 import { invoke } from "@tauri-apps/api/core";
 import { PlaybackState } from "./enums/PlaybackState";
-// import { PlaybackProgress } from "";
+import { PlaybackProgress } from "@music/shared-types"
 import "./App.css";
 import "rc-slider/assets/index.css";
-import { PlaybackButton } from "./playback-button/PlaybackButton";
+import { PlaybackButton } from "./components/playback-button/PlaybackButton";
 
 function App() {
     const [filePath, setFilePath] = useState("");
@@ -161,10 +161,6 @@ function App() {
                         }
                     }
                     } />
-
-                    {/* <button onClick={pauseFile}>
-                        Pause
-                    </button> */}
                 </div>
 
                 <div>
