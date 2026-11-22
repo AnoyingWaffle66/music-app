@@ -1,3 +1,5 @@
+import { Track } from "../track/track";
+
 export interface PlaybackProgress {
   trackId: string;
   positionMs: number;
@@ -7,8 +9,9 @@ export interface PlaybackProgress {
 }
 
 export interface PlaybackController {
-  play(): Promise<void>;
+  play(path: string): Promise<void>;
   pause(): Promise<void>;
-  seek(position: number): Promise<void>;
-  setVolume(volume: number): Promise<void>;
+  next(): Promise<Track | null>;
+  seek(position: Number): Promise<void>;
+  setVolume(volume: Number): Promise<void>;
 }

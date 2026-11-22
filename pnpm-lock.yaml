@@ -27,6 +27,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@music/queue':
+        specifier: workspace:^
+        version: link:../../packages/queue
       '@music/shared-types':
         specifier: workspace:^
         version: link:../../packages/shared-types

@@ -1,11 +1,14 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import Slider from "rc-slider";
+import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { PlaybackState } from "./enums/PlaybackState";
-import { PlaybackProgress } from "@music/shared-types"
+import { PlaybackProgress } from "@music/shared-types";
 import "./App.css";
 import "rc-slider/assets/index.css";
 import { PlaybackButton } from "./components/playback-button/PlaybackButton";
+import { Track } from "@music/shared-types";
+import { PlaybackControllerDesktop } from "./playback-controller";
 
 function App() {
     const [filePath, setFilePath] = useState("");
@@ -17,6 +20,7 @@ function App() {
     const positionRequestId = useRef(0);
     const [position, setPosition] = useState(0);
     const [duration, setDuration] = useState(0);
+    const playbackController = new PlaybackControllerDesktop();
 
     async function playFile() {
         try {
@@ -57,13 +61,22 @@ function App() {
     }
 
     async function seek(seekPos: Number) {
-        try {
-            await invoke("seek_file", {
-                location: seekPos
-            });
-        } catch (error) {
-            console.error(String(error));
-        }
+        await playbackController.seek(seekPos);
+    }
+
+    async function selectMusicFolder() {
+        const folder = await open({
+            directory: true,
+            multiple: false
+        });
+
+        if (!folder) return;
+
+        const tracks = await invoke<Track[]>(
+            "scan_music_folder",
+            { path: folder }
+        );
+        playbackController.queue.setQueue(tracks);
     }
 
     useEffect(() => {
@@ -109,6 +122,11 @@ function App() {
                 const currentPosition = await invoke<number>(
                     "get_position"
                 );
+
+                const finished = await invoke<boolean>("is_end");
+                if (finished) {
+                    await playbackController.next();
+                }
 
                 // Ignore stale responses.
                 if (
@@ -177,7 +195,7 @@ function App() {
                         }}
                         onChangeComplete={async (value) => {
                             try {
-                                await seek(Number(value))
+                                await playbackController.seek(Number(value))
                                 setPosition(Number(value))
                             } finally {
                                 changingPosition.current = false;
