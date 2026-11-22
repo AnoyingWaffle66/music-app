@@ -55,6 +55,13 @@ fn get_duration(
     player.get_duration()
 }
 
+#[tauri::command]
+fn is_end(
+    player: State<'_, AudioPlayer>,
+) -> Result<bool, String> {
+    player.is_end()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -69,7 +76,8 @@ pub fn run() {
             resume_file,
             seek_file,
             get_position,
-            get_duration
+            get_duration,
+            is_end
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");

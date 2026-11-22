@@ -8,6 +8,7 @@ use std::time::Duration;
 
 type AudioResult = Result<(), String>;
 type DurationResult = Result<f64, String>;
+type BoolResult = Result<bool, String>;
 
 enum AudioCommand {
     Play {
@@ -33,6 +34,9 @@ enum AudioCommand {
     },
     GetDuration {
         reply: SyncSender<DurationResult>,
+    },
+    IsEnd {
+        reply: SyncSender<BoolResult>,
     }
 }
 
@@ -157,6 +161,17 @@ impl AudioPlayer {
 
                         send_reply(reply, result);
                     }
+
+                    AudioCommand::IsEnd { reply } => {
+                        let result = match &sink {
+                            Some(current_sink) => {
+                                Ok(is_end(current_sink))
+                            }
+                            None => Err("Something went wrong I think?".to_string())
+                        };
+
+                        send_reply(reply, result);
+                    }
                 }
 
                 // send_reply(reply, result);
@@ -219,6 +234,10 @@ impl AudioPlayer {
     pub fn get_duration(&self) -> DurationResult {
         self.send_command(|reply| AudioCommand::GetDuration { reply })
     }
+
+    pub fn is_end(&self) -> BoolResult {
+        self.send_command(|reply| AudioCommand::IsEnd { reply })
+    }
 }
 
 // Handles the actual playback setup.
@@ -277,6 +296,10 @@ fn fade_volume(
 
         thread::sleep(step_duration);
     }
+}
+
+fn is_end(sink: &Sink) -> bool {
+    sink.empty()
 }
 
 // Shared reply handling.
