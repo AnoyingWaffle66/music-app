@@ -7,6 +7,14 @@ use audio::player::AudioPlayer;
 use tauri::State;
 
 #[tauri::command]
+fn load_file(
+    path: String,
+    player: State<'_, AudioPlayer>,
+) -> Result<(), String> {
+    player.load(path)
+}
+
+#[tauri::command]
 fn play_file(
     path: String,
     player: State<'_, AudioPlayer>,
@@ -74,6 +82,7 @@ pub fn run() {
         )
         .invoke_handler(tauri::generate_handler![
             commands::music::scan_music_folder,
+            load_file,
             play_file,
             pause_file,
             set_volume,

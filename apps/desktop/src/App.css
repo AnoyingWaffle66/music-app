@@ -161,6 +161,14 @@ body {
     color: #be0000;
 }
 
+.queue-button.active {
+    color: #ff3232;
+}
+
+.queue-button.active:hover {
+    color: #be0000;
+}
+
 .playback-button {
     width: 48px;
     height: 48px;

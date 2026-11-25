@@ -11,6 +11,10 @@
     box-sizing: border-box;
 }
 
+.queue--hidden {
+    display: none;
+}
+
 .queue h2 {
     flex-shrink: 0;
     font-size: 16px;

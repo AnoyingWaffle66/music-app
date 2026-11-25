@@ -4,6 +4,7 @@ import { CoverArt } from "../cover-art/CoverArt";
 import "./queue.css";
 
 interface QueueProps {
+    className?: string;
     tracks: Track[];
     currentIndex: number;
     isLooping: boolean;
@@ -11,6 +12,7 @@ interface QueueProps {
 }
 
 function QueueComponent({
+    className,
     tracks,
     currentIndex,
     isLooping,
@@ -67,7 +69,7 @@ function QueueComponent({
     }
 
     return (
-        <section className="queue">
+        <section className={`queue ${className ?? ""}`}>
             <h2>Queue</h2>
 
             {tracks.length === 0 ? (
@@ -130,6 +132,7 @@ function QueueComponent({
 }
 
 export const Queue = memo(QueueComponent, (prev, next) => {
+    if (prev.className !== next.className) return false;
     if (prev.tracks !== next.tracks) return false;
     if (prev.currentIndex !== next.currentIndex) return false;
     if (prev.isLooping !== next.isLooping) return false;

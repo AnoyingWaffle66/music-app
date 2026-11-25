@@ -15,6 +15,10 @@ enum AudioCommand {
         path: String,
         reply: SyncSender<AudioResult>,
     },
+    Load {
+        path: String,
+        reply: SyncSender<AudioResult>,
+    },
     Pause {
         reply: SyncSender<AudioResult>,
     },
@@ -77,6 +81,24 @@ impl AudioPlayer {
                             volume,
                             &mut duration,
                         );
+
+                        send_reply(reply, result);
+                    }
+
+                    AudioCommand::Load { path, reply } => {
+                        let result = play_audio(
+                            path,
+                            &stream_handle,
+                            &mut sink,
+                            volume,
+                            &mut duration,
+                        );
+
+                        if let Ok(()) = result {
+                            if let Some(current_sink) = &sink {
+                                current_sink.pause();
+                            }
+                        }
 
                         send_reply(reply, result);
                     }
@@ -229,6 +251,10 @@ impl AudioPlayer {
         self.send_command(|reply| AudioCommand::Play { path, reply })
     }
     
+    pub fn load(&self, path: String) -> AudioResult {
+        self.send_command(|reply| AudioCommand::Load { path, reply })
+    }
+
     pub fn pause(&self) -> AudioResult {
         self.send_command(|reply| AudioCommand::Pause { reply })
     }

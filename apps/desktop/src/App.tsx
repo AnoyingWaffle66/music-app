@@ -48,7 +48,7 @@ function App() {
                         );
 
                         if (index >= 0) {
-                            await playbackController.selectTrack(index);
+                            await playbackController.selectTrack(index, false);
                             await playbackController.seek(settings.positionSeconds);
                         }
                     }
@@ -81,6 +81,7 @@ function App() {
     const currentTrack = playbackController.queue.getCurrentTrack();
     const tracks = playbackController.queue.getTracks();
     const currentIndex = playbackController.queue.getCurrentIndex();
+    const [queueVisible, setQueueVisible] = useState(false);
 
     const handleSelect = useCallback(
         async (index: number) => {
@@ -252,6 +253,22 @@ function App() {
                                 <path d="M5 5l11 7-11 7z" />
                             </svg>
                         </button>
+
+                        <button
+                            className={`icon-button queue-button ${
+                                queueVisible ? "active" : ""
+                            }`}
+                            onClick={() => setQueueVisible(!queueVisible)}
+                            title="Toggle queue"
+                            aria-label="Toggle queue"
+                            aria-pressed={queueVisible}
+                        >
+                            <svg viewBox="0 0 24 24">
+                                <path d="M3 8h18" />
+                                <path d="M3 12h18" />
+                                <path d="M3 16h18" />
+                            </svg>
+                        </button>
                     </div>
 
                     <div className="player-controls__right">
@@ -284,6 +301,7 @@ function App() {
                 )}
 
                 <Queue
+                    className={queueVisible ? "" : "queue--hidden"}
                     tracks={tracks}
                     currentIndex={currentIndex}
                     isLooping={playback.looping}

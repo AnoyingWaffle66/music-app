@@ -266,11 +266,35 @@ export class PlaybackControllerDesktop implements PlaybackController {
         });
     }
 
-    async selectTrack(index: number): Promise<void> {
+    async selectTrack(index: number, autoPlay = true): Promise<void> {
         const track = this.queue.select(index);
 
         if (!track) return;
 
-        await this.play();
+        if (autoPlay) {
+            await this.play();
+        } else {
+            try {
+                await invoke("load_file", {
+                    path: track.uri,
+                });
+
+                const duration = await invoke<number>(
+                    "get_duration"
+                );
+
+                this.playbackProgress.isPlaying = false;
+                this.playbackProgress.setDuration(duration);
+
+                this.updateSnapshot({
+                    state: PlaybackState.PAUSED,
+                    position: 0,
+                    duration,
+                    status: "Fine",
+                });
+            } catch (error) {
+                this.setError(error);
+            }
+        }
     }
 }
