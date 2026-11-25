@@ -1,4 +1,3 @@
-
 import { memo, useEffect, useRef, useState } from "react";
 import type { Track } from "@music/shared-types";
 import { CoverArt } from "../cover-art/CoverArt";
@@ -7,12 +6,14 @@ import "./queue.css";
 interface QueueProps {
     tracks: Track[];
     currentIndex: number;
+    isLooping: boolean;
     onSelect: (index: number) => void;
 }
 
 function QueueComponent({
     tracks,
     currentIndex,
+    isLooping,
     onSelect
 }: QueueProps) {
     const [isScrolling, setIsScrolling] = useState(false);
@@ -39,6 +40,32 @@ function QueueComponent({
         };
     }, []);
 
+    // Compute display order: the currently playing track renders at the top.
+    // Tracks below it in the Track[] follow in playback order. When looping is
+    // enabled, tracks above the current track wrap around to the bottom since
+    // they come up next; otherwise they are omitted as they have already played.
+    const displayTracks: { track: Track; originalIndex: number; displayPosition: number }[] = [];
+
+    if (currentIndex >= 0 && currentIndex < tracks.length) {
+        const current = tracks[currentIndex];
+        const after = tracks.slice(currentIndex + 1);
+
+        const orderedTracks = [current, ...after];
+
+        if (isLooping) {
+            orderedTracks.push(...tracks.slice(0, currentIndex));
+        }
+
+        orderedTracks.forEach((track, displayPosition) => {
+            const originalIndex = tracks.indexOf(track);
+            displayTracks.push({ track, originalIndex, displayPosition });
+        });
+    } else {
+        tracks.forEach((track, originalIndex) => {
+            displayTracks.push({ track, originalIndex, displayPosition: originalIndex });
+        });
+    }
+
     return (
         <section className="queue">
             <h2>Queue</h2>
@@ -54,8 +81,8 @@ function QueueComponent({
                     }`}
                     onScroll={handleScroll}
                 >
-                    {tracks.map((track, index) => {
-                        const isPlaying = index === currentIndex;
+                    {displayTracks.map(({ track, originalIndex, displayPosition }) => {
+                        const isPlaying = originalIndex === currentIndex;
 
                         return (
                             <button
@@ -63,11 +90,11 @@ function QueueComponent({
                                 className={`queue__item ${
                                     isPlaying ? "queue__item--active" : ""
                                 }`}
-                                onClick={() => onSelect(index)}
+                                onClick={() => onSelect(originalIndex)}
                                 aria-current={isPlaying ? "true" : undefined}
                             >
                                 <span className="queue__number">
-                                    {index + 1}
+                                    {displayPosition + 1}
                                 </span>
 
                                 <CoverArt
@@ -105,6 +132,7 @@ function QueueComponent({
 export const Queue = memo(QueueComponent, (prev, next) => {
     if (prev.tracks !== next.tracks) return false;
     if (prev.currentIndex !== next.currentIndex) return false;
+    if (prev.isLooping !== next.isLooping) return false;
     if (prev.onSelect !== next.onSelect) return false;
     return true;
 });

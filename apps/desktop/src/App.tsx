@@ -286,6 +286,7 @@ function App() {
                 <Queue
                     tracks={tracks}
                     currentIndex={currentIndex}
+                    isLooping={playback.looping}
                     onSelect={handleSelect}
                 />
             </div>
