@@ -9,10 +9,24 @@
     border-top: 1px solid #242424;
     padding-top: 24px;
     box-sizing: border-box;
+    max-height: 100vh;
+    opacity: 1;
+    transform: translateY(0);
+    will-change: transform, opacity, max-height;
+    transition:
+        max-height 0.2s cubic-bezier(0.2, 1, 0.3, 1),
+        opacity 0.2s ease,
+        transform 0.2s cubic-bezier(0.2, 1, 0.3, 1),
+        padding-top 0.2s cubic-bezier(0.2, 1, 0.3, 1);
 }
 
 .queue--hidden {
-    display: none;
+    max-height: 0;
+    opacity: 0;
+    transform: translateY(100%);
+    padding-top: 0;
+    border-top: none;
+    pointer-events: none;
 }
 
 .queue h2 {

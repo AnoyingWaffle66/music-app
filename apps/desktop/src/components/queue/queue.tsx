@@ -3,7 +3,14 @@ import type { Track } from "@music/shared-types";
 import { CoverArt } from "../cover-art/CoverArt";
 import "./queue.css";
 
-interface QueueProps {
+interface QueueContentProps {
+    tracks: Track[];
+    currentIndex: number;
+    isLooping: boolean;
+    onSelect: (index: number) => void;
+}
+
+interface QueueWrapperProps {
     className?: string;
     tracks: Track[];
     currentIndex: number;
@@ -11,13 +18,12 @@ interface QueueProps {
     onSelect: (index: number) => void;
 }
 
-function QueueComponent({
-    className,
+function QueueContent({
     tracks,
     currentIndex,
     isLooping,
     onSelect
-}: QueueProps) {
+}: QueueContentProps) {
     const [isScrolling, setIsScrolling] = useState(false);
     const scrollTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -69,7 +75,7 @@ function QueueComponent({
     }
 
     return (
-        <section className={`queue ${className ?? ""}`}>
+        <>
             <h2>Queue</h2>
 
             {tracks.length === 0 ? (
@@ -127,15 +133,41 @@ function QueueComponent({
                     })}
                 </div>
             )}
+        </>
+    );
+}
+
+// Memoized on data-only props so toggling visibility (className) does NOT
+// re-render the track list. The wrapper handles the className transition
+// independently and immediately.
+const MemoizedQueueContent = memo(
+    QueueContent,
+    (prev, next) => {
+        if (prev.tracks !== next.tracks) return false;
+        if (prev.currentIndex !== next.currentIndex) return false;
+        if (prev.isLooping !== next.isLooping) return false;
+        if (prev.onSelect !== next.onSelect) return false;
+        return true;
+    }
+);
+
+function QueueWrapper({
+    className,
+    tracks,
+    currentIndex,
+    isLooping,
+    onSelect
+}: QueueWrapperProps) {
+    return (
+        <section className={`queue ${className ?? ""}`}>
+            <MemoizedQueueContent
+                tracks={tracks}
+                currentIndex={currentIndex}
+                isLooping={isLooping}
+                onSelect={onSelect}
+            />
         </section>
     );
 }
 
-export const Queue = memo(QueueComponent, (prev, next) => {
-    if (prev.className !== next.className) return false;
-    if (prev.tracks !== next.tracks) return false;
-    if (prev.currentIndex !== next.currentIndex) return false;
-    if (prev.isLooping !== next.isLooping) return false;
-    if (prev.onSelect !== next.onSelect) return false;
-    return true;
-});
+export const Queue = QueueWrapper;
