@@ -1,11 +1,18 @@
 
 .queue {
     width: 100%;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
     border-top: 1px solid #242424;
     padding-top: 24px;
+    box-sizing: border-box;
 }
 
 .queue h2 {
+    flex-shrink: 0;
     font-size: 16px;
     font-weight: 600;
     margin: 0 0 12px;
@@ -15,7 +22,62 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+
+    /* Keep scrollbar separate from track content */
+    padding-right: 8px;
+    scrollbar-gutter: stable;
+
+    /* Firefox */
+    scrollbar-width: thin;
+    scrollbar-color: #960000 #111;
 }
+
+/* Scrollbar - hidden by default */
+.queue__list {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+}
+
+.queue__list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.queue__list::-webkit-scrollbar-track {
+    background: transparent;
+    border-radius: 10px;
+}
+
+.queue__list::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: 10px;
+}
+
+/* Show while scrolling */
+.queue__list--scrolling {
+    scrollbar-color: #960000 #111;
+}
+
+.queue__list--scrolling::-webkit-scrollbar-track {
+    background: #111;
+}
+
+.queue__list--scrolling::-webkit-scrollbar-thumb {
+    background: #960000;
+}
+
+/* Show when the actual scrollbar is hovered */
+.queue__list::-webkit-scrollbar-thumb:hover {
+    background: #d10000;
+}
+
+.queue__list::-webkit-scrollbar-track:hover {
+    background: #111;
+}
+
 
 .queue__item {
     display: flex;

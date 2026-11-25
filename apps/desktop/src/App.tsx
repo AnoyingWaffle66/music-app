@@ -1,5 +1,5 @@
 ﻿
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import Slider from "rc-slider";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -9,6 +9,7 @@ import { PlaybackProgressDisplay } from "./components/playback-progress/Playback
 import { Queue } from "./components/queue/queue";
 import { PlaybackControllerDesktop } from "./playback-controller";
 import { scanMusicFolder } from "./music-library";
+import { loadSettings, mergeSettings } from "./settings";
 
 import "./App.css";
 import "rc-slider/assets/index.css";
@@ -17,11 +18,60 @@ function App() {
     const [playbackController] = useState(
         () => new PlaybackControllerDesktop()
     );
+    const [initialized, setInitialized] = useState(false);
 
     const playback = useSyncExternalStore(
         playbackController.subscribe,
         playbackController.getSnapshot
     );
+
+    useEffect(() => {
+        async function restore() {
+            const settings = loadSettings();
+
+            await playbackController.setVolume(settings.volume);
+
+            if (settings.musicFolder) {
+                try {
+                    const tracks = await scanMusicFolder(settings.musicFolder);
+
+                    playbackController.setQueue(tracks);
+
+                    if (settings.currentTrackUri) {
+                        const index = tracks.findIndex(
+                            track => track.uri === settings.currentTrackUri
+                        );
+
+                        if (index >= 0) {
+                            await playbackController.selectTrack(index);
+                            await playbackController.seek(settings.positionSeconds);
+                        }
+                    }
+                } catch (error) {
+                    console.error(`Failed to restore music folder: ${error}`);
+                }
+            }
+
+            setInitialized(true);
+        }
+
+        restore();
+    }, []);
+
+    useEffect(() => {
+        if (!initialized) return;
+
+        const track = playbackController.queue.getCurrentTrack();
+
+        if (!track) return;
+
+        // Persist position on every position change, which covers both the
+        // 100 ms polling ticks and explicit seeks / track changes.
+        mergeSettings({
+            currentTrackUri: track.uri,
+            positionSeconds: playback.position,
+        });
+    }, [playback.position, initialized]);
 
     const currentTrack = playbackController.queue.getCurrentTrack();
     const tracks = playbackController.queue.getTracks();
@@ -40,16 +90,26 @@ function App() {
 
             playbackController.setQueue(tracks);
 
+            mergeSettings({ musicFolder: folder });
+
             console.log(`Loaded ${tracks.length} tracks`);
         } catch (error) {
             console.error(String(error));
         }
     }
 
-    function handlePlaybackButton() {
+    async function handlePlaybackButton() {
         switch (playback.state) {
             case PlaybackState.PLAYING:
-                void playbackController.pause();
+                await playbackController.pause();
+
+                mergeSettings({
+                    positionSeconds: playback.position,
+                    currentTrackUri:
+                        playbackController.queue.getCurrentTrack()?.uri ??
+                        null,
+                });
+
                 break;
 
             case PlaybackState.PAUSED:
@@ -61,6 +121,8 @@ function App() {
                 break;
         }
     }
+
+    if (!initialized) return null;
 
     return (
         <main className="container">
@@ -133,6 +195,7 @@ function App() {
                     }}
                     onSeekComplete={(position) => {
                         void playbackController.seek(position);
+                        mergeSettings({ positionSeconds: position });
                     }}
                 />
 
@@ -215,7 +278,10 @@ function App() {
                                 step={0.01}
                                 value={playback.volume}
                                 onChange={(value) => {
-                                    void playbackController.setVolume(Number(value));
+                                    const volume = Number(value);
+
+                                    void playbackController.setVolume(volume);
+                                    mergeSettings({ volume });
                                 }}
                             />
                         </div>
@@ -231,8 +297,17 @@ function App() {
                 <Queue
                     tracks={tracks}
                     currentIndex={currentIndex}
-                    onSelect={(index) => {
-                        void playbackController.selectTrack(index);
+                    onSelect={async (index) => {
+                        await playbackController.selectTrack(index);
+
+                        const track = playbackController.queue.getCurrentTrack();
+
+                        if (track) {
+                            mergeSettings({
+                                currentTrackUri: track.uri,
+                                positionSeconds: 0,
+                            });
+                        }
                     }}
                 />
             </div>

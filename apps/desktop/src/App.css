@@ -24,6 +24,7 @@ body {
 .player {
     width: 100%;
     max-width: 650px;
+    max-height: 85vh;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -31,6 +32,7 @@ body {
     background: #050505;
     border: 1px solid #292929;
     border-radius: 17px;
+    overflow: hidden;
 }
 
 .now-playing {
