@@ -1,8 +1,8 @@
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Track } from "@music/shared-types";
 import { CoverArt } from "../cover-art/CoverArt";
-import "./Queue.css";
+import "./queue.css";
 
 interface QueueProps {
     tracks: Track[];
@@ -10,7 +10,7 @@ interface QueueProps {
     onSelect: (index: number) => void;
 }
 
-export function Queue({
+function QueueComponent({
     tracks,
     currentIndex,
     onSelect
@@ -101,3 +101,10 @@ export function Queue({
         </section>
     );
 }
+
+export const Queue = memo(QueueComponent, (prev, next) => {
+    if (prev.tracks !== next.tracks) return false;
+    if (prev.currentIndex !== next.currentIndex) return false;
+    if (prev.onSelect !== next.onSelect) return false;
+    return true;
+});

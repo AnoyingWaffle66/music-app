@@ -1,5 +1,5 @@
 ﻿
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import Slider from "rc-slider";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -30,7 +30,11 @@ function App() {
         async function restore() {
             const settings = loadSettings();
 
-            await playbackController.setVolume(settings.volume);
+            try {
+                await playbackController.setVolume(settings.volume);
+            } catch (error) {
+                console.error(`Failed to restore volume: ${error}`);
+            }
 
             if (settings.musicFolder) {
                 try {
@@ -77,6 +81,22 @@ function App() {
     const currentTrack = playbackController.queue.getCurrentTrack();
     const tracks = playbackController.queue.getTracks();
     const currentIndex = playbackController.queue.getCurrentIndex();
+
+    const handleSelect = useCallback(
+        async (index: number) => {
+            await playbackController.selectTrack(index);
+
+            const track = playbackController.queue.getCurrentTrack();
+
+            if (track) {
+                mergeSettings({
+                    currentTrackUri: track.uri,
+                    positionSeconds: 0,
+                });
+            }
+        },
+        []
+    );
 
     async function selectMusicFolder() {
         try {
@@ -266,18 +286,7 @@ function App() {
                 <Queue
                     tracks={tracks}
                     currentIndex={currentIndex}
-                    onSelect={async (index) => {
-                        await playbackController.selectTrack(index);
-
-                        const track = playbackController.queue.getCurrentTrack();
-
-                        if (track) {
-                            mergeSettings({
-                                currentTrackUri: track.uri,
-                                positionSeconds: 0,
-                            });
-                        }
-                    }}
+                    onSelect={handleSelect}
                 />
             </div>
         </main>

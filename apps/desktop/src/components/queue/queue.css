@@ -26,6 +26,7 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    position: relative;
 
     /* Keep scrollbar separate from track content */
     padding-right: 8px;
@@ -149,4 +150,10 @@
     color: #888;
     font-size: 14px;
     padding: 12px 0;
+}
+
+/* Virtualized queue items are positioned absolutely within .queue__list. */
+.queue__list .queue__item {
+    position: static;
+    margin: 0;
 }

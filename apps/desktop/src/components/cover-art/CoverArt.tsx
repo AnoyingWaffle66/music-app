@@ -38,6 +38,7 @@ export function CoverArt({
                     onError={() => setShowPlaceholder(true)}
                     width={width}
                     height={height}
+                    loading="lazy"
                 />
             ) : (
                 <div className="cover-art__placeholder">
