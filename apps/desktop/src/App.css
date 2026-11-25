@@ -62,9 +62,11 @@ body {
     background: #18254d;
 }
 
-.now-playing__artwork svg {
+.now-playing__artwork svg,
+.now-playing__artwork img {
     width: 100%;
     height: 100%;
+    object-fit: cover;
 }
 
 .now-playing__metadata {

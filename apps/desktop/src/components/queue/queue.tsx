@@ -1,6 +1,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Track } from "@music/shared-types";
+import { CoverArt } from "../cover-art/CoverArt";
 import "./Queue.css";
 
 interface QueueProps {
@@ -69,9 +70,23 @@ export function Queue({
                                     {index + 1}
                                 </span>
 
-                                <span className="queue__title">
-                                    {track.title}
-                                </span>
+                                <CoverArt
+                                    src={track.coverArt}
+                                    width={48}
+                                    height={48}
+                                    className="queue__artwork"
+                                />
+
+                                <div className="queue__info">
+                                    <span className="queue__title">
+                                        {track.title}
+                                    </span>
+                                    {track.artist && (
+                                        <span className="queue__artist">
+                                            {track.artist}
+                                        </span>
+                                    )}
+                                </div>
 
                                 {isPlaying && (
                                     <span className="queue__playing">

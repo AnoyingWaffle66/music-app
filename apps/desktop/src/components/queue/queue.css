@@ -83,7 +83,7 @@
     display: flex;
     align-items: center;
     width: 100%;
-    gap: 16px;
+    gap: 12px;
     padding: 8px 0;
     border: none;
     border-radius: 0;
@@ -106,6 +106,15 @@
     font-weight: 400;
 }
 
+.queue__info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
 .queue__title {
     flex: 1;
     min-width: 0;
@@ -116,6 +125,15 @@
 
 .queue__item--active .queue__title {
     font-weight: 600;
+}
+
+.queue__artist {
+    font-size: 12px;
+    color: #ddd;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .queue__playing {

@@ -3,7 +3,12 @@ export interface Track {
     title: string;
     artist?: string;
     album?: string;
+    genre?: string;
+    year?: number;
+    trackNumber?: number;
+    discNumber?: number;
     duration?: number;
+    coverArt?: string;
 
     // Identifies where the track is located.
     sourceId: string;

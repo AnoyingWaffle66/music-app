@@ -7,6 +7,7 @@ import { PlaybackState } from "./enums/PlaybackState";
 import { PlaybackButton } from "./components/playback-button/PlaybackButton";
 import { PlaybackProgressDisplay } from "./components/playback-progress/PlaybackProgressDisplay";
 import { Queue } from "./components/queue/queue";
+import { CoverArt } from "./components/cover-art/CoverArt";
 import { PlaybackControllerDesktop } from "./playback-controller";
 import { scanMusicFolder } from "./music-library";
 import { loadSettings, mergeSettings } from "./settings";
@@ -134,39 +135,7 @@ function App() {
 
                     <div className="now-playing__track">
                         <div className="now-playing__artwork">
-                            <svg viewBox="0 0 100 100">
-                                <defs>
-                                    <linearGradient
-                                        id="artGradient"
-                                        x1="0"
-                                        y1="0"
-                                        x2="1"
-                                        y2="1"
-                                    >
-                                        <stop offset="0%" stopColor="#253d83" />
-                                        <stop offset="100%" stopColor="#111b3e" />
-                                    </linearGradient>
-                                </defs>
-
-                                <rect
-                                    width="100"
-                                    height="100"
-                                    rx="12"
-                                    fill="url(#artGradient)"
-                                />
-
-                                {Array.from({ length: 9 }).map((_, i) => (
-                                    <rect
-                                        key={i}
-                                        x={22 + i * 7}
-                                        y={25 + (i % 3) * 3}
-                                        width="4"
-                                        height={50 - (i % 3) * 6}
-                                        fill="#38bdf8"
-                                        opacity="0.65"
-                                    />
-                                ))}
-                            </svg>
+                            <CoverArt src={currentTrack?.coverArt} />
                         </div>
 
                         <div className="now-playing__metadata">

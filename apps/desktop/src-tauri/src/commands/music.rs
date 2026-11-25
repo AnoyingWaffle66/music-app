@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use lofty::{
     file::{AudioFile, TaggedFileExt},
     probe::Probe,
@@ -60,17 +61,43 @@ fn create_track(path: PathBuf) -> Option<Track> {
 
     let artist = get_metadata_string(tag, ItemKey::TrackArtist);
     let album = get_metadata_string(tag, ItemKey::AlbumTitle);
+    let genre = get_metadata_string(tag, ItemKey::Genre);
+
+    let year = get_metadata_string(tag, ItemKey::Year)
+        .and_then(|value| value.get(..4).and_then(|digits| digits.parse::<u32>().ok()));
+
+    let track_number = get_metadata_string(tag, ItemKey::TrackNumber)
+        .and_then(|value| value.parse::<u32>().ok());
+
+    let disc_number = get_metadata_string(tag, ItemKey::DiscNumber)
+        .and_then(|value| value.parse::<u32>().ok());
 
     let duration = metadata
         .as_ref()
         .map(|file| file.properties().duration().as_secs_f64());
+
+    let cover_art = tag.as_ref().and_then(|tag| {
+        tag.pictures().first().map(|picture| {
+            let mime = picture
+                .mime_type()
+                .map(|mime| mime.as_str())
+                .unwrap_or("image/jpeg");
+            let encoded = BASE64.encode(picture.data());
+            format!("data:{mime};base64,{encoded}")
+        })
+    });
 
     Some(Track {
         id: Uuid::new_v4().to_string(),
         title,
         artist,
         album,
+        genre,
+        year,
+        track_number,
+        disc_number,
         duration,
+        cover_art,
         source_id: "local".to_string(),
         uri: path.to_string_lossy().into_owned(),
     })
