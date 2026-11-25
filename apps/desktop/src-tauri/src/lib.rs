@@ -1,5 +1,7 @@
 
 mod audio;
+mod commands;
+mod models;
 
 use audio::player::AudioPlayer;
 use tauri::State;
@@ -65,11 +67,13 @@ fn is_end(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(
             AudioPlayer::new()
                 .expect("Failed to initialize audio output")
         )
         .invoke_handler(tauri::generate_handler![
+            commands::music::scan_music_folder,
             play_file,
             pause_file,
             set_volume,

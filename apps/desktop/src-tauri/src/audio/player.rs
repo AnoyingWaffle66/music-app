@@ -64,7 +64,7 @@ impl AudioPlayer {
             let _ = init_sender.send(Ok(()));
 
             let mut sink: Option<Sink> = None;
-            let mut volume = 1.0f32;
+            let mut volume = 0.05f32;
             let mut duration: Option<f64> = None;
 
             while let Ok(command) = receiver.recv() {
@@ -83,7 +83,19 @@ impl AudioPlayer {
 
                     AudioCommand::Pause { reply } => {
                         if let Some(current_sink) = &sink {
+                            fade_volume(
+                                current_sink,
+                                volume,
+                                0.0,
+                                Duration::from_millis(50)
+                            );
                             current_sink.pause();
+                            fade_volume(
+                                current_sink,
+                                0.0,
+                                volume,
+                                Duration::from_millis(50)
+                            );
                         }
 
                         send_reply(reply, Ok(()));
@@ -91,7 +103,19 @@ impl AudioPlayer {
 
                     AudioCommand::Resume { reply } => {
                         if let Some(current_sink) = &sink {
+                            fade_volume(
+                                current_sink,
+                                volume,
+                                0.0,
+                                Duration::from_millis(50)
+                            );
                             current_sink.play();
+                            fade_volume(
+                                current_sink,
+                                0.0,
+                                volume,
+                                Duration::from_millis(50)
+                            );
                         }
 
                         send_reply(reply, Ok(()));
@@ -117,7 +141,7 @@ impl AudioPlayer {
                                     current_sink,
                                     volume,
                                     0.0,
-                                    Duration::from_millis(20),
+                                    Duration::from_millis(50),
                                 );
 
                                 // Perform the seek.
@@ -130,7 +154,7 @@ impl AudioPlayer {
                                     current_sink,
                                     0.0,
                                     volume,
-                                    Duration::from_millis(20),
+                                    Duration::from_millis(50),
                                 );
 
                                 seek_result

@@ -1,17 +1,48 @@
-import { Track } from "../track/track";
+import type { Track } from "../track/track";
+import { PlaybackQueue } from "../../../queue";
 
-export interface PlaybackProgress {
-  trackId: string;
-  positionMs: number;
-  durationMs: number;
-  isPlaying: boolean;
-  volume: number;
+export class PlaybackProgress {
+    trackId: string;
+    positionSeconds: number;
+    durationSeconds: number;
+    isPlaying: boolean;
+
+    constructor() {
+        this.trackId = "";
+        this.positionSeconds = 0;
+        this.durationSeconds = 0;
+        this.isPlaying = false;
+    }
+
+    setPosition(positionSeconds: number) {
+        this.positionSeconds = Math.min(
+            positionSeconds,
+            this.durationSeconds
+        );
+    }
+
+    getPosition(): number {
+        return this.positionSeconds;
+    }
+
+    setDuration(durationSeconds: number) {
+        this.durationSeconds = durationSeconds;
+    }
+
+    getDuration(): number {
+        return this.durationSeconds;
+    }
 }
 
 export interface PlaybackController {
-  play(path: string): Promise<void>;
-  pause(): Promise<void>;
-  next(): Promise<Track | null>;
-  seek(position: Number): Promise<void>;
-  setVolume(volume: Number): Promise<void>;
+    queue: PlaybackQueue;
+    playbackProgress: PlaybackProgress;
+
+    play(): Promise<void>;
+    pause(): Promise<void>;
+    resume(): Promise<void>;
+    next(): Promise<Track | null>;
+    previous(): Promise<Track | null>;
+    seek(position: number): Promise<void>;
+    setVolume(volume: number): Promise<void>;
 }

@@ -2,12 +2,12 @@
 
 export class PlaybackQueue {
     private tracks: Track[] = [];
-    private currentIndex: number = -1;
-    private looping: boolean = false;
+    private currentIndex = -1;
+    private looping = true;
 
     setQueue(tracks: Track[]) {
         this.tracks = tracks;
-        this.currentIndex = tracks.length > 0 ? 0 : 1;
+        this.currentIndex = tracks.length > 0 ? 0 : -1;
     }
 
     getTracks(): Track[] {
@@ -15,9 +15,11 @@ export class PlaybackQueue {
     }
 
     getCurrentTrack(): Track | null {
-        if (this.currentIndex < 0) return null;
-
         return this.tracks[this.currentIndex] ?? null;
+    }
+
+    getCurrentIndex(): number {
+        return this.currentIndex;
     }
 
     next(): Track | null {
@@ -48,11 +50,20 @@ export class PlaybackQueue {
         return this.getCurrentTrack();
     }
 
-    setLoopgin(looping: boolean) {
+    setLooping(looping: boolean) {
         this.looping = looping;
     }
 
     isLooping(): boolean {
         return this.looping;
+    }
+
+    select(index: number): Track | null {
+        if (index < 0 || index >= this.tracks.length) {
+            return null;
+        }
+
+        this.currentIndex = index;
+        return this.getCurrentTrack();
     }
 }
