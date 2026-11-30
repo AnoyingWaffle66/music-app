@@ -8,6 +8,8 @@ interface PlaybackProgressDisplayProps {
     duration: number;
     onSeek: (position: number) => void;
     onSeekComplete: (position: number) => void;
+    /** Single-row layout with the times beside the bar (bottom bar). */
+    compact?: boolean;
 }
 
 function formatTime(seconds: number): string {
@@ -25,7 +27,8 @@ export function PlaybackProgressDisplay({
     position,
     duration,
     onSeek,
-    onSeekComplete
+    onSeekComplete,
+    compact = false
 }: PlaybackProgressDisplayProps) {
     const [hoverPosition, setHoverPosition] = useState<number | null>(null);
 
@@ -60,11 +63,21 @@ export function PlaybackProgressDisplay({
     );
 
     return (
-        <div className="playback-progress">
-            <div className="playback-progress__times">
-                <span>{formatTime(position)}</span>
-                <span>{formatTime(remaining)}</span>
-            </div>
+        <div
+            className={`playback-progress ${
+                compact ? "playback-progress--compact" : ""
+            }`}
+        >
+            {compact ? (
+                <span className="playback-progress__time">
+                    {formatTime(position)}
+                </span>
+            ) : (
+                <div className="playback-progress__times">
+                    <span>{formatTime(position)}</span>
+                    <span>{formatTime(remaining)}</span>
+                </div>
+            )}
 
             <div
                 className="playback-progress__slider"
@@ -104,6 +117,12 @@ export function PlaybackProgressDisplay({
                     disabled={duration <= 0}
                 />
             </div>
+
+            {compact && (
+                <span className="playback-progress__time">
+                    {formatTime(duration)}
+                </span>
+            )}
         </div>
     );
 }

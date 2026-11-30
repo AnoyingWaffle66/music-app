@@ -1,5 +1,5 @@
-
 import { PlaybackState } from "../../enums/PlaybackState";
+import { PauseFilledIcon, PlayFilledIcon } from "../icons/icons";
 
 export interface PlaybackButtonProps {
     state: PlaybackState;
@@ -19,15 +19,7 @@ export const PlaybackButton = ({
             aria-label={isPlaying ? "Pause" : "Play"}
             title={isPlaying ? "Pause" : "Play"}
         >
-            {isPlaying ? (
-                <svg viewBox="0 0 24 24">
-                    <path d="M8 5h3v14H8zM15 5h3v14h-3z" />
-                </svg>
-            ) : (
-                <svg viewBox="0 0 24 24">
-                    <path d="M7 4.5v15l12-7.5z" />
-                </svg>
-            )}
+            {isPlaying ? <PauseFilledIcon /> : <PlayFilledIcon />}
         </button>
     );
 };

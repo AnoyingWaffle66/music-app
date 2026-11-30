@@ -2,6 +2,7 @@
 import {
     type PlaybackController,
     PlaybackProgress,
+    type PlaybackSource,
     type Track
 } from "@music/shared-types";
 import { PlaybackQueue } from "@music/queue";
@@ -15,6 +16,23 @@ export interface PlaybackSnapshot {
     volume: number;
     status: string;
     looping: boolean;
+    // Mirrors PlaybackQueue.getVersion() so React re-renders on queue changes
+    // that don't otherwise touch playback state (e.g. "Add to queue").
+    queueVersion: number;
+}
+
+interface PlaybackStatus {
+    position: number;
+    finished: boolean;
+}
+
+/**
+ * The backend reports the decoder's duration, which is unknown for some files
+ * (e.g. MP3s without a Xing header). Fall back to the duration the library
+ * scan read from the file's tags.
+ */
+function resolveDuration(decoded: number | null, track: Track): number {
+    return decoded ?? track.duration ?? 0;
 }
 
 export class PlaybackControllerDesktop implements PlaybackController {
@@ -27,7 +45,8 @@ export class PlaybackControllerDesktop implements PlaybackController {
         duration: 0,
         volume: 0.05,
         status: "Fine",
-        looping: true
+        looping: true,
+        queueVersion: 0
     };
 
     private listeners = new Set<() => void>();
@@ -51,7 +70,8 @@ export class PlaybackControllerDesktop implements PlaybackController {
     private updateSnapshot(update: Partial<PlaybackSnapshot>) {
         this.snapshot = {
             ...this.snapshot,
-            ...update
+            ...update,
+            queueVersion: this.queue.getVersion()
         };
 
         this.listeners.forEach(listener => listener());
@@ -66,18 +86,22 @@ export class PlaybackControllerDesktop implements PlaybackController {
         });
     }
 
-    setQueue(tracks: Track[]) {
-        this.stopProgressPolling();
-        this.queue.setQueue(tracks);
+    /**
+     * Replaces the main queue with `tracks` (a playlist, the library, ...) and
+     * starts playing at `startIndex`. "Add to queue" tracks stay queued.
+     */
+    async playSource(
+        source: PlaybackSource,
+        tracks: Track[],
+        startIndex = 0
+    ): Promise<void> {
+        if (tracks.length === 0) {
+            this.updateSnapshot({ status: "Nothing to play" });
+            return;
+        }
 
-        this.playbackProgress = new PlaybackProgress();
-
-        this.updateSnapshot({
-            state: PlaybackState.STOPPED,
-            position: 0,
-            duration: 0,
-            status: "Fine"
-        });
+        this.queue.setMain(tracks, startIndex, source);
+        await this.play();
     }
 
     async play(): Promise<void> {
@@ -91,13 +115,12 @@ export class PlaybackControllerDesktop implements PlaybackController {
         }
 
         try {
-            await invoke("play_file", {
-                path: track.uri
-            });
+            const duration = resolveDuration(
+                await invoke<number | null>("play_file", { path: track.uri }),
+                track
+            );
 
             this.playbackProgress.isPlaying = true;
-
-            const duration = await invoke<number>("get_duration");
 
             this.playbackProgress.setDuration(duration);
 
@@ -227,11 +250,10 @@ export class PlaybackControllerDesktop implements PlaybackController {
         this.requestInProgress = true;
 
         try {
-            const position = await invoke<number>("get_position");
+            const { position, finished } =
+                await invoke<PlaybackStatus>("get_playback_status");
 
             if (this.changingPosition) return;
-
-            const finished = await invoke<boolean>("is_end");
 
             if (finished) {
                 await this.next();
@@ -266,6 +288,30 @@ export class PlaybackControllerDesktop implements PlaybackController {
         });
     }
 
+    addToQueue(track: Track): void {
+        this.queue.enqueue(track);
+        this.updateSnapshot({});
+    }
+
+    playNext(track: Track): void {
+        this.queue.enqueueNext(track);
+        this.updateSnapshot({});
+    }
+
+    removeFromQueue(entryId: string): void {
+        if (this.queue.removeFromPriority(entryId)) {
+            this.updateSnapshot({});
+        }
+    }
+
+    async playPriorityEntry(entryId: string): Promise<void> {
+        const track = this.queue.playFromPriority(entryId);
+
+        if (!track) return;
+
+        await this.play();
+    }
+
     async selectTrack(index: number, autoPlay = true): Promise<void> {
         const track = this.queue.select(index);
 
@@ -274,27 +320,36 @@ export class PlaybackControllerDesktop implements PlaybackController {
         if (autoPlay) {
             await this.play();
         } else {
-            try {
-                await invoke("load_file", {
-                    path: track.uri,
-                });
+            await this.loadCurrentTrack();
+        }
+    }
 
-                const duration = await invoke<number>(
-                    "get_duration"
-                );
+    /**
+     * Loads the queue's current track into the player without starting
+     * playback (used when restoring a session).
+     */
+    async loadCurrentTrack(): Promise<void> {
+        const track = this.queue.getCurrentTrack();
 
-                this.playbackProgress.isPlaying = false;
-                this.playbackProgress.setDuration(duration);
+        if (!track) return;
 
-                this.updateSnapshot({
-                    state: PlaybackState.PAUSED,
-                    position: 0,
-                    duration,
-                    status: "Fine",
-                });
-            } catch (error) {
-                this.setError(error);
-            }
+        try {
+            const duration = resolveDuration(
+                await invoke<number | null>("load_file", { path: track.uri }),
+                track
+            );
+
+            this.playbackProgress.isPlaying = false;
+            this.playbackProgress.setDuration(duration);
+
+            this.updateSnapshot({
+                state: PlaybackState.PAUSED,
+                position: 0,
+                duration,
+                status: "Fine",
+            });
+        } catch (error) {
+            this.setError(error);
         }
     }
 }

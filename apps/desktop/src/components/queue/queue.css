@@ -109,11 +109,13 @@
     background: transparent;
     color: white;
     text-align: left;
-    cursor: pointer;
+    cursor: default;
     font-size: 14px;
 }
 
-.queue__item:hover:not(:disabled) {
+.queue__item:hover,
+.queue__item:focus-within,
+.queue__item--menu-open {
     background: #191919;
 }
 
@@ -170,8 +172,91 @@
     padding: 12px 0;
 }
 
-/* Virtualized queue items are positioned absolutely within .queue__list. */
-.queue__list .queue__item {
-    position: static;
-    margin: 0;
+/* ---------- Virtualization ---------- */
+
+/* Sized to the full list height so the scrollbar is correct; only the
+   visible items (plus overscan) are actually rendered inside it. */
+.queue__viewport {
+    position: relative;
+    width: 100%;
+    flex-shrink: 0;
+}
+
+.queue__virtual-item {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+}
+
+/* ---------- Section headers ---------- */
+
+.queue__section {
+    flex-shrink: 0;
+    padding: 12px 0 6px;
+    color: #aaa;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+/* ---------- Hover actions ---------- */
+
+.queue__actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    padding-right: 4px;
+    /* Kept in the DOM and hidden with CSS so hovering never re-renders rows. */
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+}
+
+.queue__item:hover .queue__actions,
+.queue__item:focus-within .queue__actions,
+.queue__item--menu-open .queue__actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.queue__action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.queue__action:hover {
+    background: #2a2a2a;
+    color: #fff;
+}
+
+.queue__action:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: 1px;
+}
+
+.queue__action svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.queue__action svg.queue__more-icon {
+    fill: currentColor;
+    stroke: none;
 }

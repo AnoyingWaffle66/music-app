@@ -1,80 +1,142 @@
-import { useState, useEffect } from "react";
+
+import { useEffect, useState } from "react";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import "./CoverArt.css";
 
+// Built once and shared by every placeholder. The background gradient lives
+// in CSS (.cover-art__placeholder) instead of an SVG <linearGradient>, whose
+// id would be duplicated in every row.
+const PLACEHOLDER_BARS = (
+    <svg viewBox="0 0 100 100" aria-hidden="true">
+        {Array.from({ length: 9 }, (_, i) => (
+            <rect
+                key={i}
+                x={22 + i * 7}
+                y={25 + (i % 3) * 3}
+                width="4"
+                height={50 - (i % 3) * 6}
+                fill="#38bdf8"
+                opacity="0.65"
+            />
+        ))}
+    </svg>
+);
+
+/**
+ * Artwork lookups are cached for the session by track URI. Resolved values
+ * are kept separately so a remounting row (e.g. scrolled back into the
+ * virtualized queue) renders its image on the first frame, with no
+ * placeholder flash and no IPC round-trip.
+ */
+const resolvedArtwork = new Map<string, string | null>();
+const pendingArtwork = new Map<string, Promise<string | null>>();
+
+function fetchArtwork(trackUri: string): Promise<string | null> {
+    let pending = pendingArtwork.get(trackUri);
+
+    if (!pending) {
+        pending = invoke<string | null>("get_track_artwork", { path: trackUri })
+            .then(cachedPath => {
+                const src = cachedPath ? convertFileSrc(cachedPath) : null;
+                resolvedArtwork.set(trackUri, src);
+                return src;
+            })
+            .finally(() => pendingArtwork.delete(trackUri));
+
+        pendingArtwork.set(trackUri, pending);
+    }
+
+    return pending;
+}
+
+// Rows that flash past during a fast scroll unmount before this elapses and
+// never hit the backend.
+const LOAD_DELAY_MS = 75;
+
 interface CoverArtProps {
-    src?: string;
+    trackUri?: string;
+    /**
+     * A remote image (e.g. an online search result) used instead of looking
+     * up `trackUri`'s embedded artwork. `null` shows the placeholder.
+     */
+    src?: string | null;
     alt?: string;
     className?: string;
     width?: number;
     height?: number;
 }
 
+/** `undefined` = not looked up yet, `null` = the track has no artwork. */
+function cachedSrc(trackUri?: string): string | null | undefined {
+    return trackUri ? resolvedArtwork.get(trackUri) : null;
+}
+
 export function CoverArt({
+    trackUri,
     src,
     alt = "Cover art",
     className = "",
     width = 76,
     height = 76,
 }: CoverArtProps) {
-    const [showPlaceholder, setShowPlaceholder] = useState(!src);
+    const [imageSrc, setImageSrc] = useState(() =>
+        src !== undefined ? src : cachedSrc(trackUri)
+    );
+    const [failed, setFailed] = useState(false);
 
-    // Reset the placeholder state whenever the source changes so that a new
-    // track's cover art gets a chance to load instead of sticking with the
-    // placeholder from a previous track.
     useEffect(() => {
-        setShowPlaceholder(!src);
-    }, [src]);
+        if (src !== undefined) {
+            setImageSrc(src);
+            setFailed(false);
+            return;
+        }
+
+        const cached = cachedSrc(trackUri);
+
+        setImageSrc(cached);
+        setFailed(false);
+
+        if (!trackUri || cached !== undefined) return;
+
+        let cancelled = false;
+
+        const timer = setTimeout(() => {
+            fetchArtwork(trackUri)
+                .then(src => {
+                    if (!cancelled) setImageSrc(src);
+                })
+                .catch(error => {
+                    if (!cancelled) {
+                        console.error("Failed to load track artwork:", error);
+                        setFailed(true);
+                    }
+                });
+        }, LOAD_DELAY_MS);
+
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [trackUri, src]);
 
     return (
         <div
             className={`cover-art ${className}`.trim()}
             style={{ width, height }}
         >
-            {src && !showPlaceholder ? (
+            {imageSrc && !failed ? (
                 <img
                     className="cover-art__image"
-                    src={src}
+                    src={imageSrc}
                     alt={alt}
-                    onError={() => setShowPlaceholder(true)}
                     width={width}
                     height={height}
                     loading="lazy"
+                    onError={() => setFailed(true)}
                 />
             ) : (
                 <div className="cover-art__placeholder">
-                    <svg viewBox="0 0 100 100">
-                        <defs>
-                            <linearGradient
-                                id="artGradient"
-                                x1="0"
-                                y1="0"
-                                x2="1"
-                                y2="1"
-                            >
-                                <stop offset="0%" stopColor="#253d83" />
-                                <stop offset="100%" stopColor="#111b3e" />
-                            </linearGradient>
-                        </defs>
-
-                        <rect
-                            width="100"
-                            height="100"
-                            rx="12"
-                            fill="url(#artGradient)"
-                        />
-
-                        {Array.from({ length: 9 }).map((_, i) => (
-                            <rect
-                                key={i}
-                                x={22 + i * 7}
-                                y={25 + (i % 3) * 3}
-                                width="4"
-                                height={50 - (i % 3) * 6}
-                                fill="#38bdf8"
-                                opacity="0.65"
-                            />
-                        ))}
-                    </svg>
+                    {PLACEHOLDER_BARS}
                 </div>
             )}
         </div>

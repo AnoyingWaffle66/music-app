@@ -1,171 +1,187 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Track } from "@music/shared-types";
-import { CoverArt } from "../cover-art/CoverArt";
+import type { QueueEntry } from "@music/queue";
+import { ContextMenu, type MenuAnchor } from "../context-menu/ContextMenu";
+import { QueueRow } from "./QueueRow";
+import { buildListItems, getQueueMenuItems } from "./queue-items";
+import { useAutoHideScrollbar } from "./use-auto-hide-scrollbar";
+import type { QueueActions, QueueRowData } from "./types";
 import "./queue.css";
 
-interface QueueContentProps {
+export type { QueueActions } from "./types";
+
+interface QueueDataProps {
     tracks: Track[];
     currentIndex: number;
+    priorityEntries: QueueEntry[];
+    priorityCurrent: QueueEntry | null;
     isLooping: boolean;
-    onSelect: (index: number) => void;
+    isPlaying: boolean;
+    actions: QueueActions;
 }
 
-interface QueueWrapperProps {
+interface QueueWrapperProps extends QueueDataProps {
     className?: string;
-    tracks: Track[];
-    currentIndex: number;
-    isLooping: boolean;
-    onSelect: (index: number) => void;
+}
+
+// Estimates only; the virtualizer measures real heights after mounting.
+const ROW_HEIGHT = 64; // 8px padding × 2 + 48px artwork
+const SECTION_HEIGHT = 33;
+const ROW_GAP = 2;
+const OVERSCAN = 8;
+
+// How long the scrollbar stays visible after scrolling stops.
+const SCROLLBAR_HIDE_DELAY_MS = 2000;
+
+interface OpenMenu {
+    rowKey: string;
+    anchor: MenuAnchor;
+    row: QueueRowData;
 }
 
 function QueueContent({
     tracks,
     currentIndex,
+    priorityEntries,
+    priorityCurrent,
     isLooping,
-    onSelect
-}: QueueContentProps) {
-    const [isScrolling, setIsScrolling] = useState(false);
-    const scrollTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+    isPlaying,
+    actions,
+}: QueueDataProps) {
+    const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
+    const listRef = useRef<HTMLDivElement>(null);
 
-    const handleScroll = () => {
-        setIsScrolling(true);
+    const showScrollbar = useAutoHideScrollbar(
+        listRef,
+        "queue__list--scrolling",
+        SCROLLBAR_HIDE_DELAY_MS
+    );
 
-        if (scrollTimeout.current) {
-            clearTimeout(scrollTimeout.current);
-        }
+    // Rebuilt only when the queue itself changes. Play/pause, scrolling and
+    // opening a menu reuse the same row objects, so memoized rows bail out.
+    const items = useMemo(
+        () =>
+            buildListItems(
+                tracks,
+                currentIndex,
+                priorityEntries,
+                priorityCurrent,
+                isLooping
+            ),
+        [tracks, currentIndex, priorityEntries, priorityCurrent, isLooping]
+    );
 
-        scrollTimeout.current = setTimeout(() => {
-            setIsScrolling(false);
-            scrollTimeout.current = null;
-        }, 2000);
-    };
+    const virtualizer = useVirtualizer({
+        count: items.length,
+        getScrollElement: () => listRef.current,
+        estimateSize: index =>
+            items[index].type === "section" ? SECTION_HEIGHT : ROW_HEIGHT,
+        getItemKey: index => items[index].key,
+        gap: ROW_GAP,
+        overscan: OVERSCAN,
+    });
 
-    useEffect(() => {
-        return () => {
-            if (scrollTimeout.current) {
-                clearTimeout(scrollTimeout.current);
-            }
-        };
+    const closeMenu = useCallback(() => setOpenMenu(null), []);
+
+    // The "More options" button toggles; a right-click always (re)opens at the
+    // cursor.
+    const showMenu = useCallback((row: QueueRowData, anchor: MenuAnchor) => {
+        setOpenMenu(prev =>
+            anchor instanceof HTMLElement && prev?.rowKey === row.key
+                ? null
+                : { rowKey: row.key, anchor, row }
+        );
     }, []);
 
-    // Compute display order: the currently playing track renders at the top.
-    // Tracks below it in the Track[] follow in playback order. When looping is
-    // enabled, tracks above the current track wrap around to the bottom since
-    // they come up next; otherwise they are omitted as they have already played.
-    const displayTracks: { track: Track; originalIndex: number; displayPosition: number }[] = [];
+    const handleScroll = () => {
+        showScrollbar();
 
-    if (currentIndex >= 0 && currentIndex < tracks.length) {
-        const current = tracks[currentIndex];
-        const after = tracks.slice(currentIndex + 1);
+        // A fixed-position menu would drift away from its row while scrolling.
+        setOpenMenu(null);
+    };
 
-        const orderedTracks = [current, ...after];
-
-        if (isLooping) {
-            orderedTracks.push(...tracks.slice(0, currentIndex));
-        }
-
-        orderedTracks.forEach((track, displayPosition) => {
-            const originalIndex = tracks.indexOf(track);
-            displayTracks.push({ track, originalIndex, displayPosition });
-        });
-    } else {
-        tracks.forEach((track, originalIndex) => {
-            displayTracks.push({ track, originalIndex, displayPosition: originalIndex });
-        });
-    }
+    // Rows shift when the queue changes (track advanced, entry removed, ...),
+    // which would leave the menu pointing at the wrong row or a removed one.
+    useEffect(() => {
+        setOpenMenu(null);
+    }, [items]);
 
     return (
         <>
             <h2>Queue</h2>
 
-            {tracks.length === 0 ? (
-                <div className="queue__empty">
-                    No tracks in queue
-                </div>
+            {items.length === 0 ? (
+                <div className="queue__empty">No tracks in queue</div>
             ) : (
                 <div
-                    className={`queue__list ${
-                        isScrolling ? "queue__list--scrolling" : ""
-                    }`}
+                    ref={listRef}
+                    className="queue__list"
                     onScroll={handleScroll}
                 >
-                    {displayTracks.map(({ track, originalIndex, displayPosition }) => {
-                        const isPlaying = originalIndex === currentIndex;
+                    <div
+                        className="queue__viewport"
+                        style={{ height: virtualizer.getTotalSize() }}
+                    >
+                        {virtualizer.getVirtualItems().map(virtualItem => {
+                            const item = items[virtualItem.index];
 
-                        return (
-                            <button
-                                key={track.id}
-                                className={`queue__item ${
-                                    isPlaying ? "queue__item--active" : ""
-                                }`}
-                                onClick={() => onSelect(originalIndex)}
-                                aria-current={isPlaying ? "true" : undefined}
-                            >
-                                <span className="queue__number">
-                                    {displayPosition + 1}
-                                </span>
-
-                                <CoverArt
-                                    src={track.coverArt}
-                                    width={48}
-                                    height={48}
-                                    className="queue__artwork"
-                                />
-
-                                <div className="queue__info">
-                                    <span className="queue__title">
-                                        {track.title}
-                                    </span>
-                                    {track.artist && (
-                                        <span className="queue__artist">
-                                            {track.artist}
-                                        </span>
+                            return (
+                                <div
+                                    key={virtualItem.key}
+                                    ref={virtualizer.measureElement}
+                                    data-index={virtualItem.index}
+                                    className="queue__virtual-item"
+                                    style={{
+                                        transform: `translateY(${virtualItem.start}px)`,
+                                    }}
+                                >
+                                    {item.type === "section" ? (
+                                        <div className="queue__section">
+                                            {item.label}
+                                        </div>
+                                    ) : (
+                                        <QueueRow
+                                            row={item.row}
+                                            number={item.number}
+                                            isPlaying={
+                                                item.row.kind === "current" &&
+                                                isPlaying
+                                            }
+                                            isMenuOpen={
+                                                openMenu?.rowKey === item.key
+                                            }
+                                            actions={actions}
+                                            onShowMenu={showMenu}
+                                        />
                                     )}
                                 </div>
-
-                                {isPlaying && (
-                                    <span className="queue__playing">
-                                        Playing
-                                    </span>
-                                )}
-                            </button>
-                        );
-                    })}
+                            );
+                        })}
+                    </div>
                 </div>
+            )}
+
+            {openMenu && (
+                <ContextMenu
+                    anchor={openMenu.anchor}
+                    items={getQueueMenuItems(openMenu.row, actions)}
+                    onClose={closeMenu}
+                />
             )}
         </>
     );
 }
 
 // Memoized on data-only props so toggling visibility (className) does NOT
-// re-render the track list. The wrapper handles the className transition
-// independently and immediately.
-const MemoizedQueueContent = memo(
-    QueueContent,
-    (prev, next) => {
-        if (prev.tracks !== next.tracks) return false;
-        if (prev.currentIndex !== next.currentIndex) return false;
-        if (prev.isLooping !== next.isLooping) return false;
-        if (prev.onSelect !== next.onSelect) return false;
-        return true;
-    }
-);
+// re-render the track list. All props are expected to be referentially
+// stable between unrelated renders.
+const MemoizedQueueContent = memo(QueueContent);
 
-function QueueWrapper({
-    className,
-    tracks,
-    currentIndex,
-    isLooping,
-    onSelect
-}: QueueWrapperProps) {
+function QueueWrapper({ className, ...data }: QueueWrapperProps) {
     return (
         <section className={`queue ${className ?? ""}`}>
-            <MemoizedQueueContent
-                tracks={tracks}
-                currentIndex={currentIndex}
-                isLooping={isLooping}
-                onSelect={onSelect}
-            />
+            <MemoizedQueueContent {...data} />
         </section>
     );
 }

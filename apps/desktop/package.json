@@ -14,6 +14,7 @@
     "@music/queue": "workspace:^",
     "@music/shared-types": "workspace:^",
     "@tanstack/react-query": "^5.107.1",
+    "@tanstack/react-virtual": "^3.14.28",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "react": "19.3.1",

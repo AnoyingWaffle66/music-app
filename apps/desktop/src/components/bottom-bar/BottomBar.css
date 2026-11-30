@@ -1,0 +1,109 @@
+.bottom-bar {
+    grid-area: bottom;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 16px;
+    height: 88px;
+    padding: 0 16px;
+    background: #050505;
+    border-top: 1px solid #1f1f1f;
+}
+
+/* ---------- Track ---------- */
+
+.bottom-bar__track {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.bottom-bar__artwork {
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    cursor: pointer;
+}
+
+.bottom-bar__artwork .cover-art {
+    border-radius: 6px;
+}
+
+.bottom-bar__metadata {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    min-width: 0;
+}
+
+.bottom-bar__title {
+    max-width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    color: #fff;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bottom-bar__title:hover {
+    text-decoration: underline;
+}
+
+.bottom-bar__artist {
+    max-width: 100%;
+    color: #aaa;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bottom-bar__idle {
+    color: #777;
+    font-size: 13px;
+}
+
+/* ---------- Controls ---------- */
+
+.bottom-bar__center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    max-width: 620px;
+    justify-self: center;
+}
+
+.bottom-bar__controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.bottom-bar__controls .playback-button {
+    width: 40px;
+    height: 40px;
+}
+
+.bottom-bar__spacer {
+    width: 32px;
+}
+
+.bottom-bar__right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}

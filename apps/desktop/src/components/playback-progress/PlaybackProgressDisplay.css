@@ -120,3 +120,31 @@
 .volume-control .rc-slider-handle-dragging {
     opacity: 0 !important;
 }
+/* ---------- Compact (bottom bar) ---------- */
+
+.playback-progress--compact {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+}
+
+.playback-progress--compact .playback-progress__slider {
+    flex: 1;
+    padding-top: 0;
+}
+
+.playback-progress--compact .playback-progress__preview-fill {
+    top: 0;
+}
+
+.playback-progress--compact .playback-progress__tooltip {
+    top: -26px;
+}
+
+.playback-progress__time {
+    min-width: 38px;
+    color: #888;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
