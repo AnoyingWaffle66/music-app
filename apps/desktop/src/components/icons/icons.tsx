@@ -1,0 +1,174 @@
+/**
+ * Shared SVG icons. Icons only define geometry; fill/stroke comes from the
+ * surrounding CSS (e.g. `.icon-button svg`, `.queue__action svg`).
+ *
+ * There are two play/pause styles: the outline glyphs suit stroked contexts
+ * (queue rows), the filled glyphs suit filled contexts (main play button).
+ */
+
+interface IconProps {
+    className?: string;
+}
+
+/* ---------- Playback ---------- */
+
+export const PlayIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M7 5l12 7-12 7z" />
+    </svg>
+);
+
+export const PauseIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M8 5v14" />
+        <path d="M16 5v14" />
+    </svg>
+);
+
+export const PlayFilledIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M7 4.5v15l12-7.5z" />
+    </svg>
+);
+
+export const PauseFilledIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M8 5h3v14H8zM15 5h3v14h-3z" />
+    </svg>
+);
+
+export const PreviousIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M6 5v14" />
+        <path d="M19 5L8 12l11 7z" />
+    </svg>
+);
+
+export const NextIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M18 5v14" />
+        <path d="M5 5l11 7-11 7z" />
+    </svg>
+);
+
+export const RepeatIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M17 2l4 4-4 4" />
+        <path d="M3 11V9a3 3 0 0 1 3-3h15" />
+        <path d="M7 22l-4-4 4-4" />
+        <path d="M21 13v2a3 3 0 0 1-3 3H3" />
+    </svg>
+);
+
+export const VolumeIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M11 5L6 9H3v6h3l5 4z" />
+        <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+    </svg>
+);
+
+/* ---------- Library / queue ---------- */
+
+export const FolderIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
+);
+
+export const QueueIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M3 8h18" />
+        <path d="M3 12h18" />
+        <path d="M3 16h18" />
+    </svg>
+);
+
+export const AddToQueueIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M3 6h13" />
+        <path d="M3 11h13" />
+        <path d="M3 16h7" />
+        <path d="M18 13v8" />
+        <path d="M14 17h8" />
+    </svg>
+);
+
+export const MoreIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <circle cx="5" cy="12" r="1.6" />
+        <circle cx="12" cy="12" r="1.6" />
+        <circle cx="19" cy="12" r="1.6" />
+    </svg>
+);
+
+/* ---------- Collections ---------- */
+
+const HEART_PATH =
+    "M12 20.5s-7.5-4.6-9.2-9.4C1.6 7.6 3.9 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.8 1.2-1.7 2.8-2.8 4.8-2.8 3.3 0 5.6 3.1 4.4 6.6-1.7 4.8-9.2 9.4-9.2 9.4z";
+
+export const HeartIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d={HEART_PATH} />
+    </svg>
+);
+
+/** Same geometry as HeartIcon; the surrounding CSS fills it. */
+export const HeartFilledIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d={HEART_PATH} />
+    </svg>
+);
+
+export const PlusIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M12 5v14" />
+        <path d="M5 12h14" />
+    </svg>
+);
+
+export const DownloadIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M12 4v11" />
+        <path d="M7 10.5l5 5 5-5" />
+        <path d="M5 19.5h14" />
+    </svg>
+);
+
+export const CloseIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M6 6l12 12" />
+        <path d="M18 6L6 18" />
+    </svg>
+);
+
+export const SearchIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="M16 16l4.5 4.5" />
+    </svg>
+);
+
+/* ---------- Navigation ---------- */
+
+export const MusicNoteIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M9 18V5l11-2v13" />
+        <circle cx="6" cy="18" r="3" />
+        <circle cx="17" cy="16" r="3" />
+    </svg>
+);
+
+export const LibraryIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M4 4v16" />
+        <path d="M9 4v16" />
+        <path d="M14 4.5l5.5 15" />
+    </svg>
+);
+
+export const DiscIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="2.5" />
+    </svg>
+);
