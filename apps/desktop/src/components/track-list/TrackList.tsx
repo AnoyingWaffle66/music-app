@@ -1,0 +1,318 @@
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import type { Track } from "@music/shared-types";
+import { PlaybackState } from "../../enums/PlaybackState";
+import type { PlaybackSnapshot } from "../../playback-controller";
+import { usePlayback } from "../../playback-context";
+import { usePlaybackSelector } from "../../use-playback";
+import {
+    ContextMenu,
+    pointFromEvent,
+    type ContextMenuItem,
+    type MenuAnchor,
+} from "../context-menu/ContextMenu";
+import { CoverArt } from "../cover-art/CoverArt";
+import { MoreIcon, PauseIcon, PlayIcon } from "../icons/icons";
+import { LikeButton } from "../like-button/LikeButton";
+import { formatDuration } from "../../format";
+import { useRowDrag } from "./use-row-drag";
+import "./TrackList.css";
+
+export interface TrackListRow {
+    /** Unique within the list (playlist entry id, or track id). */
+    key: string;
+    /** null when the track is no longer in the library. */
+    track: Track | null;
+    /** Set for playlist rows. */
+    entryId?: string;
+}
+
+interface TrackListProps {
+    rows: TrackListRow[];
+    emptyMessage: string;
+    /** Plays the row at `index`. Never called for unavailable rows. */
+    onPlay: (index: number) => void;
+    /** Page-specific entries; "Play" is added in front for available rows. */
+    getMenuItems: (row: TrackListRow) => ContextMenuItem[];
+    /**
+     * Enables drag-to-reorder. `to` is the row's index after the move.
+     */
+    onReorder?: (from: number, to: number) => void;
+}
+
+const ROW_HEIGHT = 56;
+const OVERSCAN = 10;
+
+const selectNowPlaying = (snapshot: PlaybackSnapshot) => ({
+    state: snapshot.state,
+    queueVersion: snapshot.queueVersion,
+});
+
+interface OpenMenu {
+    key: string;
+    anchor: MenuAnchor;
+    row: TrackListRow;
+    index: number;
+}
+
+/**
+ * Virtualized song table. Rows are memoized; only the row for the current
+ * track re-renders on play/pause.
+ */
+export function TrackList({
+    rows,
+    emptyMessage,
+    onPlay,
+    getMenuItems,
+    onReorder,
+}: TrackListProps) {
+    const { controller, actions } = usePlayback();
+    const { state } = usePlaybackSelector(controller, selectNowPlaying);
+    const currentTrackId = controller.queue.getCurrentTrack()?.id;
+    const isPlaying = state === PlaybackState.PLAYING;
+
+    const listRef = useRef<HTMLDivElement>(null);
+    const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
+
+    const virtualizer = useVirtualizer({
+        count: rows.length,
+        getScrollElement: () => listRef.current,
+        estimateSize: () => ROW_HEIGHT,
+        getItemKey: index => rows[index].key,
+        overscan: OVERSCAN,
+    });
+
+    // Rows shift when the list changes (search, removal), which would leave
+    // the menu pointing at the wrong row.
+    useEffect(() => setOpenMenu(null), [rows]);
+
+    const closeMenu = useCallback(() => setOpenMenu(null), []);
+
+    const { drag, startDrag } = useRowDrag({
+        listRef,
+        rowCount: rows.length,
+        rowHeight: ROW_HEIGHT,
+        onDrop: (from, to) => onReorder?.(from, to),
+    });
+
+    const handleDragStart = useCallback(
+        (index: number, event: React.PointerEvent) => {
+            setOpenMenu(null);
+            startDrag(index, event);
+        },
+        [startDrag]
+    );
+
+    // Dropping into the gap on either side of the dragged row is a no-op, so
+    // no indicator is shown there.
+    const showDropIndicator =
+        drag !== null && drag.slot !== drag.from && drag.slot !== drag.from + 1;
+
+    // The "More options" button toggles; a right-click always (re)opens at the
+    // cursor.
+    const showMenu = useCallback(
+        (row: TrackListRow, index: number, anchor: MenuAnchor) => {
+            setOpenMenu(prev =>
+                anchor instanceof HTMLElement && prev?.key === row.key
+                    ? null
+                    : { key: row.key, anchor, row, index }
+            );
+        },
+        []
+    );
+
+    const handlePlay = useCallback(
+        (index: number, isCurrent: boolean) => {
+            if (isCurrent) actions.player.togglePlayback();
+            else onPlay(index);
+        },
+        [actions, onPlay]
+    );
+
+    if (rows.length === 0) {
+        return <div className="track-list__empty">{emptyMessage}</div>;
+    }
+
+    return (
+        <div className="track-list">
+            <div className="track-list__header track-list__grid">
+                <span className="track-list__number">#</span>
+                <span>Title</span>
+                <span className="track-list__album">Album</span>
+                <span />
+                <span className="track-list__duration">Time</span>
+                <span />
+            </div>
+
+            <div
+                ref={listRef}
+                className="track-list__scroll"
+                onScroll={openMenu ? closeMenu : undefined}
+            >
+                <div
+                    className="track-list__viewport"
+                    style={{ height: virtualizer.getTotalSize() }}
+                >
+                    {virtualizer.getVirtualItems().map(item => {
+                        const row = rows[item.index];
+                        const isCurrent =
+                            row.track !== null && row.track.id === currentTrackId;
+
+                        return (
+                            <TrackListRowView
+                                key={item.key}
+                                row={row}
+                                index={item.index}
+                                top={item.start}
+                                isCurrent={isCurrent}
+                                isPlaying={isCurrent && isPlaying}
+                                isMenuOpen={openMenu?.key === row.key}
+                                isDragging={drag?.from === item.index}
+                                onPlay={handlePlay}
+                                onShowMenu={showMenu}
+                                onDragStart={onReorder ? handleDragStart : undefined}
+                            />
+                        );
+                    })}
+
+                    {showDropIndicator && (
+                        <div
+                            className="track-list__drop-indicator"
+                            style={{ transform: `translateY(${drag.slot * ROW_HEIGHT}px)` }}
+                        />
+                    )}
+                </div>
+            </div>
+
+            {openMenu && (
+                <ContextMenu
+                    anchor={openMenu.anchor}
+                    items={[
+                        ...(openMenu.row.track
+                            ? [{ label: "Play", onSelect: () => onPlay(openMenu.index) }]
+                            : []),
+                        ...getMenuItems(openMenu.row),
+                    ]}
+                    onClose={closeMenu}
+                />
+            )}
+        </div>
+    );
+}
+
+interface TrackListRowViewProps {
+    row: TrackListRow;
+    index: number;
+    top: number;
+    isCurrent: boolean;
+    isPlaying: boolean;
+    isMenuOpen: boolean;
+    isDragging: boolean;
+    onPlay: (index: number, isCurrent: boolean) => void;
+    /** Toggles the menu for a button anchor; opens it for a point. */
+    onShowMenu: (row: TrackListRow, index: number, anchor: MenuAnchor) => void;
+    onDragStart?: (index: number, event: React.PointerEvent) => void;
+}
+
+const TrackListRowView = memo(function TrackListRowView({
+    row,
+    index,
+    top,
+    isCurrent,
+    isPlaying,
+    isMenuOpen,
+    isDragging,
+    onPlay,
+    onShowMenu,
+    onDragStart,
+}: TrackListRowViewProps) {
+    const { track } = row;
+    const unavailable = track === null;
+    const title = track?.title ?? "Unavailable song";
+
+    return (
+        <div
+            className={[
+                "track-list__row",
+                "track-list__grid",
+                isCurrent ? "track-list__row--current" : "",
+                isMenuOpen ? "track-list__row--menu-open" : "",
+                unavailable ? "track-list__row--unavailable" : "",
+                onDragStart ? "track-list__row--reorderable" : "",
+                isDragging ? "track-list__row--dragging" : "",
+            ].join(" ")}
+            style={{ transform: `translateY(${top}px)` }}
+            onPointerDown={onDragStart ? event => onDragStart(index, event) : undefined}
+            aria-current={isCurrent ? "true" : undefined}
+            onContextMenu={event => {
+                event.preventDefault();
+                onShowMenu(row, index, pointFromEvent(event));
+            }}
+            onDoubleClick={() => {
+                // Double-clicking the current row shouldn't pause or restart it.
+                if (!unavailable && !isCurrent) onPlay(index, false);
+            }}
+        >
+            <span className="track-list__number">
+                <span className="track-list__index">{index + 1}</span>
+                {!unavailable && (
+                    <button
+                        className="track-list__play"
+                        onClick={() => onPlay(index, isCurrent)}
+                        onDoubleClick={event => event.stopPropagation()}
+                        title={isPlaying ? `Pause ${title}` : `Play ${title}`}
+                        aria-label={isPlaying ? `Pause ${title}` : `Play ${title}`}
+                    >
+                        {isPlaying ? <PauseIcon /> : <PlayIcon />}
+                    </button>
+                )}
+            </span>
+
+            <span className="track-list__title-cell">
+                <CoverArt
+                    trackUri={track?.uri}
+                    width={40}
+                    height={40}
+                    className="track-list__artwork"
+                />
+                <span className="track-list__text">
+                    <span className="track-list__title">{title}</span>
+                    <span className="track-list__artist">
+                        {unavailable
+                            ? "No longer in your music folder"
+                            : track.artist ?? "Unknown Artist"}
+                    </span>
+                </span>
+            </span>
+
+            <span className="track-list__album">{track?.album ?? ""}</span>
+
+            <span
+                className="track-list__like"
+                onDoubleClick={event => event.stopPropagation()}
+            >
+                {!unavailable && <LikeButton trackId={track.id} />}
+            </span>
+
+            <span className="track-list__duration">
+                {track?.duration ? formatDuration(track.duration) : ""}
+            </span>
+
+            <span
+                className="track-list__more"
+                onDoubleClick={event => event.stopPropagation()}
+            >
+                <button
+                    className="track-list__more-button"
+                    onClick={event => onShowMenu(row, index, event.currentTarget)}
+                    title="More options"
+                    aria-label={`More options for ${title}`}
+                    aria-haspopup="menu"
+                    aria-expanded={isMenuOpen}
+                >
+                    <MoreIcon />
+                </button>
+            </span>
+        </div>
+    );
+});

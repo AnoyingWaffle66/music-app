@@ -1,0 +1,93 @@
+import { useMemo } from "react";
+import { PlaybackState } from "../../enums/PlaybackState";
+import { NowPlaying } from "../../components/now-playing/NowPlaying";
+import { LivePlaybackProgress } from "../../components/playback-progress/LivePlaybackProgress";
+import { PlayerControls } from "../../components/player-controls/PlayerControls";
+import { PlayerStatus } from "../../components/player-status/PlayerStatus";
+import { Queue } from "../../components/queue/queue";
+import type { PlaybackSnapshot } from "../../playback-controller";
+import { usePlayback } from "../../playback-context";
+import { useCollectionsStore } from "../../stores/collections-store";
+import { useNavigationStore } from "../../stores/ui-store";
+import { usePlaybackSelector } from "../../use-playback";
+
+// Everything this page renders except position/duration, which only the
+// progress bar reads. Excluding them keeps 100 ms ticks from re-rendering it.
+const selectPlayerState = (snapshot: PlaybackSnapshot) => ({
+    state: snapshot.state,
+    volume: snapshot.volume,
+    status: snapshot.status,
+    looping: snapshot.looping,
+    queueVersion: snapshot.queueVersion,
+});
+
+/** The full-size player with the queue; the app's original single view. */
+export function PlayerPage() {
+    const { controller, actions } = usePlayback();
+    const playback = usePlaybackSelector(controller, selectPlayerState);
+    const queueVisible = useNavigationStore(state => state.queueVisible);
+    const toggleQueue = useNavigationStore(state => state.toggleQueue);
+
+    const queue = controller.queue;
+    const tracks = queue.getTracks();
+    const currentIndex = queue.getCurrentIndex();
+    const priorityCurrent = queue.getPriorityCurrent();
+    const currentTrack = queue.getCurrentTrack();
+    const savedSource = queue.getSource();
+
+    // The source keeps the name the playlist had when it started playing;
+    // show the current name in case it was renamed since.
+    const playlistName = useCollectionsStore(state =>
+        savedSource?.kind === "playlist"
+            ? state.playlists.find(p => p.id === savedSource.id)?.name
+            : undefined
+    );
+
+    const source = useMemo(
+        () =>
+            savedSource && playlistName
+                ? { ...savedSource, name: playlistName }
+                : savedSource,
+        [savedSource, playlistName]
+    );
+
+    return (
+        <div className="player-page">
+            <div className="player">
+                <NowPlaying
+                    track={currentTrack}
+                    source={source}
+                    currentIndex={currentIndex}
+                    trackCount={tracks.length}
+                    isPlayingFromPriority={priorityCurrent !== null}
+                />
+
+                <LivePlaybackProgress controller={controller} />
+
+                <PlayerControls
+                    state={playback.state}
+                    volume={playback.volume}
+                    looping={playback.looping}
+                    hasTracks={tracks.length > 0}
+                    currentTrackId={currentTrack?.id}
+                    queueVisible={queueVisible}
+                    onToggleQueue={toggleQueue}
+                    actions={actions.player}
+                />
+
+                <PlayerStatus status={playback.status} />
+
+                <Queue
+                    className={queueVisible ? "" : "queue--hidden"}
+                    tracks={tracks}
+                    currentIndex={currentIndex}
+                    priorityEntries={queue.getPriorityEntries()}
+                    priorityCurrent={priorityCurrent}
+                    isLooping={playback.looping}
+                    isPlaying={playback.state === PlaybackState.PLAYING}
+                    actions={actions.queue}
+                />
+            </div>
+        </div>
+    );
+}

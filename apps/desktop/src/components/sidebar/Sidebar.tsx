@@ -1,0 +1,127 @@
+import type { ReactNode } from "react";
+import { usePlayback } from "../../playback-context";
+import { useCollectionsStore } from "../../stores/collections-store";
+import { useNavigationStore, type Page } from "../../stores/ui-store";
+import {
+    createPlaylistWithPrompt,
+    getLikedSongsMenuItems,
+    getNewPlaylistMenuItems,
+    getPlaylistMenuItems,
+} from "../../playlist-actions";
+import { ContextMenu, useMenuAnchor, type ContextMenuItem } from "../context-menu/ContextMenu";
+import { DiscIcon, HeartFilledIcon, LibraryIcon, MusicNoteIcon, PlusIcon } from "../icons/icons";
+import "./Sidebar.css";
+
+function isActive(current: Page, target: Page): boolean {
+    if (current.name === "playlist" && target.name === "playlist") {
+        return current.playlistId === target.playlistId;
+    }
+
+    return current.name === target.name;
+}
+
+interface NavItemProps {
+    page: Page;
+    icon?: ReactNode;
+    label: string;
+    /** Enables a right-click menu. */
+    getContextMenuItems?: () => ContextMenuItem[];
+}
+
+function NavItem({ page, icon, label, getContextMenuItems }: NavItemProps) {
+    const current = useNavigationStore(state => state.page);
+    const navigate = useNavigationStore(state => state.navigate);
+    const active = isActive(current, page);
+    const menu = useMenuAnchor();
+
+    return (
+        <>
+            <button
+                className={[
+                    "sidebar__item",
+                    active ? "sidebar__item--active" : "",
+                    menu.anchor ? "sidebar__item--menu-open" : "",
+                ].join(" ")}
+                onClick={() => navigate(page)}
+                onContextMenu={getContextMenuItems ? menu.openAtCursor : undefined}
+                aria-current={active ? "page" : undefined}
+                title={label}
+            >
+                {icon}
+                <span className="sidebar__label">{label}</span>
+            </button>
+
+            {menu.anchor && getContextMenuItems && (
+                <ContextMenu
+                    anchor={menu.anchor}
+                    items={getContextMenuItems()}
+                    onClose={menu.close}
+                />
+            )}
+        </>
+    );
+}
+
+export function Sidebar() {
+    const playlists = useCollectionsStore(state => state.playlists);
+    const canCreate = useCollectionsStore(state => state.status === "ready");
+    const { playTracks } = usePlayback().actions.library;
+    // Right-clicking empty space in the playlists section offers "New playlist".
+    const sectionMenu = useMenuAnchor();
+
+    return (
+        <nav className="sidebar" aria-label="Main">
+            <div className="sidebar__section">
+                <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
+                <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
+                <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
+            </div>
+
+            <div
+                className="sidebar__section sidebar__section--playlists"
+                onContextMenu={sectionMenu.openAtCursor}
+            >
+                <div className="sidebar__heading">
+                    <span>Your playlists</span>
+                    <button
+                        className="sidebar__add"
+                        onClick={() => void createPlaylistWithPrompt()}
+                        disabled={!canCreate}
+                        title="New playlist"
+                        aria-label="New playlist"
+                    >
+                        <PlusIcon />
+                    </button>
+                </div>
+
+                <div className="sidebar__playlists">
+                    <NavItem
+                        page={{ name: "liked" }}
+                        icon={<HeartFilledIcon className="sidebar__liked-icon" />}
+                        label="Liked Songs"
+                        getContextMenuItems={() => getLikedSongsMenuItems(playTracks)}
+                    />
+
+                    {playlists.map(playlist => (
+                        <NavItem
+                            key={playlist.id}
+                            page={{ name: "playlist", playlistId: playlist.id }}
+                            label={playlist.name}
+                            getContextMenuItems={() =>
+                                getPlaylistMenuItems(playlist, playTracks)
+                            }
+                        />
+                    ))}
+                </div>
+
+                {sectionMenu.anchor && (
+                    <ContextMenu
+                        anchor={sectionMenu.anchor}
+                        items={getNewPlaylistMenuItems()}
+                        onClose={sectionMenu.close}
+                    />
+                )}
+            </div>
+        </nav>
+    );
+}

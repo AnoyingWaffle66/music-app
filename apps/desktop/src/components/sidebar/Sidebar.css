@@ -1,0 +1,138 @@
+.sidebar {
+    grid-area: sidebar;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    padding: 12px 8px;
+    background: #050505;
+    border-right: 1px solid #1f1f1f;
+}
+
+.sidebar__section {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.sidebar__section--playlists {
+    flex: 1;
+    min-height: 0;
+    padding-top: 12px;
+    border-top: 1px solid #1f1f1f;
+}
+
+.sidebar__heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px 6px 12px;
+    color: #888;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.sidebar__add {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #aaa;
+    cursor: pointer;
+}
+
+.sidebar__add:hover:not(:disabled) {
+    background: #1f1f1f;
+    color: #fff;
+}
+
+.sidebar__add:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+.sidebar__add svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.sidebar__playlists {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #2a2a2a transparent;
+}
+
+.sidebar__item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 9px 12px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #bbb;
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+}
+
+.sidebar__item:hover,
+.sidebar__item--menu-open {
+    background: #141414;
+    color: #fff;
+}
+
+.sidebar__item:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: -2px;
+}
+
+.sidebar__item--active {
+    background: #1a1a1a;
+    color: #fff;
+}
+
+.sidebar__item--active svg {
+    color: #ff3232;
+}
+
+.sidebar__item svg {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.sidebar__item svg.sidebar__liked-icon {
+    fill: #ff3232;
+    stroke: #ff3232;
+}
+
+.sidebar__label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

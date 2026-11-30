@@ -6,25 +6,61 @@
 body {
     margin: 0;
     min-width: 320px;
-    min-height: 100vh;
+    height: 100vh;
+    overflow: hidden;
     background: #000;
     color: #fff;
     font-family: Inter, Arial, sans-serif;
+    /* App UI, not a document: only text fields are selectable. */
+    user-select: none;
+    -webkit-user-select: none;
 }
 
-.container {
-    width: 100%;
-    min-height: 100vh;
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+#root {
+    height: 100%;
+}
+
+/* ---------- App shell ---------- */
+
+.app-shell {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+        "sidebar main"
+        "bottom bottom";
+    height: 100vh;
+}
+
+.app-main {
+    grid-area: main;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: #000;
+}
+
+/* ---------- Player page ---------- */
+
+.player-page {
+    height: 100%;
     display: flex;
     justify-content: center;
     align-items: center;
-    padding: 5px;
+    padding: 16px;
 }
 
 .player {
     width: 100%;
     max-width: 650px;
-    max-height: 85vh;
+    max-height: 100%;
     display: flex;
     flex-direction: column;
     gap: 14px;

@@ -1,0 +1,278 @@
+.track-list {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.track-list__grid {
+    display: grid;
+    grid-template-columns:
+        40px minmax(0, 5fr) minmax(0, 3fr) 40px 52px 40px;
+    align-items: center;
+    column-gap: 12px;
+}
+
+.track-list__header {
+    flex-shrink: 0;
+    padding: 0 8px 8px;
+    border-bottom: 1px solid #242424;
+    margin-bottom: 6px;
+    color: #888;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.track-list__scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: #333 transparent;
+}
+
+.track-list__scroll::-webkit-scrollbar {
+    width: 8px;
+}
+
+.track-list__scroll::-webkit-scrollbar-thumb {
+    background: #2a2a2a;
+    border-radius: 8px;
+}
+
+.track-list__scroll::-webkit-scrollbar-thumb:hover {
+    background: #960000;
+}
+
+.track-list__viewport {
+    position: relative;
+    width: 100%;
+}
+
+.track-list__row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 56px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 14px;
+    cursor: default;
+}
+
+.track-list__row:hover,
+.track-list__row:focus-within,
+.track-list__row--menu-open {
+    background: #191919;
+}
+
+.track-list__row--current .track-list__title,
+.track-list__row--current .track-list__index {
+    color: #ff3232;
+}
+
+.track-list__row--unavailable {
+    color: #666;
+}
+
+.track-list__row--unavailable .track-list__artwork {
+    opacity: 0.35;
+}
+
+/* ---------- Number / play button ---------- */
+
+.track-list__number {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #999;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+.track-list__play {
+    position: absolute;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #fff;
+    cursor: pointer;
+}
+
+.track-list__play svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.track-list__row:hover .track-list__play,
+.track-list__row:focus-within .track-list__play {
+    display: flex;
+}
+
+.track-list__row:hover .track-list__index,
+.track-list__row:focus-within .track-list__index {
+    visibility: hidden;
+}
+
+.track-list__play:focus-visible,
+.track-list__more-button:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: 1px;
+}
+
+/* ---------- Title ---------- */
+
+.track-list__title-cell {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.track-list__artwork {
+    border-radius: 4px;
+}
+
+.track-list__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.track-list__title,
+.track-list__artist,
+.track-list__album {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.track-list__artist,
+.track-list__album {
+    color: #aaa;
+    font-size: 12.5px;
+}
+
+.track-list__duration {
+    color: #999;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+/* ---------- Hover actions ---------- */
+
+.track-list__like,
+.track-list__more {
+    display: flex;
+    justify-content: center;
+}
+
+/* Unliked hearts and the menu button only show on hover; liked hearts
+   always show so likes are visible at a glance. */
+.track-list__like .like-button:not(.like-button--liked),
+.track-list__more-button {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.track-list__row:hover .like-button,
+.track-list__row:focus-within .like-button,
+.track-list__row--menu-open .like-button,
+.track-list__row:hover .track-list__more-button,
+.track-list__row:focus-within .track-list__more-button,
+.track-list__row--menu-open .track-list__more-button {
+    opacity: 1;
+}
+
+.track-list__more-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.track-list__more-button:hover {
+    background: #2a2a2a;
+    color: #fff;
+}
+
+.track-list__more-button svg {
+    width: 17px;
+    height: 17px;
+    fill: currentColor;
+}
+
+.track-list__empty {
+    padding: 32px 8px;
+    color: #888;
+    font-size: 14px;
+}
+
+@media (max-width: 900px) {
+    .track-list__grid {
+        grid-template-columns: 40px minmax(0, 1fr) 40px 52px 40px;
+    }
+
+    .track-list__album {
+        display: none;
+    }
+}
+
+/* ---------- Drag to reorder ---------- */
+
+.track-list__row--reorderable {
+    cursor: grab;
+}
+
+.track-list__row--dragging {
+    background: #1c1c1c;
+    opacity: 0.45;
+}
+
+.track-list__drop-indicator {
+    position: absolute;
+    top: -1px;
+    left: 8px;
+    right: 8px;
+    height: 2px;
+    border-radius: 2px;
+    background: #ff3232;
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* While dragging, keep the grabbing cursor everywhere and stop hover
+   effects on the rows being passed over. */
+body.is-dragging-row,
+body.is-dragging-row * {
+    cursor: grabbing !important;
+}
+
+body.is-dragging-row .track-list__row:not(.track-list__row--dragging) {
+    pointer-events: none;
+}
