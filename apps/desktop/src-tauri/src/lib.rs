@@ -1,96 +1,135 @@
-
 mod audio;
 mod commands;
 mod models;
+mod online;
+mod storage;
 
-use audio::player::AudioPlayer;
-use tauri::State;
+use std::sync::Arc;
 
+use audio::player::{AudioPlayer, PlaybackStatus};
+use tauri::{Manager, State};
+
+/// Runs a blocking audio-thread request off both the main thread and the
+/// async runtime's worker threads. Sync Tauri commands run on the main thread,
+/// so calling the player directly would stall the event loop during fades and
+/// file decoding.
+async fn with_player<T, F>(
+    player: State<'_, AudioPlayer>,
+    request: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&AudioPlayer) -> Result<T, String> + Send + 'static,
+{
+    let player = player.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || request(&player))
+        .await
+        .map_err(|error| format!("Audio task failed: {}", error))?
+}
+
+/// Loads a track paused. Returns its duration in seconds, if known.
 #[tauri::command]
-fn load_file(
+async fn load_file(
     path: String,
     player: State<'_, AudioPlayer>,
-) -> Result<(), String> {
-    player.load(path)
+) -> Result<Option<f64>, String> {
+    with_player(player, move |player| player.load(path)).await
 }
 
+/// Starts playing a track. Returns its duration in seconds, if known.
 #[tauri::command]
-fn play_file(
+async fn play_file(
     path: String,
     player: State<'_, AudioPlayer>,
-) -> Result<(), String> {
-    player.play(path)
+) -> Result<Option<f64>, String> {
+    with_player(player, move |player| player.play(path)).await
 }
 
 #[tauri::command]
-fn pause_file(
+async fn pause_file(
     player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
-    player.pause()
+    with_player(player, |player| player.pause()).await
 }
 
 #[tauri::command]
-fn set_volume(
+async fn set_volume(
     volume: f32,
     player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
-    player.set_volume(volume)
+    with_player(player, move |player| player.set_volume(volume)).await
 }
 
 #[tauri::command]
-fn resume_file(
+async fn resume_file(
     player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
-    player.resume()
+    with_player(player, |player| player.resume()).await
 }
 
 #[tauri::command]
-fn seek_file(
+async fn seek_file(
     location: f64,
     player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
-    player.seek(location)
+    with_player(player, move |player| player.seek(location)).await
 }
 
+/// Current position and whether the track has finished, in one round-trip.
 #[tauri::command]
-fn get_position(
+async fn get_playback_status(
     player: State<'_, AudioPlayer>,
-) -> Result<f64, String> {
-    player.get_position()
-}
-#[tauri::command]
-fn get_duration(
-    player: State<'_, AudioPlayer>,
-) -> Result<f64, String> {
-    player.get_duration()
+) -> Result<PlaybackStatus, String> {
+    with_player(player, |player| player.status()).await
 }
 
-#[tauri::command]
-fn is_end(
-    player: State<'_, AudioPlayer>,
-) -> Result<bool, String> {
-    player.is_end()
+/// The app replaces the WebView's right-click menu (which has "Inspect
+/// Element"), so dev builds point at the keyboard shortcut instead.
+#[cfg(debug_assertions)]
+fn print_devtools_hint() {
+    let shortcut = if cfg!(target_os = "macos") {
+        "Cmd+Option+I"
+    } else {
+        "Ctrl+Shift+I"
+    };
+
+    println!("\n  DevTools: press {} in the app window to open the inspector.\n", shortcut);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(debug_assertions)]
+    print_devtools_hint();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let online = online::OnlineState::new(app.handle())?;
+            app.manage(Arc::new(online));
+            Ok(())
+        })
         .manage(
             AudioPlayer::new()
                 .expect("Failed to initialize audio output")
         )
         .invoke_handler(tauri::generate_handler![
             commands::music::scan_music_folder,
+            commands::music::get_track_artwork,
+            commands::user_data::read_user_library,
+            commands::user_data::write_user_library,
+            online::online_search,
+            online::downloader_status,
+            online::prepare_downloader,
+            online::start_download,
+            online::cancel_download,
             load_file,
             play_file,
             pause_file,
             set_volume,
             resume_file,
             seek_file,
-            get_position,
-            get_duration,
-            is_end
+            get_playback_status
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");
