@@ -8,6 +8,9 @@ export interface Track {
     trackNumber?: number;
     discNumber?: number;
     duration?: number;
+    /** From the file's tags; used to recognize songs already in the library. */
+    isrc?: string;
+    musicbrainzRecordingId?: string;
     coverArt?: string;
 
     // Identifies where the track is located.

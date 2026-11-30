@@ -1,0 +1,30 @@
+import type { LikedTrack, Playlist } from "../playlist/playlist";
+
+/**
+ * A user's personal collections: playlists and liked tracks.
+ *
+ * Every method is async and granular so the UI never depends on how data is
+ * stored. The desktop app currently backs this with a local JSON file; a
+ * server-backed implementation can replace it without UI changes.
+ *
+ * Implementations return fresh objects; callers must not mutate them.
+ */
+export interface UserLibraryStore {
+    readonly userId: string;
+
+    listPlaylists(): Promise<Playlist[]>;
+    createPlaylist(name: string, description?: string): Promise<Playlist>;
+    renamePlaylist(playlistId: string, name: string): Promise<Playlist>;
+    deletePlaylist(playlistId: string): Promise<void>;
+    /** Appends tracks in order. Duplicates are allowed. */
+    addTracks(playlistId: string, trackIds: string[]): Promise<Playlist>;
+    removeEntry(playlistId: string, entryId: string): Promise<Playlist>;
+    /**
+     * Moves an entry so it ends up at `toIndex` in the resulting order
+     * (clamped into range).
+     */
+    moveEntry(playlistId: string, entryId: string, toIndex: number): Promise<Playlist>;
+
+    listLikedTracks(): Promise<LikedTrack[]>;
+    setLiked(trackId: string, liked: boolean): Promise<LikedTrack[]>;
+}
