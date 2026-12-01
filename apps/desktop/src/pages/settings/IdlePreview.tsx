@@ -207,6 +207,7 @@ export function IdlePreview() {
                                         trackCount={count}
                                         isPlayingFromPriority={false}
                                         inlineMeta={classes.inlineMeta}
+                                        square={classes.square}
                                     />
 
                                     <div className="player__section player__section--progress">

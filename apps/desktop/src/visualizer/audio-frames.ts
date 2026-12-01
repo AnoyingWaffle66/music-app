@@ -21,10 +21,12 @@ export type FrameListener = (frame: AudioFrame) => void;
 export type FrameSource = (listener: FrameListener) => () => void;
 
 const FFT_SIZE = 2048;
-const MIN_DB = -85;
-const MAX_DB = -15;
+const MIN_DB = -80;
+const MAX_DB = -8;
 /** dB added per octave above 1 kHz (removed below), since music is louder down low. */
-const TILT_DB_PER_OCTAVE = 3;
+const TILT_DB_PER_OCTAVE = 2;
+/** >1 pushes quiet levels down so peaks stand out instead of everything sitting high. */
+const LEVEL_CURVE = 1.6;
 /** Silent frames are sent this long after pausing so visualizers can fall to zero, then nothing. */
 const SILENT_TAIL_MS = 1500;
 
@@ -58,7 +60,8 @@ function analyse(buffer: ArrayBuffer): AudioFrame {
         const freq = (i * sampleRate) / FFT_SIZE;
         const db = 20 * Math.log10(magnitude + 1e-12) + TILT_DB_PER_OCTAVE * Math.log2(freq / 1000);
 
-        spectrum[i] = Math.min(1, Math.max(0, (db - MIN_DB) / (MAX_DB - MIN_DB)));
+        const linear = Math.min(1, Math.max(0, (db - MIN_DB) / (MAX_DB - MIN_DB)));
+        spectrum[i] = Math.pow(linear, LEVEL_CURVE);
     }
 
     return { waveform, spectrum, sampleRate, playing: true };

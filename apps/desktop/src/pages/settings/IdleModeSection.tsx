@@ -130,7 +130,7 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
                         />
                         <span className="settings-idle-card__note">
                             {visualizer.size === "small"
-                                ? "The card becomes a square beside the visualizer."
+                                ? "The card moves above the visualizer (inside the ring for Radial)."
                                 : "The visualizer fills the page and the card is hidden."}
                         </span>
                     </div>

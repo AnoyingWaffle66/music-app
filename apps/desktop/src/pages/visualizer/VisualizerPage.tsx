@@ -76,7 +76,7 @@ export function VisualizerPage() {
             {/* The cover sits inside the radial style's ring. */}
             {settings.style === "radial" && track && (
                 <div className="visualizer-page__ring-cover">
-                    <CoverArt trackUri={track.uri} />
+                    <CoverArt trackUri={track.uri} fill />
                 </div>
             )}
 

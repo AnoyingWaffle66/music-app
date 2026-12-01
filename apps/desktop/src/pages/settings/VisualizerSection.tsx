@@ -33,7 +33,7 @@ const DENSITY_OPTIONS: { value: VisualizerBarCount; label: string }[] = [
     { value: 96, label: "High" },
 ];
 
-const SENSITIVITY_MARKS = { 0.5: "Low", 1: "Normal", 2: "High" };
+const SENSITIVITY_MARKS = { 0.25: "Low", 1: "Normal", 2: "High" };
 const SMOOTHING_MARKS = { 0: "Snappy", [VISUALIZER_SMOOTHING_MAX]: "Smooth" };
 
 const selectQueueVersion = (snapshot: PlaybackSnapshot) => ({

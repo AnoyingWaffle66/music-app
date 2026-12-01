@@ -62,7 +62,7 @@ export type VisualizerColor = (typeof VISUALIZER_COLORS)[number];
 export const VISUALIZER_BAR_COUNTS = [32, 64, 96] as const;
 export type VisualizerBarCount = (typeof VISUALIZER_BAR_COUNTS)[number];
 
-export const VISUALIZER_SENSITIVITY_MIN = 0.5;
+export const VISUALIZER_SENSITIVITY_MIN = 0.25;
 export const VISUALIZER_SENSITIVITY_MAX = 2;
 export const VISUALIZER_SMOOTHING_MAX = 0.95;
 
@@ -82,7 +82,7 @@ export const DEFAULT_VISUALIZER: VisualizerSettings = {
     color: 'artwork',
     barCount: 64,
     sensitivity: 1,
-    smoothing: 0.7,
+    smoothing: 0.8,
 };
 
 export const IDLE_VISUALIZER_SIZES = ['small', 'large'] as const;

@@ -18,6 +18,8 @@ interface NowPlayingProps {
      * idle mode when the cover is hidden). Null or absent for the stacked layout.
      */
     inlineMeta?: InlineMeta | null;
+    /** The cover fills the card (the square idle card inside the radial visualizer). */
+    square?: boolean;
 }
 
 interface LinePart {
@@ -74,7 +76,7 @@ function describePosition({
  * art, title, artist and where it's playing from.
  */
 export const NowPlaying = memo(function NowPlaying(props: NowPlayingProps) {
-    const { track, inlineMeta } = props;
+    const { track, inlineMeta, square } = props;
     const title = track?.title ?? "Nothing playing";
     const artist = track?.artist ?? "Unknown Artist";
     const menu = useMenuAnchor();
@@ -90,7 +92,7 @@ export const NowPlaying = memo(function NowPlaying(props: NowPlayingProps) {
                 onContextMenu={track ? menu.openAtCursor : undefined}
             >
                 <div className="now-playing__artwork">
-                    <CoverArt trackUri={track?.uri} />
+                    <CoverArt trackUri={track?.uri} fill={square} />
                 </div>
 
                 <div className="now-playing__metadata">

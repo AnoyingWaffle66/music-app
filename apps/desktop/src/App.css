@@ -173,21 +173,17 @@ textarea,
 }
 
 /*
- * The square card beside a visualizer: the cover fills it with the track info
- * over its bottom edge (or centered when the cover is hidden).
+ * The square card inside the radial ring: the cover fills it with the track
+ * info over its bottom edge (or centered when the cover is hidden). Sized to
+ * fit inside the ring's inner radius (RADIAL_INNER in renderers.ts).
  */
 .player-page--idle .player.player--square {
-    --square: min(320px, calc((100cqh - 32px) * 0.62 - 16px), calc(100cqw - 32px));
+    --square: calc((100cqmin - 32px) * 0.36);
     width: var(--square);
     height: var(--square);
     max-width: none;
     padding: 0;
     gap: 0;
-}
-
-/* Fits inside the radial style's inner radius (RADIAL_INNER in renderers.ts). */
-.player-page--viz-ring .player.player--square {
-    --square: calc((100cqmin - 32px) * 0.36);
 }
 
 .player--square .queue,

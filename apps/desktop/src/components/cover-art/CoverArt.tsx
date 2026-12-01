@@ -70,6 +70,8 @@ interface CoverArtProps {
     className?: string;
     width?: number;
     height?: number;
+    /** Fills the container instead of using `width`/`height`. */
+    fill?: boolean;
 }
 
 /** `undefined` = not looked up yet, `null` = the track has no artwork. */
@@ -130,6 +132,7 @@ export function CoverArt({
     className = "",
     width = 76,
     height = 76,
+    fill = false,
 }: CoverArtProps) {
     const artwork = useTrackArtwork(trackUri, src === undefined);
     const imageSrc = src !== undefined ? src : artwork;
@@ -140,15 +143,15 @@ export function CoverArt({
     return (
         <div
             className={`cover-art ${className}`.trim()}
-            style={{ width, height }}
+            style={fill ? { width: "100%", height: "100%" } : { width, height }}
         >
             {imageSrc && !failed ? (
                 <img
                     className="cover-art__image"
                     src={imageSrc}
                     alt={alt}
-                    width={width}
-                    height={height}
+                    width={fill ? undefined : width}
+                    height={fill ? undefined : height}
                     loading="lazy"
                     onError={() => setFailed(true)}
                 />

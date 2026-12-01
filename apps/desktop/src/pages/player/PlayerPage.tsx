@@ -116,6 +116,7 @@ export function PlayerPage() {
                         trackCount={tracks.length}
                         isPlayingFromPriority={priorityCurrent !== null}
                         inlineMeta={classes.inlineMeta}
+                        square={classes.square}
                     />
 
                     {/* Sections collapse smoothly when the simplified card hides them. */}

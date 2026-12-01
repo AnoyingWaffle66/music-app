@@ -15,15 +15,50 @@ interface VisualizerProps {
     className?: string;
 }
 
-/** Share of a rise kept from the previous level; low so beats hit right away. */
-const ATTACK_KEEP = 0.35;
+/** Share of a rise kept from the previous level; keeps bars from snapping up. */
+const ATTACK_KEEP = 0.6;
+
+/** Samples drawn by the waveform style (about 23 ms at 44.1 kHz). */
+const WAVE_SAMPLES = 1024;
+/** Horizontal pixels per waveform point. */
+const WAVE_PIXELS_PER_POINT = 4;
+
+/**
+ * The first rising zero-crossing in the first half of the buffer, so each
+ * frame's waveform starts at the same phase instead of sliding sideways.
+ */
+function findTrigger(samples: Float32Array): number {
+    const limit = Math.max(0, samples.length - WAVE_SAMPLES);
+
+    for (let i = 1; i < limit; i++) {
+        if (samples[i - 1] < 0 && samples[i] >= 0) return i;
+    }
+
+    return 0;
+}
+
+/** Averages `WAVE_SAMPLES` samples from the trigger into `out.length` points. */
+function waveformPoints(samples: Float32Array, out: Float32Array): void {
+    const start = findTrigger(samples);
+    const perPoint = WAVE_SAMPLES / out.length;
+
+    for (let p = 0; p < out.length; p++) {
+        const from = start + Math.floor(p * perPoint);
+        const to = Math.max(from + 1, start + Math.floor((p + 1) * perPoint));
+        let sum = 0;
+
+        for (let i = from; i < to; i++) sum += samples[i] ?? 0;
+
+        out[p] = sum / (to - from);
+    }
+}
 
 /** A canvas that draws `frames` in the chosen style, sized to its container. */
 export function Visualizer({ frames, style, settings, color, active = true, className }: VisualizerProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const sizeRef = useRef({ width: 0, height: 0 });
-    const lastFrame = useRef<AudioFrame | null>(null);
     const levels = useRef(new Float32Array(settings.barCount));
+    const wave = useRef(new Float32Array(0));
     const props = useRef({ style, settings, color });
     props.current = { style, settings, color };
 
@@ -41,6 +76,9 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
         const { style, settings, color } = props.current;
         const smoothed = levels.current;
 
+        const pointCount = Math.max(2, Math.round(width / WAVE_PIXELS_PER_POINT));
+        if (wave.current.length !== pointCount) wave.current = new Float32Array(pointCount);
+
         if (frame) {
             const bands = new Float32Array(smoothed.length);
             computeBands(frame.spectrum, frame.sampleRate, bands);
@@ -49,6 +87,18 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
                 const target = Math.min(1, bands[i] * settings.sensitivity);
                 const keep = target > smoothed[i] ? ATTACK_KEEP : settings.smoothing;
                 smoothed[i] = smoothed[i] * keep + target * (1 - keep);
+            }
+
+            if (style === "wave") {
+                const points = new Float32Array(pointCount);
+                waveformPoints(frame.waveform, points);
+
+                // Blend toward the new shape so it flows rather than flickers.
+                const keep = settings.smoothing * 0.85;
+                const current = wave.current;
+                for (let i = 0; i < pointCount; i++) {
+                    current[i] = current[i] * keep + points[i] * (1 - keep);
+                }
             }
         }
 
@@ -61,8 +111,7 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
             width,
             height,
             bands: smoothed,
-            // Redraws without a new frame (resize, style change) reuse the last one.
-            waveform: (frame ?? lastFrame.current)?.waveform ?? new Float32Array(0),
+            wave: wave.current,
             gain: settings.sensitivity,
             color,
         });
@@ -90,10 +139,7 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
     useEffect(() => {
         if (!active) return;
 
-        return frames(frame => {
-            lastFrame.current = frame;
-            draw.current(frame);
-        });
+        return frames(frame => draw.current(frame));
     }, [frames, active]);
 
     // Redraw right away when the look changes, even while paused.

@@ -32,6 +32,8 @@ export interface IdleClasses {
     cardHidden: boolean;
     /** Set when the track info collapses to one line; null for the usual stacked layout. */
     inlineMeta: InlineMeta | null;
+    /** The card is a square of cover art inside the radial visualizer's ring. */
+    square: boolean;
     /** The visualizer to show, or null for none. */
     visualizer: IdleVisualizer | null;
 }
@@ -51,7 +53,9 @@ export function idleClasses(
     idleVisualizer: IdleVisualizerSettings,
     visualizerStyle: VisualizerStyle
 ): IdleClasses {
-    if (!idle) return { page: "", card: "", cardHidden: false, inlineMeta: null, visualizer: null };
+    if (!idle) {
+        return { page: "", card: "", cardHidden: false, inlineMeta: null, square: false, visualizer: null };
+    }
 
     const visualizer: IdleVisualizer | null = idleVisualizer.enabled
         ? {
@@ -61,9 +65,10 @@ export function idleClasses(
           }
         : null;
 
-    // Next to a visualizer the card is a square of cover art and track info,
-    // with no controls or progress bar; a large visualizer leaves no room for it.
-    const square = visualizer !== null && visualizer.layout !== "full";
+    // Inside the radial ring the card is a square of cover art and track info,
+    // with no controls or progress bar. Beside the other styles it's the usual
+    // card; a large visualizer leaves no room for it.
+    const square = visualizer?.layout === "ring";
     const hideControls = card.hideControls || square;
     const hideProgress = card.hideProgress || square;
 
@@ -107,6 +112,7 @@ export function idleClasses(
         card: " " + cardClasses.filter(Boolean).join(" "),
         cardHidden,
         inlineMeta,
+        square,
         visualizer,
     };
 }

@@ -4,8 +4,8 @@ const MIN_FREQ = 30;
 const MAX_FREQ = 16000;
 
 /**
- * Groups FFT bins into `out.length` log-spaced bands (each the loudest bin in
- * its range, or interpolated where a band is narrower than one bin).
+ * Groups FFT bins into `out.length` log-spaced bands (each the average of the
+ * bins in its range, or interpolated where a band is narrower than one bin).
  */
 export function computeBands(spectrum: Float32Array, sampleRate: number, out: Float32Array): void {
     const count = out.length;
@@ -23,10 +23,14 @@ export function computeBands(spectrum: Float32Array, sampleRate: number, out: Fl
         let value: number;
 
         if (Math.floor(high) - Math.ceil(low) >= 1) {
-            value = 0;
+            // The average is much steadier than the loudest bin.
+            let sum = 0;
+            let bins = 0;
             for (let i = Math.ceil(low); i <= Math.floor(high) && i < binCount; i++) {
-                value = Math.max(value, spectrum[i]);
+                sum += spectrum[i];
+                bins++;
             }
+            value = bins > 0 ? sum / bins : 0;
         } else {
             const center = (low + high) / 2;
             const i = Math.min(Math.floor(center), binCount - 2);
@@ -45,7 +49,8 @@ export interface DrawInput {
     height: number;
     /** Smoothed band levels, 0..1. */
     bands: Float32Array;
-    waveform: Float32Array;
+    /** Smoothed waveform points to draw across the width, roughly -1..1. */
+    wave: Float32Array;
     /** Multiplies the waveform's amplitude. */
     gain: number;
     color: string;
@@ -118,26 +123,38 @@ function drawMirrored({ ctx, width, height, bands, color }: DrawInput) {
     ctx.fill();
 }
 
-function drawWave({ ctx, width, height, waveform, gain, color }: DrawInput) {
+function drawWave({ ctx, width, height, wave, gain, color }: DrawInput) {
     const middle = height / 2;
-    const points = Math.max(2, Math.floor(width / 3));
-    const step = waveform.length / points;
-    const amplitude = middle * 0.9 * gain;
+    const count = wave.length;
 
     ctx.lineWidth = 2.5;
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.strokeStyle = color;
     ctx.shadowColor = color;
     ctx.shadowBlur = 14;
     ctx.beginPath();
 
-    for (let p = 0; p < points; p++) {
-        const sample = waveform[Math.floor(p * step)] ?? 0;
-        const y = middle - Math.max(-1, Math.min(1, sample * 2)) * amplitude;
-        const x = (p / (points - 1)) * width;
+    if (count < 2) {
+        ctx.moveTo(0, middle);
+        ctx.lineTo(width, middle);
+    } else {
+        const point = (i: number) => ({
+            x: (i / (count - 1)) * width,
+            y: middle - Math.max(-1, Math.min(1, wave[i] * gain)) * middle * 0.9,
+        });
 
-        if (p === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        // A smooth curve through the midpoints between points.
+        let previous = point(0);
+        ctx.moveTo(previous.x, previous.y);
+
+        for (let i = 1; i < count; i++) {
+            const current = point(i);
+            ctx.quadraticCurveTo(previous.x, previous.y, (previous.x + current.x) / 2, (previous.y + current.y) / 2);
+            previous = current;
+        }
+
+        ctx.lineTo(previous.x, previous.y);
     }
 
     ctx.stroke();
