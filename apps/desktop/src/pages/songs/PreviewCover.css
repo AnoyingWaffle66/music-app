@@ -1,0 +1,61 @@
+.preview-cover {
+    position: relative;
+    display: block;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    overflow: hidden;
+    cursor: pointer;
+}
+
+.preview-cover:focus-visible {
+    outline: 2px solid #ff3232;
+    outline-offset: 2px;
+}
+
+.preview-cover__overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.preview-cover:hover .preview-cover__overlay,
+.preview-cover:focus-visible .preview-cover__overlay,
+.preview-cover--active .preview-cover__overlay {
+    opacity: 1;
+}
+
+.preview-cover__icon {
+    width: 20px;
+    height: 20px;
+    fill: #fff;
+}
+
+.preview-cover__ring {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.preview-cover__ring .progress-ring {
+    width: 26px;
+    height: 26px;
+}
+
+.preview-cover__ring .progress-ring__track {
+    stroke: rgba(255, 255, 255, 0.25);
+}
+
+.preview-cover__icon--small {
+    position: absolute;
+    width: 11px;
+    height: 11px;
+}

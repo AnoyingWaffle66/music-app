@@ -1,11 +1,11 @@
 import { useState } from "react";
 import type { OnlineTrack } from "@music/shared-types";
-import { CoverArt } from "../../components/cover-art/CoverArt";
 import { Modal } from "../../components/dialogs/Modal";
 import { formatDuration } from "../../format";
 import { describeOnlineError } from "../../online/online-api";
 import { useOnlineSearch } from "../../online/use-online-search";
 import { coreTitle, type ImportItem } from "../../spotify/import-store";
+import { PreviewCover, useStopPreviewOnUnmount } from "../songs/PreviewCover";
 
 interface MatchPickerProps {
     item: ImportItem;
@@ -14,14 +14,16 @@ interface MatchPickerProps {
 }
 
 /**
- * For a Spotify song that couldn't be matched automatically: searches
- * MusicBrainz (editable query) and lets the user pick the right recording.
+ * For a Spotify song that couldn't be matched automatically: searches online
+ * (editable query) and lets the user pick the right recording, previewing
+ * results first where a preview exists.
  */
 export function MatchPicker({ item, onPick, onClose }: MatchPickerProps) {
     const { spotify } = item;
     const [query, setQuery] = useState(() => `${spotify.artists[0] ?? ""} ${coreTitle(spotify.title)}`.trim());
     const search = useOnlineSearch(query);
     const expected = spotify.durationMs / 1000;
+    useStopPreviewOnUnmount();
 
     return (
         <Modal title={`Find “${spotify.title}”`} onClose={onClose} className="modal--wide">
@@ -37,8 +39,8 @@ export function MatchPicker({ item, onPick, onClose }: MatchPickerProps) {
                 className="text-input"
                 value={query}
                 onChange={event => setQuery(event.target.value)}
-                placeholder="Search MusicBrainz"
-                aria-label="Search MusicBrainz"
+                placeholder="Search songs"
+                aria-label="Search songs"
             />
 
             <div className="match-picker__status" aria-live="polite">
@@ -50,16 +52,16 @@ export function MatchPicker({ item, onPick, onClose }: MatchPickerProps) {
                       : null}
             </div>
 
-            <ul className="source-picker" aria-label="MusicBrainz results">
+            <ul className="source-picker" aria-label="Search results">
                 {search.results.slice(0, 25).map(result => {
                     const length = result.lengthMs !== null ? result.lengthMs / 1000 : null;
                     const diff = length !== null && spotify.durationMs > 0 ? Math.round(length - expected) : null;
                     const tone = diff === null ? "" : Math.abs(diff) <= 3 ? "good" : Math.abs(diff) <= 10 ? "warn" : "bad";
 
                     return (
-                        <li key={result.recordingId}>
+                        <li key={result.recordingId} className="match-picker__row">
+                            <PreviewCover track={result} size={48} className="match-picker__art" />
                             <button className="source-picker__item" onClick={() => onPick(result)}>
-                                <CoverArt src={result.coverUrl} width={48} height={48} className="match-picker__art" alt="" />
                                 <span className="source-picker__text">
                                     <span className="source-picker__title" title={result.title}>
                                         {result.title}

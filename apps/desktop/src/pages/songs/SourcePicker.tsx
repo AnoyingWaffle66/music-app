@@ -98,7 +98,7 @@ export function SourcePicker({ track, candidates, onPick, onClose }: SourcePicke
     );
 }
 
-/** How far the video's length is from MusicBrainz's, e.g. "+12s". */
+/** How far the video's length is from the listed length, e.g. "+12s". */
 function DurationDiff({ expected, actual }: { expected: number | null; actual: number | null }) {
     if (expected === null || actual === null) return <span className="source-picker__diff" />;
 
@@ -110,7 +110,7 @@ function DurationDiff({ expected, actual }: { expected: number | null; actual: n
     return (
         <span
             className={`source-picker__diff source-picker__diff--${tone}`}
-            title="Difference from the length listed on MusicBrainz"
+            title="Difference from the listed length"
         >
             {label}
         </span>

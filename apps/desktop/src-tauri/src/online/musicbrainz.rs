@@ -12,7 +12,7 @@ use std::{
 };
 
 use reqwest::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
@@ -22,6 +22,8 @@ use super::{
     },
     OnlineError,
 };
+
+pub(crate) use super::track::{OnlineArtist, OnlineRelease, OnlineSource, OnlineTrack, RecordingDetails};
 
 const API_BASE: &str = "https://musicbrainz.org/ws/2";
 const COVER_ART_BASE: &str = "https://coverartarchive.org";
@@ -51,58 +53,6 @@ const MAX_QUERY_TERMS: usize = 12;
 /// Results must match at least this share of the query's words (counting
 /// typo and prefix matches) somewhere in title, artist or release.
 const MIN_MATCHED_SHARE: f64 = 0.5;
-
-// ------------------------------------------------------------
-// Results sent to the frontend
-// ------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OnlineArtist {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OnlineRelease {
-    pub id: String,
-    pub title: String,
-    pub release_group_id: Option<String>,
-    /// "YYYY", "YYYY-MM" or "YYYY-MM-DD", as precise as MusicBrainz knows.
-    pub date: Option<String>,
-    pub track_number: Option<u32>,
-    pub track_count: Option<u32>,
-    pub disc_number: Option<u32>,
-    pub album_artist: Option<String>,
-    pub primary_type: Option<String>,
-}
-
-/// One search result: a MusicBrainz recording plus the release chosen to
-/// represent it (album, track number, artwork).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OnlineTrack {
-    pub recording_id: String,
-    pub title: String,
-    /// Display string with MusicBrainz's join phrases ("A feat. B").
-    pub artist_credit: String,
-    pub artists: Vec<OnlineArtist>,
-    /// Tells versions apart, e.g. "explicit", "clean", "radio edit".
-    pub disambiguation: Option<String>,
-    pub length_ms: Option<u64>,
-    pub isrc: Option<String>,
-    pub release: Option<OnlineRelease>,
-    /// Small thumbnail for result rows. May 404 when the album has no art.
-    pub cover_url: Option<String>,
-}
-
-/// Extra details fetched once, when a track is downloaded.
-#[derive(Debug, Clone, Default)]
-pub struct RecordingDetails {
-    pub genre: Option<String>,
-    pub first_release_date: Option<String>,
-}
 
 // ------------------------------------------------------------
 // API response shapes (only the fields we use)
@@ -743,6 +693,7 @@ fn to_online_track(recording: ApiRecording) -> OnlineTrack {
         .map(|id| cover_url(id, Some(250)));
 
     OnlineTrack {
+        source: OnlineSource::Musicbrainz,
         recording_id: recording.id,
         title: recording.title,
         artist_credit,
@@ -759,6 +710,7 @@ fn to_online_track(recording: ApiRecording) -> OnlineTrack {
         isrc: recording.isrcs.into_iter().next(),
         release,
         cover_url,
+        preview_url: None,
     }
 }
 

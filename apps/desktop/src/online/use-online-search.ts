@@ -3,8 +3,9 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { OnlineTrack } from "@music/shared-types";
 import { isOnlineError, onlineSearch } from "./online-api";
 
-/** Wait this long after the last keystroke before searching. MusicBrainz
- *  allows ~1 request/s, so searching on every keystroke would queue up. */
+/** Wait this long after the last keystroke before searching. The
+ *  MusicBrainz fallback allows ~1 request/s, so searching on every keystroke
+ *  would queue up there. */
 const DEBOUNCE_MS = 350;
 const MIN_QUERY_LENGTH = 2;
 
@@ -23,7 +24,7 @@ export interface OnlineSearch {
     /** False when the query is too short to search. */
     active: boolean;
     results: OnlineTrack[];
-    /** Waiting for typing to stop or for MusicBrainz to answer. */
+    /** Waiting for typing to stop or for the search to answer. */
     pending: boolean;
     /** Set when the latest search failed; previous results stay visible. */
     error: unknown;
@@ -36,7 +37,7 @@ export function useOnlineSearch(query: string): OnlineSearch {
     const active = debounced.length >= MIN_QUERY_LENGTH;
 
     const result = useQuery({
-        // Case and spacing don't change MusicBrainz results.
+        // Case and spacing don't change results.
         queryKey: ["online-search", debounced.toLowerCase().replace(/\s+/g, " ")],
         queryFn: () => onlineSearch(debounced),
         enabled: active,

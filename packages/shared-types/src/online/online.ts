@@ -1,7 +1,7 @@
 import type { Track } from "../track/track";
 
 /**
- * Online search (MusicBrainz) and download (yt-dlp) contract. Mirrors
+ * Online search (Deezer, falling back to MusicBrainz) and download (yt-dlp) contract. Mirrors
  * `apps/desktop/src-tauri/src/online/`; a server-backed implementation can
  * provide the same shapes later.
  */
@@ -11,9 +11,13 @@ export interface OnlineArtist {
     name: string;
 }
 
+/** Where a search result came from. */
+export type OnlineSource = "deezer" | "musicbrainz";
+
 export interface OnlineRelease {
     id: string;
     title: string;
+    /** MusicBrainz only. */
     releaseGroupId: string | null;
     /** "YYYY", "YYYY-MM" or "YYYY-MM-DD". */
     date: string | null;
@@ -24,8 +28,10 @@ export interface OnlineRelease {
     primaryType: string | null;
 }
 
-/** A search result: a MusicBrainz recording plus its representative release. */
+/** A search result: a recording plus its representative release. */
 export interface OnlineTrack {
+    source: OnlineSource;
+    /** Unique across sources: a MusicBrainz recording id or "deezer:<id>". */
     recordingId: string;
     title: string;
     /** Display string, e.g. "Daft Punk feat. Pharrell Williams & Nile Rodgers". */
@@ -38,6 +44,8 @@ export interface OnlineTrack {
     release: OnlineRelease | null;
     /** Thumbnail; may 404 when the album has no art. */
     coverUrl: string | null;
+    /** 30-second MP3 preview (Deezer only). Signed; expires after a while. */
+    previewUrl: string | null;
 }
 
 export type OnlineError =

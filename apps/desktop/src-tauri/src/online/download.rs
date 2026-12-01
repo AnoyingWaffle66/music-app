@@ -28,7 +28,9 @@ use tokio::{
 
 use super::{
     last_error_line,
-    musicbrainz::{cover_url, MusicBrainz, OnlineTrack, RecordingDetails},
+    deezer::Deezer,
+    musicbrainz::{cover_url, MusicBrainz},
+    track::{OnlineSource, OnlineTrack, RecordingDetails},
     text::normalize,
     tools::{ToolPaths, Tools},
     youtube::{self, MatchOutcome, VideoCandidate},
@@ -96,6 +98,7 @@ pub struct DownloadManager {
 /// What a running job needs from the app.
 pub struct PipelineContext<'a> {
     pub tools: &'a Tools,
+    pub deezer: &'a Deezer,
     pub musicbrainz: &'a MusicBrainz,
     pub placement: &'a Mutex<()>,
     pub job_dir: PathBuf,
@@ -240,16 +243,33 @@ pub async fn run_pipeline(
     // Metadata and artwork don't depend on the audio, so fetch them while it
     // downloads. Neither is essential: failures just leave fields empty.
     let http = context.musicbrainz.http().clone();
-    let (audio, details, cover) = tokio::join!(
+    let metadata = async {
+        match track.source {
+            OnlineSource::Deezer => {
+                let completed = context.deezer.complete(track).await;
+                let cover = fetch_cover(&http, &completed.cover_urls).await;
+                (completed.track, completed.details, cover)
+            }
+            OnlineSource::Musicbrainz => {
+                let cover_urls = musicbrainz_cover_urls(track);
+                let (details, cover) = tokio::join!(
+                    context.musicbrainz.recording_details(&track.recording_id),
+                    fetch_cover(&http, &cover_urls),
+                );
+                let details = details.unwrap_or_else(|error| {
+                    eprintln!("MusicBrainz details unavailable: {}", error);
+                    RecordingDetails::default()
+                });
+                (track.clone(), details, cover)
+            }
+        }
+    };
+    let (audio, (track, details, cover)) = tokio::join!(
         download_audio(&tools, &video_url, &context.job_dir, cancel, emit),
-        context.musicbrainz.recording_details(&track.recording_id),
-        fetch_cover(&http, track),
+        metadata,
     );
     let audio = audio?;
-    let details = details.unwrap_or_else(|error| {
-        eprintln!("MusicBrainz details unavailable: {}", error);
-        RecordingDetails::default()
-    });
+    let track = &track;
 
     cancel.check()?;
     emit(DownloadState::Tagging);
@@ -375,16 +395,24 @@ struct Cover {
     mime: MimeType,
 }
 
-async fn fetch_cover(http: &reqwest::Client, track: &OnlineTrack) -> Option<Cover> {
-    let group = track.release.as_ref()?.release_group_id.as_ref()?;
+/// Cover Art Archive URLs for the track's release group, largest first.
+fn musicbrainz_cover_urls(track: &OnlineTrack) -> Vec<String> {
+    track
+        .release
+        .as_ref()
+        .and_then(|release| release.release_group_id.as_ref())
+        .map(|group| COVER_SIZES.iter().map(|size| cover_url(group, *size)).collect())
+        .unwrap_or_default()
+}
 
-    for size in COVER_SIZES {
-        let Ok(response) = http.get(cover_url(group, *size)).send().await else {
+/// The first of `urls` that answers with a usable image.
+async fn fetch_cover(http: &reqwest::Client, urls: &[String]) -> Option<Cover> {
+    for url in urls {
+        let Ok(response) = http.get(url).send().await else {
             continue;
         };
 
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            // No art for this release group at any size.
+        if response.status() == reqwest::StatusCode::NOT_FOUND && is_cover_art_archive(url) {
             return None;
         }
 
@@ -413,6 +441,11 @@ async fn fetch_cover(http: &reqwest::Client, track: &OnlineTrack) -> Option<Cove
     None
 }
 
+/// A 404 from the Cover Art Archive means no art at any size.
+fn is_cover_art_archive(url: &str) -> bool {
+    url.starts_with("https://coverartarchive.org/")
+}
+
 /// Writes standard tag names (the ones MusicBrainz Picard uses), so other
 /// players and taggers recognize the file.
 fn write_tags(path: &Path, track: &OnlineTrack, details: &RecordingDetails, cover: Option<Cover>) -> Result<(), OnlineError> {
@@ -427,10 +460,15 @@ fn write_tags(path: &Path, track: &OnlineTrack, details: &RecordingDetails, cove
 
     tag.set_title(track.title.clone());
     tag.set_artist(track.artist_credit.clone());
-    tag.insert_text(ItemKey::MusicBrainzRecordingId, track.recording_id.clone());
+    // Deezer ids aren't MusicBrainz ids, so they stay out of these tags.
+    let musicbrainz = track.source == OnlineSource::Musicbrainz;
 
-    if let Some(artist) = track.artists.first() {
-        tag.insert_text(ItemKey::MusicBrainzArtistId, artist.id.clone());
+    if musicbrainz {
+        tag.insert_text(ItemKey::MusicBrainzRecordingId, track.recording_id.clone());
+
+        if let Some(artist) = track.artists.first() {
+            tag.insert_text(ItemKey::MusicBrainzArtistId, artist.id.clone());
+        }
     }
 
     if let Some(isrc) = &track.isrc {
@@ -443,10 +481,12 @@ fn write_tags(path: &Path, track: &OnlineTrack, details: &RecordingDetails, cove
             ItemKey::AlbumArtist,
             release.album_artist.clone().unwrap_or_else(|| track.artist_credit.clone()),
         );
-        tag.insert_text(ItemKey::MusicBrainzReleaseId, release.id.clone());
+        if musicbrainz {
+            tag.insert_text(ItemKey::MusicBrainzReleaseId, release.id.clone());
 
-        if let Some(group) = &release.release_group_id {
-            tag.insert_text(ItemKey::MusicBrainzReleaseGroupId, group.clone());
+            if let Some(group) = &release.release_group_id {
+                tag.insert_text(ItemKey::MusicBrainzReleaseGroupId, group.clone());
+            }
         }
         if let Some(number) = release.track_number {
             tag.set_track(number);
@@ -501,8 +541,11 @@ fn free_destination(music_folder: &Path, track: &OnlineTrack) -> PathBuf {
         None => track.title.clone(),
     };
 
-    // Keeps explicit/clean versions of one song apart by name.
-    if let Some(disambiguation) = &track.disambiguation {
+    // Keeps explicit/clean versions of one song apart by name. Deezer flags
+    // most tracks explicit without a clean twin, so only MusicBrainz's
+    // disambiguations count.
+    let disambiguation = track.disambiguation.as_ref().filter(|_| track.source == OnlineSource::Musicbrainz);
+    if let Some(disambiguation) = disambiguation {
         if VERSION_QUALIFIERS.contains(&normalize(disambiguation).as_str()) {
             stem = format!("{} ({})", stem, disambiguation);
         }
@@ -612,6 +655,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("naming-{}", uuid::Uuid::new_v4()));
         let track = |disambiguation: Option<&str>| OnlineTrack {
+            source: crate::online::track::OnlineSource::Musicbrainz,
             recording_id: "rec".into(),
             title: "Espresso".into(),
             artist_credit: "Sabrina Carpenter".into(),
@@ -631,6 +675,7 @@ mod tests {
                 primary_type: None,
             }),
             cover_url: None,
+            preview_url: None,
         };
 
         let name = |d| free_destination(&root, &track(d)).strip_prefix(&root).unwrap().to_path_buf();
@@ -678,6 +723,7 @@ mod tests {
 
         tauri::async_runtime::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
+            let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();
             let placement = Mutex::new(());
 
@@ -689,6 +735,7 @@ mod tests {
             let job_dir = root.join("work/job");
             let context = PipelineContext {
                 tools: &tools,
+                deezer: &deezer,
                 musicbrainz: &musicbrainz,
                 placement: &placement,
                 job_dir: job_dir.clone(),
@@ -722,6 +769,48 @@ mod tests {
 
     #[test]
     #[ignore = "network"]
+    fn end_to_end_deezer_download() {
+        let root = test_root("e2e-deezer");
+        let bin = root.parent().unwrap().join("bin");
+
+        tauri::async_runtime::block_on(async {
+            let musicbrainz = MusicBrainz::new().unwrap();
+            let deezer = Deezer::new().unwrap();
+            let tools = Tools::new(bin).unwrap();
+            let placement = Mutex::new(());
+
+            let track = deezer.search("radiohead creep").await.unwrap().remove(0);
+            assert_eq!(track.source, OnlineSource::Deezer);
+
+            let context = PipelineContext {
+                tools: &tools,
+                deezer: &deezer,
+                musicbrainz: &musicbrainz,
+                placement: &placement,
+                job_dir: root.join("work/job"),
+                music_folder: root.join("music"),
+            };
+
+            let result = match run_pipeline(context, &track, None, &mut Cancel::never(), &|_| {}).await.unwrap() {
+                PipelineResult::Done(track) => track,
+                PipelineResult::NeedsChoice(candidates) => panic!("no confident match: {:#?}", candidates),
+            };
+            println!("track: {:#?}", result);
+
+            assert!(result.uri.ends_with(".m4a"));
+            assert_eq!(result.title, track.title);
+            assert_eq!(result.musicbrainz_recording_id, None);
+            assert!(result.isrc.is_some());
+            assert!(result.year.is_some());
+            assert!(result.album.is_some());
+
+            let file = Probe::open(&result.uri).unwrap().read().unwrap();
+            assert_eq!(file.primary_tag().unwrap().pictures().len(), 1, "cover art embedded");
+        });
+    }
+
+    #[test]
+    #[ignore = "network"]
     fn unmatched_track_offers_candidates_and_chosen_source_downloads() {
         use crate::online::musicbrainz::OnlineArtist;
 
@@ -730,10 +819,12 @@ mod tests {
 
         tauri::async_runtime::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
+            let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();
             let placement = Mutex::new(());
             let context = || PipelineContext {
                 tools: &tools,
+                deezer: &deezer,
                 musicbrainz: &musicbrainz,
                 placement: &placement,
                 job_dir: root.join("work/job"),
@@ -742,6 +833,7 @@ mod tests {
 
             // A song that doesn't exist can't match confidently.
             let made_up = OnlineTrack {
+                source: crate::online::track::OnlineSource::Musicbrainz,
                 recording_id: "00000000-0000-0000-0000-000000000000".into(),
                 title: "Quixotic Marmalade Lighthouse".into(),
                 artist_credit: "Nobody In Particular".into(),
@@ -751,6 +843,7 @@ mod tests {
                 isrc: None,
                 release: None,
                 cover_url: None,
+                preview_url: None,
             };
 
             match run_pipeline(context(), &made_up, None, &mut Cancel::never(), &|_| {}).await.unwrap() {
@@ -816,6 +909,7 @@ mod tests {
 
         tauri::async_runtime::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
+            let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();
             let placement = Mutex::new(());
 
@@ -825,6 +919,7 @@ mod tests {
             let job_dir = root.join("work/job");
             let context = PipelineContext {
                 tools: &tools,
+                deezer: &deezer,
                 musicbrainz: &musicbrainz,
                 placement: &placement,
                 job_dir: job_dir.clone(),

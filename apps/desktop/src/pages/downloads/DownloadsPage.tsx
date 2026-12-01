@@ -16,7 +16,7 @@ import {
     type ImportItem,
 } from "../../spotify/import-store";
 import { confirmDialog } from "../../stores/ui-store";
-import { ProgressRing } from "../songs/OnlineResults";
+import { ProgressRing } from "../../components/progress-ring/ProgressRing";
 import { SourcePicker } from "../songs/SourcePicker";
 import { MatchPicker } from "./MatchPicker";
 import "../pages.css";
@@ -375,7 +375,7 @@ function ImportRow({ item, onFindMatch }: { item: ImportItem; onFindMatch: () =>
     );
 }
 
-/** Import songs waiting for MusicBrainz. Can be thousands, so only the first few are listed. */
+/** Import songs waiting to be matched online. Can be thousands, so only the first few are listed. */
 function WaitingItems({ items }: { items: ImportItem[] }) {
     const SHOWN = 50;
 

@@ -38,7 +38,7 @@ export function spotifyTracks(source: SpotifyTrackSource): Promise<SpotifyTrack[
     return invoke<SpotifyTrack[]>("spotify_tracks", { source });
 }
 
-/** The MusicBrainz recording for a Spotify track, or null. Rejects with an `OnlineError`. */
+/** The online track (Deezer or MusicBrainz) for a Spotify track, or null. Rejects with an `OnlineError`. */
 export function onlineMatch(track: SpotifyTrack): Promise<OnlineTrack | null> {
     return invoke<OnlineTrack | null>("online_match", {
         title: track.title,

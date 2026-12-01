@@ -142,6 +142,13 @@
     font-size: 12.5px;
 }
 
+.match-picker__row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 8px;
+}
+
 .match-picker__art {
     flex-shrink: 0;
     border-radius: 4px;

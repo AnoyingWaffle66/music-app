@@ -221,27 +221,6 @@
     }
 }
 
-.progress-ring {
-    width: 18px;
-    height: 18px;
-    transform: rotate(-90deg);
-}
-
-.progress-ring circle {
-    fill: none;
-    stroke-width: 2.5;
-}
-
-.progress-ring__track {
-    stroke: #3a3a3a;
-}
-
-.progress-ring__value {
-    stroke: #ff3232;
-    stroke-linecap: round;
-    transition: stroke-dashoffset 0.2s linear;
-}
-
 /* ---------- Source picker (no confident match) ---------- */
 
 .modal--wide {

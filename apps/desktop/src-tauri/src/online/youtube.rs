@@ -369,6 +369,7 @@ mod tests {
 
     fn track(title: &str, artist: &str, length_ms: Option<u64>) -> OnlineTrack {
         OnlineTrack {
+            source: crate::online::track::OnlineSource::Musicbrainz,
             recording_id: "rec".into(),
             title: title.into(),
             artist_credit: artist.into(),
@@ -378,6 +379,7 @@ mod tests {
             isrc: None,
             release: None,
             cover_url: None,
+            preview_url: None,
         }
     }
 

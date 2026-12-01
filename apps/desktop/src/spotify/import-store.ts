@@ -18,7 +18,7 @@ import { onlineMatch, spotifyTracks } from "./spotify-api";
  * where each one goes once it's in the library.
  *
  * Songs already in the library are added to playlists / liked immediately.
- * The rest become {@link ImportItem}s that are matched on MusicBrainz one at
+ * The rest become {@link ImportItem}s that are matched online (Deezer, then MusicBrainz) one at
  * a time and handed to the download store; when a download finishes, the
  * song is added to its playlists (at its Spotify position) and liked.
  */
@@ -33,7 +33,7 @@ export type ImportStatus =
     | "matching"
     /** Handed to the download store; its job shows the progress. */
     | "downloading"
-    /** No confident MusicBrainz match; the user can pick one. */
+    /** No confident online match; the user can pick one. */
     | "unmatched"
     /** The download was dismissed before finishing. */
     | "cancelled"
@@ -42,7 +42,7 @@ export type ImportStatus =
 export interface ImportItem {
     spotify: SpotifyTrack;
     status: ImportStatus;
-    /** The MusicBrainz recording it was matched to. */
+    /** The online track it was matched to. */
     online: OnlineTrack | null;
     error: string | null;
     targets: ImportTarget[];
@@ -390,7 +390,7 @@ async function processItem(item: ImportItem): Promise<void> {
         if (!get().items[id]) return; // Skipped meanwhile.
 
         if (!online) {
-            updateItem(id, { status: "unmatched", error: "No confident match on MusicBrainz." });
+            updateItem(id, { status: "unmatched", error: "No confident match online." });
             return;
         }
     }

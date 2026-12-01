@@ -28,7 +28,7 @@ function isRestartable(job: DownloadJob): boolean {
 const idleFields = { progress: null, error: null, candidates: [] };
 
 interface DownloadStore {
-    /** Keyed by MusicBrainz recording id. */
+    /** Keyed by `OnlineTrack.recordingId`. */
     jobs: Record<string, DownloadJob>;
     /** `sourceUrl` skips matching and downloads that YouTube video. */
     start: (track: OnlineTrack, sourceUrl?: string) => Promise<void>;

@@ -145,6 +145,7 @@ pub fn run() {
             online::start_download,
             online::cancel_download,
             online::online_match,
+            online::online_preview_url,
             online::redownload_prepare,
             online::redownload_commit,
             online::cancel_redownload,

@@ -4,7 +4,8 @@ import type { OnlineTrack, Track } from "@music/shared-types";
  * Finds the library track an online result refers to, so the UI can show
  * "In library" instead of offering a duplicate download.
  *
- * 1. MusicBrainz recording id (files we downloaded, or tagged by Picard).
+ * 1. MusicBrainz recording id (files we downloaded from MusicBrainz results,
+ *    or tagged by Picard). Deezer results skip this step.
  * 2. ISRC. Explicit and clean versions have different ISRCs.
  * 3. Fuzzy: same title (ignoring "(feat. …)"-style suffixes), artist
  *    contained in the file's artist, duration within 3 s. Only for files
@@ -15,7 +16,8 @@ import type { OnlineTrack, Track } from "@music/shared-types";
 export function findInLibrary(online: OnlineTrack, tracks: Track[]): Track | null {
     return findMatchInLibrary(
         {
-            recordingId: online.recordingId,
+            // Results saved before Deezer existed have no source: MusicBrainz.
+            recordingId: online.source === "deezer" ? null : online.recordingId,
             isrc: online.isrc,
             title: online.title,
             artist: online.artists[0]?.name ?? online.artistCredit,
@@ -25,7 +27,7 @@ export function findInLibrary(online: OnlineTrack, tracks: Track[]): Track | nul
     );
 }
 
-/** What's known about a song from any source (MusicBrainz, Spotify). */
+/** What's known about a song from any source (Deezer, MusicBrainz, Spotify). */
 export interface MatchInput {
     recordingId: string | null;
     isrc: string | null;

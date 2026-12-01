@@ -1,6 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { OnlineTrack, Track } from "@music/shared-types";
-import { CoverArt } from "../../components/cover-art/CoverArt";
 import { IconButton } from "../../components/icon-button/IconButton";
 import { CloseIcon, DownloadIcon, PauseIcon, PlayIcon } from "../../components/icons/icons";
 import { formatDuration } from "../../format";
@@ -14,6 +13,8 @@ import { useLibraryStore } from "../../stores/library-store";
 import { PlaybackState } from "../../enums/PlaybackState";
 import { usePlaybackSelector } from "../../use-playback";
 import type { PlaybackSnapshot } from "../../playback-controller";
+import { ProgressRing } from "../../components/progress-ring/ProgressRing";
+import { PreviewCover, useStopPreviewOnUnmount } from "./PreviewCover";
 import { SourcePicker } from "./SourcePicker";
 import "./OnlineResults.css";
 
@@ -28,7 +29,7 @@ interface OnlineResultsProps {
     search: OnlineSearch;
 }
 
-/** MusicBrainz results with per-row download state. */
+/** Online search results (Deezer, or MusicBrainz as fallback) with per-row download state and previews. */
 export function OnlineResults({ search }: OnlineResultsProps) {
     const { controller, actions } = usePlayback();
     const { state } = usePlaybackSelector(controller, selectPlaying);
@@ -42,6 +43,7 @@ export function OnlineResults({ search }: OnlineResultsProps) {
     const cancelDownload = useDownloadStore(store => store.cancel);
 
     const [visible, setVisible] = useState(PAGE_SIZE);
+    useStopPreviewOnUnmount();
     const [choosing, setChoosing] = useState<OnlineTrack | null>(null);
     const choosingJob = choosing ? jobs[choosing.recordingId] : undefined;
 
@@ -60,10 +62,13 @@ export function OnlineResults({ search }: OnlineResultsProps) {
 
     const shown = search.results.slice(0, visible);
 
+    const fromMusicBrainz = search.results[0]?.source === "musicbrainz";
+
     let status: string;
-    if (search.pending) status = "Searching MusicBrainz…";
-    else if (search.results.length === 0) status = search.error ? "" : "No matches on MusicBrainz.";
-    else status = `${search.results.length} results from MusicBrainz`;
+    if (search.pending) status = "Searching…";
+    else if (search.results.length === 0) status = search.error ? "" : "No matches online.";
+    else if (fromMusicBrainz) status = `${search.results.length} results from MusicBrainz (Deezer had none or is unavailable)`;
+    else status = `${search.results.length} results from Deezer · click a cover to preview`;
 
     return (
         <div className="online-results">
@@ -169,13 +174,7 @@ const OnlineResultRow = memo(function OnlineResultRow({
             className={["online-row", local ? "online-row--in-library" : ""].join(" ")}
             onDoubleClick={() => local && !isPlaying && onPlay(local)}
         >
-            <CoverArt
-                src={result.coverUrl}
-                width={40}
-                height={40}
-                className="online-row__art"
-                alt=""
-            />
+            <PreviewCover track={result} size={40} className="online-row__art" />
 
             <span className="online-row__text">
                 <span className="online-row__title">
@@ -289,24 +288,5 @@ function RowAction({
                 <CloseIcon />
             </IconButton>
         </>
-    );
-}
-
-const RING_RADIUS = 7;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
-
-export function ProgressRing({ value }: { value: number }) {
-    return (
-        <svg className="progress-ring" viewBox="0 0 18 18" aria-hidden="true">
-            <circle className="progress-ring__track" cx="9" cy="9" r={RING_RADIUS} />
-            <circle
-                className="progress-ring__value"
-                cx="9"
-                cy="9"
-                r={RING_RADIUS}
-                strokeDasharray={RING_CIRCUMFERENCE}
-                strokeDashoffset={RING_CIRCUMFERENCE * (1 - value)}
-            />
-        </svg>
     );
 }

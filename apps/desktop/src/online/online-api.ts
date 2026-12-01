@@ -7,9 +7,14 @@ export const DOWNLOAD_EVENT = "download:update";
 // Loose check for instant feedback; the backend validates for real.
 export const YOUTUBE_LINK = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i;
 
-/** Ranked MusicBrainz results. Rejects with an `OnlineError`. */
+/** Ranked results from Deezer (or MusicBrainz when Deezer fails). Rejects with an `OnlineError`. */
 export function onlineSearch(query: string): Promise<OnlineTrack[]> {
     return invoke<OnlineTrack[]>("online_search", { query });
+}
+
+/** A fresh preview URL for a Deezer result, or null. Rejects with an `OnlineError`. */
+export function onlinePreviewUrl(recordingId: string): Promise<string | null> {
+    return invoke<string | null>("online_preview_url", { recordingId });
 }
 
 /**

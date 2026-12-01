@@ -3,7 +3,7 @@ import { IconButton } from "../../components/icon-button/IconButton";
 import { CloseIcon } from "../../components/icons/icons";
 import { useLibraryStore } from "../../stores/library-store";
 import { cancelRedownload, useRedownloadStore, type RedownloadJob } from "../../track-edit-actions";
-import { ProgressRing } from "./OnlineResults";
+import { ProgressRing } from "../../components/progress-ring/ProgressRing";
 import "./OnlineResults.css";
 import "../downloads/downloads.css";
 

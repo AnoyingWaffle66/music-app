@@ -1,14 +1,16 @@
-//! Online search (MusicBrainz) and downloads (yt-dlp).
+//! Online search (Deezer, with MusicBrainz as fallback) and downloads (yt-dlp).
 //!
 //! The frontend only sees the commands and the `download:update` event
 //! below, so this can later move behind the self-hosted server without UI
 //! changes.
 
+mod deezer;
 mod download;
 mod musicbrainz;
 mod redownload;
 mod text;
 mod tools;
+mod track;
 mod youtube;
 
 use std::{process::Stdio, sync::Arc};
@@ -18,10 +20,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::watch;
 
 pub use download::{DownloadState, DownloadUpdate};
-pub use musicbrainz::OnlineTrack;
+pub use track::OnlineTrack;
 pub use tools::ToolsStatus;
 
 use download::{download_audio, run_pipeline, DownloadManager, PipelineContext, PipelineResult};
+use deezer::Deezer;
 use musicbrainz::MusicBrainz;
 use redownload::{RedownloadResult, RedownloadUpdate, Redownloads, REDOWNLOAD_EVENT};
 use tools::Tools;
@@ -34,7 +37,7 @@ pub const DOWNLOAD_EVENT: &str = "download:update";
 pub enum OnlineError {
     /// A newer search replaced this one; the UI should ignore it.
     Superseded,
-    /// MusicBrainz kept answering 503/429 after retries.
+    /// The service kept answering 503/429 (or Deezer's quota error) after retries.
     Busy(String),
     Network(String),
     /// yt-dlp couldn't be installed, updated or started.
@@ -138,6 +141,7 @@ pub(crate) fn last_error_line(stderr: &[u8]) -> String {
 }
 
 pub struct OnlineState {
+    deezer: Deezer,
     musicbrainz: MusicBrainz,
     tools: Tools,
     downloads: DownloadManager,
@@ -151,6 +155,7 @@ impl OnlineState {
         let cache_dir = paths.app_cache_dir().map_err(|error| error.to_string())?;
 
         Ok(Self {
+            deezer: Deezer::new().map_err(|error| error.to_string())?,
             musicbrainz: MusicBrainz::new().map_err(|error| error.to_string())?,
             tools: Tools::new(data_dir.join("bin")).map_err(|error| error.to_string())?,
             downloads: DownloadManager::new(cache_dir.join("downloads")),
@@ -163,18 +168,27 @@ impl OnlineState {
 // Commands
 // ------------------------------------------------------------
 
-/// Ranked MusicBrainz results, best first (up to 50). Fails with
+/// Ranked results, best first: from Deezer, or from MusicBrainz when Deezer
+/// fails or finds nothing (MusicBrainz's query tolerates typos). Fails with
 /// `superseded` when a newer search started meanwhile.
 #[tauri::command]
 pub async fn online_search(
     query: String,
     state: State<'_, Arc<OnlineState>>,
 ) -> Result<Vec<OnlineTrack>, OnlineError> {
+    match state.deezer.search(&query).await {
+        Ok(results) if !results.is_empty() => return Ok(results),
+        Ok(_) => {}
+        Err(OnlineError::Superseded) => return Err(OnlineError::Superseded),
+        Err(error) => eprintln!("Deezer search failed, using MusicBrainz: {}", error),
+    }
+
     state.musicbrainz.search(&query).await
 }
 
-/// The MusicBrainz recording for a track known by title/artist/ISRC (used
-/// when importing from Spotify), or null when nothing matches confidently.
+/// The online track for a song known by title/artist/ISRC (used when
+/// importing from Spotify), or null when nothing matches confidently. Tries
+/// Deezer first, then MusicBrainz.
 #[tauri::command]
 pub async fn online_match(
     title: String,
@@ -183,10 +197,26 @@ pub async fn online_match(
     length_ms: Option<u64>,
     state: State<'_, Arc<OnlineState>>,
 ) -> Result<Option<OnlineTrack>, OnlineError> {
+    match state.deezer.find_recording(&title, &artist, isrc.as_deref(), length_ms).await {
+        Ok(Some(track)) => return Ok(Some(track)),
+        Ok(None) => {}
+        Err(error) => eprintln!("Deezer match failed, using MusicBrainz: {}", error),
+    }
+
     state
         .musicbrainz
         .find_recording(&title, &artist, isrc.as_deref(), length_ms)
         .await
+}
+
+/// A fresh 30-second preview URL for a Deezer result (search results' URLs
+/// expire), or null when there is none.
+#[tauri::command]
+pub async fn online_preview_url(
+    recording_id: String,
+    state: State<'_, Arc<OnlineState>>,
+) -> Result<Option<String>, OnlineError> {
+    state.deezer.preview_url(&recording_id).await
 }
 
 /// What's installed, without installing anything.
@@ -257,6 +287,7 @@ pub async fn start_download(
                 Ok(_permit) => {
                     let context = PipelineContext {
                         tools: &state.tools,
+                        deezer: &state.deezer,
                         musicbrainz: &state.musicbrainz,
                         placement: state.downloads.placement(),
                         job_dir: state.downloads.job_dir(&id),
