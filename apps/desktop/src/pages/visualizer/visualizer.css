@@ -34,10 +34,85 @@
     overflow: hidden;
 }
 
+.visualizer-page__disc,
+.visualizer-page__label {
+    width: 100%;
+    height: 100%;
+}
+
 .visualizer-page__ring-cover .cover-art {
     width: 100%;
     height: 100%;
     border-radius: 0;
+}
+
+/* Spinning cover: pauses (keeping its angle) while the music is paused. */
+@keyframes visualizer-cover-spin {
+    to {
+        rotate: 360deg;
+    }
+}
+
+.visualizer-page__disc--spin {
+    /* Speed and direction come from settings (set inline by VisualizerPage). */
+    animation: visualizer-cover-spin var(--spin-seconds, 15s) linear infinite;
+}
+
+.visualizer-page__disc--ccw {
+    animation-direction: reverse;
+}
+
+.visualizer-page__disc--paused {
+    animation-play-state: paused;
+}
+
+/* Vinyl record: black grooved disc, the cover as the center label, and a real
+   hole through to the backdrop. */
+.visualizer-page__ring-cover--vinyl {
+    mask: radial-gradient(circle, transparent 3.5%, #000 3.8%);
+}
+
+.visualizer-page__ring-cover--vinyl .visualizer-page__disc {
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background:
+        repeating-radial-gradient(
+            circle,
+            #0c0c0c 0,
+            #0c0c0c 1.5px,
+            #1a1a1a 2px,
+            #0c0c0c 2.5px
+        );
+    box-shadow:
+        inset 0 0 0 2px #000,
+        inset 0 0 0 5px #151515;
+}
+
+.visualizer-page__ring-cover--vinyl .visualizer-page__label {
+    width: 42%;
+    height: 42%;
+    border-radius: 50%;
+    overflow: hidden;
+    box-shadow: 0 0 0 3px #050505;
+}
+
+/* A fixed light reflection, so the grooves and label visibly turn under it. */
+.visualizer-page__ring-cover--vinyl::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    background: conic-gradient(
+        from 20deg,
+        transparent 0deg,
+        rgba(255, 255, 255, 0.09) 25deg,
+        transparent 55deg,
+        transparent 180deg,
+        rgba(255, 255, 255, 0.09) 205deg,
+        transparent 235deg
+    );
 }
 
 .visualizer-page__info,

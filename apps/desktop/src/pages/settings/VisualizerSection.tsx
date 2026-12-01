@@ -3,6 +3,9 @@ import Slider from "rc-slider";
 import type { PlaybackSnapshot } from "../../playback-controller";
 import { usePlayback } from "../../playback-context";
 import {
+    COVER_SPIN_SECONDS_MAX,
+    COVER_SPIN_SECONDS_MIN,
+    type CoverSpinDirection,
     VISUALIZER_SENSITIVITY_MAX,
     VISUALIZER_SENSITIVITY_MIN,
     VISUALIZER_SMOOTHING_MAX,
@@ -32,6 +35,13 @@ const DENSITY_OPTIONS: { value: VisualizerBarCount; label: string }[] = [
     { value: 64, label: "Medium" },
     { value: 96, label: "High" },
 ];
+
+const SPIN_DIRECTION_OPTIONS: { value: CoverSpinDirection; label: string }[] = [
+    { value: "clockwise", label: "Clockwise" },
+    { value: "counterclockwise", label: "Counter-clockwise" },
+];
+
+const SPIN_SPEED_MARKS = { [COVER_SPIN_SECONDS_MAX]: "Slow", [COVER_SPIN_SECONDS_MIN]: "Fast" };
 
 const SENSITIVITY_MARKS = { 0.25: "Low", 1: "Normal", 2: "High" };
 const SMOOTHING_MARKS = { 0: "Snappy", [VISUALIZER_SMOOTHING_MAX]: "Smooth" };
@@ -97,6 +107,58 @@ export function VisualizerSection() {
                             </button>
                         ))}
                     </div>
+                </div>
+
+                <div className="settings-idle-card__group">
+                    <span className="settings-idle-card__label">Radial cover</span>
+                    <label className="settings-check">
+                        <input
+                            type="checkbox"
+                            checked={settings.spinCover}
+                            onChange={event => setVisualizerOption({ spinCover: event.target.checked })}
+                        />
+                        Spin the cover art
+                    </label>
+                    {settings.spinCover && (
+                        <div className="settings-idle-card__columns">
+                            <div className="settings-idle-card__group">
+                                <span className="settings-idle-card__label">Spin direction</span>
+                                <Segmented
+                                    label="Spin direction"
+                                    options={SPIN_DIRECTION_OPTIONS}
+                                    value={settings.spinDirection}
+                                    onChange={value => setVisualizerOption({ spinDirection: value })}
+                                />
+                            </div>
+                            <div className="settings-idle-card__group">
+                                <span className="settings-idle-card__label">Spin speed</span>
+                                <div className="settings-viz__slider">
+                                    {/* Stored as seconds per turn; reversed so right is faster. */}
+                                    <Slider
+                                        reverse
+                                        min={COVER_SPIN_SECONDS_MIN}
+                                        max={COVER_SPIN_SECONDS_MAX}
+                                        step={1}
+                                        marks={SPIN_SPEED_MARKS}
+                                        value={settings.spinSeconds}
+                                        onChange={value => setVisualizerOption({ spinSeconds: Number(value) })}
+                                        ariaLabelForHandle="Cover spin speed"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    <label className="settings-check">
+                        <input
+                            type="checkbox"
+                            checked={settings.vinylCover}
+                            onChange={event => setVisualizerOption({ vinylCover: event.target.checked })}
+                        />
+                        Show the cover as a vinyl record
+                    </label>
+                    <p className="settings-card__text settings-card__text--muted">
+                        Applies to the Radial style on the Visualizer page.
+                    </p>
                 </div>
 
                 <div className="settings-idle-card__columns">

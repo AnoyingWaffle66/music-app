@@ -62,6 +62,13 @@ export type VisualizerColor = (typeof VISUALIZER_COLORS)[number];
 export const VISUALIZER_BAR_COUNTS = [32, 64, 96] as const;
 export type VisualizerBarCount = (typeof VISUALIZER_BAR_COUNTS)[number];
 
+export const COVER_SPIN_DIRECTIONS = ['clockwise', 'counterclockwise'] as const;
+export type CoverSpinDirection = (typeof COVER_SPIN_DIRECTIONS)[number];
+
+/** Seconds per full turn of the spinning cover (lower is faster). */
+export const COVER_SPIN_SECONDS_MIN = 2;
+export const COVER_SPIN_SECONDS_MAX = 30;
+
 export const VISUALIZER_SENSITIVITY_MIN = 0.25;
 export const VISUALIZER_SENSITIVITY_MAX = 2;
 export const VISUALIZER_SMOOTHING_MAX = 0.95;
@@ -75,6 +82,13 @@ export interface VisualizerSettings {
     sensitivity: number;
     /** How slowly levels fall, 0 (instant) to VISUALIZER_SMOOTHING_MAX. */
     smoothing: number;
+    /** Radial style: the cover in the ring spins while playing. */
+    spinCover: boolean;
+    spinDirection: CoverSpinDirection;
+    /** Seconds per turn, COVER_SPIN_SECONDS_MIN to COVER_SPIN_SECONDS_MAX. */
+    spinSeconds: number;
+    /** Radial style: the cover in the ring is drawn as a vinyl record. */
+    vinylCover: boolean;
 }
 
 export const DEFAULT_VISUALIZER: VisualizerSettings = {
@@ -83,6 +97,10 @@ export const DEFAULT_VISUALIZER: VisualizerSettings = {
     barCount: 64,
     sensitivity: 1,
     smoothing: 0.8,
+    spinCover: false,
+    spinDirection: 'counterclockwise',
+    spinSeconds: 15,
+    vinylCover: false,
 };
 
 export const IDLE_VISUALIZER_SIZES = ['small', 'large'] as const;
@@ -114,7 +132,13 @@ function isVisualizerSettings(value: unknown): value is VisualizerSettings {
         v.sensitivity <= VISUALIZER_SENSITIVITY_MAX &&
         typeof v.smoothing === 'number' &&
         v.smoothing >= 0 &&
-        v.smoothing <= VISUALIZER_SMOOTHING_MAX
+        v.smoothing <= VISUALIZER_SMOOTHING_MAX &&
+        typeof v.spinCover === 'boolean' &&
+        COVER_SPIN_DIRECTIONS.includes(v.spinDirection as CoverSpinDirection) &&
+        typeof v.spinSeconds === 'number' &&
+        v.spinSeconds >= COVER_SPIN_SECONDS_MIN &&
+        v.spinSeconds <= COVER_SPIN_SECONDS_MAX &&
+        typeof v.vinylCover === 'boolean'
     );
 }
 

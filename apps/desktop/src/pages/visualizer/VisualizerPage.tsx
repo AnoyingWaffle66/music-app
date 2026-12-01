@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { CoverArt, useTrackArtwork } from "../../components/cover-art/CoverArt";
 import {
@@ -7,6 +7,7 @@ import {
     VisualizerRadialIcon,
     VisualizerWaveIcon,
 } from "../../components/icons/icons";
+import { PlaybackState } from "../../enums/PlaybackState";
 import type { PlaybackSnapshot } from "../../playback-controller";
 import { usePlayback } from "../../playback-context";
 import { VISUALIZER_STYLES, type VisualizerStyle } from "../../settings";
@@ -35,15 +36,18 @@ export const STYLE_ICONS: Record<VisualizerStyle, ReactNode> = {
     radial: <VisualizerRadialIcon />,
 };
 
-// Re-render only when the queue changes (i.e. possibly a new track).
-const selectQueueVersion = (snapshot: PlaybackSnapshot) => ({
+// Re-render only when the queue changes (i.e. possibly a new track) or
+// playback starts/stops (the spinning cover pauses with the music).
+const selectQueueAndState = (snapshot: PlaybackSnapshot) => ({
     queueVersion: snapshot.queueVersion,
+    state: snapshot.state,
 });
 
 /** A full-page visualizer over the blurred cover of the current song. */
 export function VisualizerPage() {
     const { controller } = usePlayback();
-    usePlaybackSelector(controller, selectQueueVersion);
+    const { state } = usePlaybackSelector(controller, selectQueueAndState);
+    const playing = state === PlaybackState.PLAYING;
 
     const track = controller.queue.getCurrentTrack();
     const idle = useIdleModeStore(state => state.active);
@@ -75,8 +79,29 @@ export function VisualizerPage() {
 
             {/* The cover sits inside the radial style's ring. */}
             {settings.style === "radial" && track && (
-                <div className="visualizer-page__ring-cover">
-                    <CoverArt trackUri={track.uri} fill />
+                <div
+                    className={
+                        settings.vinylCover
+                            ? "visualizer-page__ring-cover visualizer-page__ring-cover--vinyl"
+                            : "visualizer-page__ring-cover"
+                    }
+                >
+                    {/* Only the disc turns, so the vinyl sheen on the outer element stays put. */}
+                    <div
+                        className={[
+                            "visualizer-page__disc",
+                            settings.spinCover ? "visualizer-page__disc--spin" : "",
+                            settings.spinDirection === "counterclockwise"
+                                ? "visualizer-page__disc--ccw"
+                                : "",
+                            playing ? "" : "visualizer-page__disc--paused",
+                        ].join(" ")}
+                        style={{ "--spin-seconds": `${settings.spinSeconds}s` } as CSSProperties}
+                    >
+                        <div className="visualizer-page__label">
+                            <CoverArt trackUri={track.uri} fill />
+                        </div>
+                    </div>
                 </div>
             )}
 
