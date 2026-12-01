@@ -16,16 +16,19 @@ const selectPlaying = (snapshot: PlaybackSnapshot) => ({
 
 /**
  * True once the user has left the mouse and keyboard alone for the configured
- * delay while a song plays on the Player page. Any input ends it right away.
+ * delay while a song plays on the Player or Visualizer page. Any input ends
+ * it right away.
  */
 export function useIdleMode(controller: PlaybackControllerDesktop): boolean {
-    const onPlayerPage = useNavigationStore(state => state.page.name === "player");
+    const onIdlePage = useNavigationStore(
+        state => state.page.name === "player" || state.page.name === "visualizer"
+    );
     const dialogOpen = useDialogStore(state => state.dialog !== null);
     const idleEnabled = useIdleSettingStore(state => state.idleHideEnabled);
     const delaySeconds = useIdleSettingStore(state => state.idleHideSeconds);
     const { playing } = usePlaybackSelector(controller, selectPlaying);
 
-    const enabled = onPlayerPage && playing && !dialogOpen && idleEnabled;
+    const enabled = onIdlePage && playing && !dialogOpen && idleEnabled;
     const [idle, setIdle] = useState(false);
 
     useEffect(() => {

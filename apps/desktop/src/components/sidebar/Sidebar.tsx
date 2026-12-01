@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
 import { usePlayback } from "../../playback-context";
 import { useCollectionsStore } from "../../stores/collections-store";
-import { samePage, useNavigationStore, type Page } from "../../stores/ui-store";
+import {
+    samePage,
+    useNavigationStore,
+    useVisualizerSettingStore,
+    type Page,
+} from "../../stores/ui-store";
 import {
     createPlaylistWithPrompt,
     getLikedSongsMenuItems,
@@ -19,6 +24,7 @@ import {
     MusicNoteIcon,
     PlusIcon,
     SettingsIcon,
+    VisualizerIcon,
 } from "../icons/icons";
 import { useDownloadStore } from "../../online/download-store";
 import { useImportStore } from "../../spotify/import-store";
@@ -125,6 +131,7 @@ export function Sidebar() {
     const { playTracks } = usePlayback().actions.library;
     // Right-clicking empty space in the playlists section offers "New playlist".
     const sectionMenu = useMenuAnchor();
+    const showVisualizer = useVisualizerSettingStore(state => state.showVisualizerPage);
 
     return (
         <nav className="sidebar" aria-label="Main">
@@ -134,6 +141,13 @@ export function Sidebar() {
                 <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
                 <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
                 <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
+                {showVisualizer && (
+                    <NavItem
+                        page={{ name: "visualizer" }}
+                        icon={<VisualizerIcon />}
+                        label="Visualizer"
+                    />
+                )}
             </div>
 
             <div

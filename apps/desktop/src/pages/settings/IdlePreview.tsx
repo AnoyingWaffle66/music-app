@@ -11,7 +11,10 @@ import {
 import { PlaybackState } from "../../enums/PlaybackState";
 import { ALL_SONGS_SOURCE } from "../../playback-sources";
 import { useLibraryStore } from "../../stores/library-store";
-import { useIdleSettingStore } from "../../stores/ui-store";
+import { useIdleSettingStore, useVisualizerSettingStore } from "../../stores/ui-store";
+import { syntheticFrameSource } from "../../visualizer/audio-frames";
+import { useArtworkColor } from "../../visualizer/use-visualizer-color";
+import { Visualizer } from "../../visualizer/Visualizer";
 import { idleClasses } from "../player/idle-classes";
 
 /** Width of the preview on screen; the app window is scaled down to fit it. */
@@ -137,8 +140,14 @@ export function IdlePreview() {
     const idleCard = useIdleSettingStore(state => state.idleCard);
     const { pick, index, count, canReroll, reroll } = usePreviewTrack();
     const windowSize = useWindowSize();
+    const idleVisualizer = useIdleSettingStore(state => state.idleVisualizer);
+    const visualizer = useVisualizerSettingStore(state => state.visualizer);
+    const visualizerColor = useArtworkColor(
+        pick.status === "found" ? pick.artwork : null,
+        visualizer.color
+    );
 
-    const classes = idleClasses(true, idleCard);
+    const classes = idleClasses(true, idleCard, idleVisualizer, visualizer.style);
     const scale = PREVIEW_WIDTH / windowSize.width;
     const track = pick.status === "found" ? pick.track : DEFAULT_TRACK;
     const duration = track.duration ?? 0;
@@ -176,6 +185,19 @@ export function IdlePreview() {
                                 }
                             />
 
+                            {classes.visualizer && (
+                                <div
+                                    className={`player-page__viz player-page__viz--${classes.visualizer.layout} player-page__viz--visible`}
+                                >
+                                    <Visualizer
+                                        frames={syntheticFrameSource}
+                                        style={classes.visualizer.style}
+                                        settings={visualizer}
+                                        color={visualizerColor}
+                                    />
+                                </div>
+                            )}
+
                             <div className="player-stage">
                                 <div className={"player" + classes.card}>
                                     <NowPlaying
@@ -184,6 +206,7 @@ export function IdlePreview() {
                                         currentIndex={index}
                                         trackCount={count}
                                         isPlayingFromPriority={false}
+                                        inlineMeta={classes.inlineMeta}
                                     />
 
                                     <div className="player__section player__section--progress">

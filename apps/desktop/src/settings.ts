@@ -52,6 +52,83 @@ function isIdleCardSettings(value: unknown): value is IdleCardSettings {
         )
     );
 }
+
+export const VISUALIZER_STYLES = ['bars', 'mirrored', 'wave', 'radial'] as const;
+export type VisualizerStyle = (typeof VISUALIZER_STYLES)[number];
+
+export const VISUALIZER_COLORS = ['accent', 'artwork'] as const;
+export type VisualizerColor = (typeof VISUALIZER_COLORS)[number];
+
+export const VISUALIZER_BAR_COUNTS = [32, 64, 96] as const;
+export type VisualizerBarCount = (typeof VISUALIZER_BAR_COUNTS)[number];
+
+export const VISUALIZER_SENSITIVITY_MIN = 0.5;
+export const VISUALIZER_SENSITIVITY_MAX = 2;
+export const VISUALIZER_SMOOTHING_MAX = 0.95;
+
+/** How the audio visualizer looks (on its page and in idle mode). */
+export interface VisualizerSettings {
+    style: VisualizerStyle;
+    color: VisualizerColor;
+    barCount: VisualizerBarCount;
+    /** Multiplies the levels; 1 is neutral. */
+    sensitivity: number;
+    /** How slowly levels fall, 0 (instant) to VISUALIZER_SMOOTHING_MAX. */
+    smoothing: number;
+}
+
+export const DEFAULT_VISUALIZER: VisualizerSettings = {
+    style: 'bars',
+    color: 'artwork',
+    barCount: 64,
+    sensitivity: 1,
+    smoothing: 0.7,
+};
+
+export const IDLE_VISUALIZER_SIZES = ['small', 'large'] as const;
+export type IdleVisualizerSize = (typeof IDLE_VISUALIZER_SIZES)[number];
+
+/** The visualizer on the Player page while idle. */
+export interface IdleVisualizerSettings {
+    enabled: boolean;
+    /** Small leaves room for a square card; large fills the page and hides it. */
+    size: IdleVisualizerSize;
+}
+
+export const DEFAULT_IDLE_VISUALIZER: IdleVisualizerSettings = {
+    enabled: false,
+    size: 'small',
+};
+
+function isVisualizerSettings(value: unknown): value is VisualizerSettings {
+    if (value === null || typeof value !== 'object') return false;
+
+    const v = value as Record<string, unknown>;
+
+    return (
+        VISUALIZER_STYLES.includes(v.style as VisualizerStyle) &&
+        VISUALIZER_COLORS.includes(v.color as VisualizerColor) &&
+        VISUALIZER_BAR_COUNTS.includes(v.barCount as VisualizerBarCount) &&
+        typeof v.sensitivity === 'number' &&
+        v.sensitivity >= VISUALIZER_SENSITIVITY_MIN &&
+        v.sensitivity <= VISUALIZER_SENSITIVITY_MAX &&
+        typeof v.smoothing === 'number' &&
+        v.smoothing >= 0 &&
+        v.smoothing <= VISUALIZER_SMOOTHING_MAX
+    );
+}
+
+function isIdleVisualizerSettings(value: unknown): value is IdleVisualizerSettings {
+    if (value === null || typeof value !== 'object') return false;
+
+    const v = value as Record<string, unknown>;
+
+    return (
+        typeof v.enabled === 'boolean' &&
+        IDLE_VISUALIZER_SIZES.includes(v.size as IdleVisualizerSize)
+    );
+}
+
 const QUEUE_STORAGE_KEY = 'music-player-queue';
 
 export interface UserSettings {
@@ -80,6 +157,10 @@ export interface UserSettings {
     idleHideEnabled: boolean;
     idleHideSeconds: number;
     idleCard: IdleCardSettings;
+    idleVisualizer: IdleVisualizerSettings;
+    visualizer: VisualizerSettings;
+    // Whether the sidebar links to the Visualizer page.
+    showVisualizerPage: boolean;
 }
 
 export const IDLE_HIDE_MIN_SECONDS = 1;
@@ -99,6 +180,9 @@ const DEFAULTS: UserSettings = {
     idleHideEnabled: true,
     idleHideSeconds: 10,
     idleCard: DEFAULT_IDLE_CARD,
+    idleVisualizer: DEFAULT_IDLE_VISUALIZER,
+    visualizer: DEFAULT_VISUALIZER,
+    showVisualizerPage: true,
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -133,7 +217,10 @@ function isUserSettings(value: unknown): value is UserSettings {
         Number.isInteger(settings.idleHideSeconds) &&
         settings.idleHideSeconds >= IDLE_HIDE_MIN_SECONDS &&
         settings.idleHideSeconds <= IDLE_HIDE_MAX_SECONDS &&
-        isIdleCardSettings(settings.idleCard)
+        isIdleCardSettings(settings.idleCard) &&
+        isIdleVisualizerSettings(settings.idleVisualizer) &&
+        isVisualizerSettings(settings.visualizer) &&
+        typeof settings.showVisualizerPage === 'boolean'
     );
 }
 
@@ -156,6 +243,8 @@ function readFromStorage(): UserSettings {
             ...DEFAULTS,
             ...stored,
             idleCard: { ...DEFAULT_IDLE_CARD, ...stored?.idleCard },
+            idleVisualizer: { ...DEFAULT_IDLE_VISUALIZER, ...stored?.idleVisualizer },
+            visualizer: { ...DEFAULT_VISUALIZER, ...stored?.visualizer },
         };
 
         if (isUserSettings(parsed)) {
@@ -181,6 +270,8 @@ export function loadSettings(): UserSettings {
         ...settings,
         priorityQueueUris: [...settings.priorityQueueUris],
         idleCard: { ...settings.idleCard },
+        idleVisualizer: { ...settings.idleVisualizer },
+        visualizer: { ...settings.visualizer },
     };
 }
 

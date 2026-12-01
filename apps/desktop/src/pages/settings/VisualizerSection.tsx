@@ -1,0 +1,158 @@
+import Slider from "rc-slider";
+
+import type { PlaybackSnapshot } from "../../playback-controller";
+import { usePlayback } from "../../playback-context";
+import {
+    VISUALIZER_SENSITIVITY_MAX,
+    VISUALIZER_SENSITIVITY_MIN,
+    VISUALIZER_SMOOTHING_MAX,
+    VISUALIZER_STYLES,
+    type VisualizerBarCount,
+    type VisualizerColor,
+} from "../../settings";
+import {
+    setShowVisualizerPage,
+    setVisualizerOption,
+    useVisualizerSettingStore,
+} from "../../stores/ui-store";
+import { usePlaybackSelector } from "../../use-playback";
+import { syntheticFrameSource } from "../../visualizer/audio-frames";
+import { useVisualizerColor } from "../../visualizer/use-visualizer-color";
+import { Visualizer } from "../../visualizer/Visualizer";
+import { STYLE_LABELS } from "../visualizer/VisualizerPage";
+import { Segmented } from "./Segmented";
+
+const COLOR_OPTIONS: { value: VisualizerColor; label: string }[] = [
+    { value: "artwork", label: "From cover art" },
+    { value: "accent", label: "Accent" },
+];
+
+const DENSITY_OPTIONS: { value: VisualizerBarCount; label: string }[] = [
+    { value: 32, label: "Low" },
+    { value: 64, label: "Medium" },
+    { value: 96, label: "High" },
+];
+
+const SENSITIVITY_MARKS = { 0.5: "Low", 1: "Normal", 2: "High" };
+const SMOOTHING_MARKS = { 0: "Snappy", [VISUALIZER_SMOOTHING_MAX]: "Smooth" };
+
+const selectQueueVersion = (snapshot: PlaybackSnapshot) => ({
+    queueVersion: snapshot.queueVersion,
+});
+
+/** Look of the visualizer on its page and in idle mode. */
+export function VisualizerSection() {
+    const showPage = useVisualizerSettingStore(state => state.showVisualizerPage);
+    const settings = useVisualizerSettingStore(state => state.visualizer);
+
+    // The style previews use the current song's color, like the real thing.
+    const { controller } = usePlayback();
+    usePlaybackSelector(controller, selectQueueVersion);
+    const color = useVisualizerColor(controller.queue.getCurrentTrack()?.uri, settings.color);
+
+    return (
+        <section className="settings-card">
+            <h2 className="settings-card__title">Visualizer</h2>
+
+            <label className="settings-check">
+                <input
+                    type="checkbox"
+                    checked={showPage}
+                    onChange={event => setShowVisualizerPage(event.target.checked)}
+                />
+                Show the Visualizer page in the sidebar
+            </label>
+
+            <p className="settings-card__text settings-card__text--muted">
+                These options apply to the Visualizer page and to the visualizer in idle mode
+                (see Player).
+            </p>
+
+            <div className="settings-viz">
+                <div className="settings-idle-card__group">
+                    <span className="settings-idle-card__label" id="viz-style">Style</span>
+                    <div className="settings-viz__styles" role="radiogroup" aria-labelledby="viz-style">
+                        {VISUALIZER_STYLES.map(style => (
+                            <button
+                                key={style}
+                                type="button"
+                                role="radio"
+                                aria-checked={settings.style === style}
+                                className={
+                                    settings.style === style
+                                        ? "settings-viz__style settings-viz__style--selected"
+                                        : "settings-viz__style"
+                                }
+                                onClick={() => setVisualizerOption({ style })}
+                            >
+                                <div className="settings-viz__style-preview">
+                                    <Visualizer
+                                        frames={syntheticFrameSource}
+                                        style={style}
+                                        settings={{ ...settings, barCount: 32 }}
+                                        color={color}
+                                    />
+                                </div>
+                                {STYLE_LABELS[style]}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="settings-idle-card__columns">
+                    <div className="settings-idle-card__group">
+                        <span className="settings-idle-card__label">Color</span>
+                        <Segmented
+                            label="Color"
+                            options={COLOR_OPTIONS}
+                            value={settings.color}
+                            onChange={value => setVisualizerOption({ color: value })}
+                        />
+                    </div>
+
+                    <div className="settings-idle-card__group">
+                        <span className="settings-idle-card__label">Bar density</span>
+                        <Segmented
+                            label="Bar density"
+                            options={DENSITY_OPTIONS}
+                            value={settings.barCount}
+                            onChange={value => setVisualizerOption({ barCount: value })}
+                        />
+                    </div>
+                </div>
+
+                <div className="settings-viz__sliders">
+                    <div className="settings-idle-card__group">
+                        <span className="settings-idle-card__label">Sensitivity</span>
+                        <div className="settings-viz__slider">
+                            <Slider
+                                min={VISUALIZER_SENSITIVITY_MIN}
+                                max={VISUALIZER_SENSITIVITY_MAX}
+                                step={0.05}
+                                marks={SENSITIVITY_MARKS}
+                                value={settings.sensitivity}
+                                onChange={value => setVisualizerOption({ sensitivity: Number(value) })}
+                                ariaLabelForHandle="Visualizer sensitivity"
+                            />
+                        </div>
+                    </div>
+
+                    <div className="settings-idle-card__group">
+                        <span className="settings-idle-card__label">Smoothing</span>
+                        <div className="settings-viz__slider">
+                            <Slider
+                                min={0}
+                                max={VISUALIZER_SMOOTHING_MAX}
+                                step={0.05}
+                                marks={SMOOTHING_MARKS}
+                                value={settings.smoothing}
+                                onChange={value => setVisualizerOption({ smoothing: Number(value) })}
+                                ariaLabelForHandle="Visualizer smoothing"
+                            />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    );
+}

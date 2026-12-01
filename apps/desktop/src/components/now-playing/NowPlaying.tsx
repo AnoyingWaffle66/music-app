@@ -1,5 +1,7 @@
-import { memo, useEffect } from "react";
+import { Fragment, memo, useEffect } from "react";
 import type { PlaybackSource, Track } from "@music/shared-types";
+import type { InlineMeta } from "../../pages/player/idle-classes";
+import { MarqueeText } from "../marquee/MarqueeText";
 import { getNowPlayingMenuItems } from "../../track-actions";
 import { ContextMenu, useMenuAnchor } from "../context-menu/ContextMenu";
 import { CoverArt } from "../cover-art/CoverArt";
@@ -11,6 +13,45 @@ interface NowPlayingProps {
     currentIndex: number;
     trackCount: number;
     isPlayingFromPriority: boolean;
+    /**
+     * Shows the title, artist and "playing from" joined on one line (used by
+     * idle mode when the cover is hidden). Null or absent for the stacked layout.
+     */
+    inlineMeta?: InlineMeta | null;
+}
+
+interface LinePart {
+    kind: "title" | "artist" | "source";
+    text: string;
+}
+
+const LINE_SEPARATOR = " - ";
+
+function inlineParts(props: NowPlayingProps, show: InlineMeta): LinePart[] {
+    const parts: LinePart[] = [];
+
+    if (show.title) parts.push({ kind: "title", text: props.track?.title ?? "Nothing playing" });
+    if (show.artist) parts.push({ kind: "artist", text: props.track?.artist ?? "Unknown Artist" });
+    if (show.source) parts.push({ kind: "source", text: describePosition(props) });
+
+    return parts;
+}
+
+/** The track info on a single line, centered, scrolling when it's too long. */
+function InlineLine({ parts }: { parts: LinePart[] }) {
+    return (
+        <MarqueeText
+            className="now-playing__line"
+            label={parts.map(part => part.text).join(LINE_SEPARATOR)}
+        >
+            {parts.map((part, i) => (
+                <Fragment key={part.kind}>
+                    {i > 0 && <span className="now-playing__line-sep">{LINE_SEPARATOR}</span>}
+                    <span className={`now-playing__line-${part.kind}`}>{part.text}</span>
+                </Fragment>
+            ))}
+        </MarqueeText>
+    );
 }
 
 function describePosition({
@@ -33,7 +74,9 @@ function describePosition({
  * art, title, artist and where it's playing from.
  */
 export const NowPlaying = memo(function NowPlaying(props: NowPlayingProps) {
-    const { track } = props;
+    const { track, inlineMeta } = props;
+    const title = track?.title ?? "Nothing playing";
+    const artist = track?.artist ?? "Unknown Artist";
     const menu = useMenuAnchor();
     const { close } = menu;
 
@@ -51,17 +94,15 @@ export const NowPlaying = memo(function NowPlaying(props: NowPlayingProps) {
                 </div>
 
                 <div className="now-playing__metadata">
-                    <div className="now-playing__title">
-                        {track?.title ?? "Nothing playing"}
-                    </div>
-
-                    <div className="now-playing__artist">
-                        {track?.artist ?? "Unknown Artist"}
-                    </div>
-
-                    <div className="now-playing__count">
-                        {describePosition(props)}
-                    </div>
+                    {inlineMeta ? (
+                        <InlineLine parts={inlineParts(props, inlineMeta)} />
+                    ) : (
+                        <>
+                            <div className="now-playing__title">{title}</div>
+                            <div className="now-playing__artist">{artist}</div>
+                            <div className="now-playing__count">{describePosition(props)}</div>
+                        </>
+                    )}
                 </div>
             </div>
 

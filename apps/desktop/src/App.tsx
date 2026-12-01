@@ -9,6 +9,7 @@ import { LikedSongsPage, PlaylistPage } from "./pages/playlist/CollectionPage";
 import { PlaylistsPage } from "./pages/playlists/PlaylistsPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { SongsPage } from "./pages/songs/SongsPage";
+import { VisualizerPage } from "./pages/visualizer/VisualizerPage";
 import { listenForDownloads } from "./online/download-store";
 import { resumeSpotifyImport } from "./spotify/import-store";
 import { PlaybackControllerDesktop } from "./playback-controller";
@@ -37,6 +38,8 @@ function MainView() {
             return <LikedSongsPage />;
         case "player":
             return <PlayerPage />;
+        case "visualizer":
+            return <VisualizerPage />;
         case "downloads":
             return <DownloadsPage />;
         case "settings":

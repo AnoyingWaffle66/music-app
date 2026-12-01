@@ -7,14 +7,22 @@ import {
     IDLE_HIDE_MIN_SECONDS,
     type CardPosition,
     type IdleCardSettings,
+    type IdleVisualizerSize,
 } from "../../settings";
 import {
     setIdleCardOption,
     setIdleHideEnabled,
     setIdleHideSeconds,
+    setIdleVisualizerOption,
     useIdleSettingStore,
 } from "../../stores/ui-store";
 import { IdlePreview } from "./IdlePreview";
+import { Segmented } from "./Segmented";
+
+const SIZE_OPTIONS: { value: IdleVisualizerSize; label: string }[] = [
+    { value: "small", label: "Small" },
+    { value: "large", label: "Large" },
+];
 
 const SLIDER_MIN = 5;
 const SLIDER_MAX = 120;
@@ -79,9 +87,14 @@ function CardCheckbox({
 function IdleCardOptions({ disabled }: { disabled: boolean }) {
     const hideCard = useIdleSettingStore(state => state.idleCard.hideCard);
     const position = useIdleSettingStore(state => state.idleCard.position);
+    const visualizer = useIdleSettingStore(state => state.idleVisualizer);
 
+    // A large visualizer always hides the card.
+    const largeVisualizer = visualizer.enabled && visualizer.size === "large";
+    // The visualizer keeps the background blurred and dimmed.
+    const backgroundDisabled = disabled || visualizer.enabled;
     // Position and the simplified card do nothing while the card is hidden.
-    const cardDisabled = disabled || hideCard;
+    const cardDisabled = disabled || hideCard || largeVisualizer;
 
     // Only the innermost disabled group dims, so the opacity doesn't compound.
     const dim = (isDisabled: boolean, className: string) =>
@@ -95,26 +108,60 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
 
             <div className="settings-idle-card__columns">
                 <div className="settings-idle-card__group">
+                    <span className="settings-idle-card__label">Visualizer</span>
+                    <label className="settings-check">
+                        <input
+                            type="checkbox"
+                            checked={visualizer.enabled}
+                            disabled={disabled}
+                            onChange={event =>
+                                setIdleVisualizerOption({ enabled: event.target.checked })
+                            }
+                        />
+                        Show the visualizer
+                    </label>
+                    <div className={dim(!visualizer.enabled, "settings-idle-card__group")}>
+                        <Segmented
+                            label="Visualizer size"
+                            options={SIZE_OPTIONS}
+                            value={visualizer.size}
+                            disabled={disabled || !visualizer.enabled}
+                            onChange={size => setIdleVisualizerOption({ size })}
+                        />
+                        <span className="settings-idle-card__note">
+                            {visualizer.size === "small"
+                                ? "The card becomes a square beside the visualizer."
+                                : "The visualizer fills the page and the card is hidden."}
+                        </span>
+                    </div>
+                </div>
+
+                <div className={dim(largeVisualizer, "settings-idle-card__group")}>
                     <span className="settings-idle-card__label">Card</span>
                     <CardCheckbox
                         option="hideCard"
                         label="Hide the Now Playing card"
-                        disabled={disabled}
+                        disabled={disabled || largeVisualizer}
                     />
                 </div>
 
-                <div className="settings-idle-card__group">
+                <div className={dim(visualizer.enabled, "settings-idle-card__group")}>
                     <span className="settings-idle-card__label">Background</span>
                     <CardCheckbox
                         option="unblurBackground"
                         label="Unblur the background"
-                        disabled={disabled}
+                        disabled={backgroundDisabled}
                     />
                     <CardCheckbox
                         option="undimBackground"
                         label="Remove the background darkening"
-                        disabled={disabled}
+                        disabled={backgroundDisabled}
                     />
+                    {visualizer.enabled && (
+                        <span className="settings-idle-card__note">
+                            Kept blurred and dimmed while the visualizer shows.
+                        </span>
+                    )}
                 </div>
             </div>
 

@@ -2,6 +2,7 @@ import { FolderIcon } from "../../components/icons/icons";
 import { useLibraryStore } from "../../stores/library-store";
 import { IdleModeSection } from "./IdleModeSection";
 import { SpotifySection } from "./SpotifySection";
+import { VisualizerSection } from "./VisualizerSection";
 import "../pages.css";
 import "./settings.css";
 
@@ -35,6 +36,8 @@ export function SettingsPage() {
             </section>
 
             <IdleModeSection />
+
+            <VisualizerSection />
 
             <SpotifySection />
         </div>

@@ -1,0 +1,54 @@
+/*
+ * The text never makes its container grow: contain: inline-size gives it no
+ * natural width, so it takes whatever width the layout gives it and scrolls
+ * when that's too narrow. The min-width lets short text (up to
+ * --marquee-max-width) still claim the room it needs, which matters when
+ * nothing else sets the width (e.g. a shrink-to-fit card holding only this line).
+ */
+.marquee {
+    contain: inline-size;
+    min-width: min(var(--marquee-text-width, 0px), var(--marquee-max-width, 0px));
+    overflow: hidden;
+    white-space: nowrap;
+    text-align: center;
+}
+
+/* Overflowing text starts at the left edge instead of being centered. */
+.marquee--scrolling {
+    text-align: left;
+}
+
+.marquee__track {
+    display: inline-flex;
+    align-items: baseline;
+}
+
+/* inline-block so ResizeObserver reports its width. */
+.marquee__item {
+    display: inline-block;
+}
+
+.marquee__gap {
+    display: inline-block;
+    width: 48px;
+    flex-shrink: 0;
+}
+
+.marquee--scrolling .marquee__track {
+    animation: marquee-scroll var(--marquee-duration) linear infinite;
+}
+
+/*
+ * Holds at the start, then slides by one copy plus the gap. At 100% the
+ * repeat sits exactly where the original began, so the loop has no jump.
+ */
+@keyframes marquee-scroll {
+    0%,
+    20% {
+        transform: translateX(0);
+    }
+
+    100% {
+        transform: translateX(calc(-1 * var(--marquee-distance)));
+    }
+}

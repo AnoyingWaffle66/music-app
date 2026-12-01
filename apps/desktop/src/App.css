@@ -89,6 +89,8 @@ textarea,
     position: relative;
     isolation: isolate;
     overflow: hidden;
+    /* Lets the idle visualizer layout size things with cqh/cqmin. */
+    container-type: size;
 }
 
 /* The current song's cover, blurred to fill the page behind the card. */
@@ -132,6 +134,103 @@ textarea,
 .player-stage {
     position: absolute;
     inset: 16px;
+    transition: bottom 400ms ease;
+}
+
+/* ---------- Idle visualizer ---------- */
+
+/*
+ * The visualizer behind the card while idle. `band` takes the bottom of the
+ * page with the card's area (.player-stage) shrunk to the space above it;
+ * `ring` and `full` cover the page. Keep the band share in sync below.
+ */
+.player-page__viz {
+    position: absolute;
+    inset: 16px;
+    opacity: 0;
+    transition: opacity 500ms ease;
+    pointer-events: none;
+}
+
+.player-page__viz--visible {
+    opacity: 1;
+}
+
+.player-page__viz--band {
+    top: auto;
+    height: calc((100cqh - 32px) * 0.38);
+}
+
+.player-page--viz-band .player-stage {
+    bottom: calc(16px + (100cqh - 32px) * 0.38 + 16px);
+}
+
+/* Inside the ring the card is always centered. */
+.player-page.player-page--viz-ring .player {
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+}
+
+/*
+ * The square card beside a visualizer: the cover fills it with the track info
+ * over its bottom edge (or centered when the cover is hidden).
+ */
+.player-page--idle .player.player--square {
+    --square: min(320px, calc((100cqh - 32px) * 0.62 - 16px), calc(100cqw - 32px));
+    width: var(--square);
+    height: var(--square);
+    max-width: none;
+    padding: 0;
+    gap: 0;
+}
+
+/* Fits inside the radial style's inner radius (RADIAL_INNER in renderers.ts). */
+.player-page--viz-ring .player.player--square {
+    --square: calc((100cqmin - 32px) * 0.36);
+}
+
+.player--square .queue,
+.player--square .player__section {
+    display: none;
+}
+
+.player--square .now-playing {
+    height: 100%;
+    max-height: none;
+}
+
+.player--square .now-playing__track {
+    position: relative;
+    display: block;
+    height: 100%;
+}
+
+.player--square .now-playing__artwork {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+}
+
+.player--square .now-playing__metadata {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 48px 16px 14px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+}
+
+.player--square.player--no-cover .now-playing__metadata {
+    top: 0;
+    justify-content: center;
+    text-align: center;
+    padding: 16px;
+    background: none;
+}
+
+.player--square .now-playing__title {
+    font-size: 17px;
 }
 
 /*
@@ -361,6 +460,40 @@ textarea,
         max-height 300ms ease,
         opacity 300ms ease,
         margin-top 300ms ease;
+}
+
+/* Idle with the cover hidden: title, artist and source on one centered line. */
+.player--inline-meta .now-playing__metadata {
+    flex: 1;
+    min-width: 0;
+}
+
+/*
+ * The one-line track info never grows the card: the controls and progress bar
+ * set its width. If only this line is shown, short text sizes the card up to
+ * this cap, and anything longer scrolls.
+ */
+.now-playing__line {
+    --marquee-max-width: 360px;
+}
+
+.now-playing__line-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+}
+
+.now-playing__line-artist,
+.now-playing__line-source {
+    font-size: 13px;
+    color: #ddd;
+}
+
+.now-playing__line-sep {
+    font-size: 13px;
+    color: #888;
+    /* Keeps the spaces around " - " from collapsing at the span edges. */
+    white-space: pre;
 }
 
 .player--no-title .now-playing__title,

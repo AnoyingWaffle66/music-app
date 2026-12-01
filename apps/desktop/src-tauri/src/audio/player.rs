@@ -4,6 +4,8 @@
 use rodio::{Decoder, DeviceSinkBuilder, Player as Sink, Source};
 use serde::Serialize;
 use std::fs::File;
+
+use super::tap::{SampleTap, TappedSource};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;
 use std::time::Duration;
@@ -55,12 +57,16 @@ enum AudioCommand {
 #[derive(Clone)]
 pub struct AudioPlayer {
     sender: Sender<AudioCommand>,
+    /// The latest decoded audio, read by the visualizer.
+    tap: SampleTap,
 }
 
 impl AudioPlayer {
     pub fn new() -> Result<Self, String> {
         let (sender, receiver) = mpsc::channel();
         let (init_sender, init_receiver) = mpsc::sync_channel(1);
+        let tap = SampleTap::new();
+        let thread_tap = tap.clone();
 
         thread::spawn(move || {
             // Audio stops when this is dropped, so it lives as long as the
@@ -87,6 +93,7 @@ impl AudioPlayer {
                             device_sink.mixer(),
                             &mut sink,
                             volume,
+                            &thread_tap,
                         );
 
                         send_reply(reply, result);
@@ -98,6 +105,7 @@ impl AudioPlayer {
                             device_sink.mixer(),
                             &mut sink,
                             volume,
+                            &thread_tap,
                         );
 
                         if result.is_ok() {
@@ -184,7 +192,7 @@ impl AudioPlayer {
             .recv()
             .map_err(|e| e.to_string())??;
 
-        Ok(Self { sender })
+        Ok(Self { sender, tap })
     }
 
     // Shared request/response handling.
@@ -238,6 +246,12 @@ impl AudioPlayer {
     pub fn status(&self) -> StatusResult {
         self.send_command(|reply| AudioCommand::GetStatus { reply })
     }
+
+    /// The latest audio for the visualizer. Reads the tap directly rather than
+    /// going through the audio thread, so it never waits behind a fade or seek.
+    pub fn visualizer_frame(&self) -> Vec<u8> {
+        self.tap.frame_bytes()
+    }
 }
 
 // Handles the actual playback setup.
@@ -246,6 +260,7 @@ fn play_audio(
     mixer: &rodio::mixer::Mixer,
     sink: &mut Option<Sink>,
     volume: f32,
+    tap: &SampleTap,
 ) -> LoadResult {
     let file = File::open(path).map_err(|e| e.to_string())?;
 
@@ -267,7 +282,7 @@ fn play_audio(
         old_sink.stop();
     }
 
-    new_sink.append(source);
+    new_sink.append(TappedSource::new(source, tap.clone()));
     *sink = Some(new_sink);
 
     Ok(song_duration)

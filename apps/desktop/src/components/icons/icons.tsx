@@ -201,3 +201,31 @@ export const DiscIcon = ({ className }: IconProps) => (
         <circle cx="12" cy="12" r="2.5" />
     </svg>
 );
+
+/* ---------- Visualizer ---------- */
+
+/** The Visualizer page (sidebar) and the "Spectrum bars" style. */
+export const VisualizerIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M4 20v-6M9 20V8M14 20v-9M19 20V4" />
+    </svg>
+);
+
+export const VisualizerMirroredIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M4 10v4M9 5v14M14 8v8M19 3v18" />
+    </svg>
+);
+
+export const VisualizerWaveIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M2 12c2 0 2-6 4-6s2 12 4 12 2-9 4-9 2 6 4 6 2-3 4-3" />
+    </svg>
+);
+
+export const VisualizerRadialIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <circle cx="12" cy="12" r="4" />
+        <path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l2.5 2.5M16.5 16.5L19 19M19 5l-2.5 2.5M7.5 16.5L5 19" />
+    </svg>
+);

@@ -85,6 +85,13 @@ async fn get_playback_status(
     with_player(player, |player| player.status()).await
 }
 
+/// The latest audio samples for the visualizer, as raw little-endian `f32`s
+/// (sample rate first). Binary so it stays cheap at 60 requests a second.
+#[tauri::command]
+fn get_visualizer_samples(player: State<'_, AudioPlayer>) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(player.visualizer_frame())
+}
+
 /// The app replaces the WebView's right-click menu (which has "Inspect
 /// Element"), so dev builds point at the keyboard shortcut instead.
 #[cfg(debug_assertions)]
@@ -139,7 +146,8 @@ pub fn run() {
             set_volume,
             resume_file,
             seek_file,
-            get_playback_status
+            get_playback_status,
+            get_visualizer_samples
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");

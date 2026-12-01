@@ -1,6 +1,12 @@
 import { create } from "zustand";
 
-import { loadSettings, mergeSettings, type IdleCardSettings } from "../settings";
+import {
+    loadSettings,
+    mergeSettings,
+    type IdleCardSettings,
+    type IdleVisualizerSettings,
+    type VisualizerSettings,
+} from "../settings";
 
 /* ---------- Navigation ---------- */
 
@@ -10,6 +16,7 @@ export type Page =
     | { name: "playlist"; playlistId: string }
     | { name: "liked" }
     | { name: "player" }
+    | { name: "visualizer" }
     | { name: "downloads" }
     | { name: "settings" };
 
@@ -114,12 +121,21 @@ interface IdleSettingState {
     idleHideSeconds: number;
     /** How the Player page's "Now Playing" card looks while idle. */
     idleCard: IdleCardSettings;
+    /** The visualizer shown on the Player page while idle. */
+    idleVisualizer: IdleVisualizerSettings;
 }
 
 export const useIdleSettingStore = create<IdleSettingState>(() => {
-    const { idleHideEnabled, idleHideSeconds, idleCard } = loadSettings();
-    return { idleHideEnabled, idleHideSeconds, idleCard };
+    const { idleHideEnabled, idleHideSeconds, idleCard, idleVisualizer } = loadSettings();
+    return { idleHideEnabled, idleHideSeconds, idleCard, idleVisualizer };
 });
+
+export function setIdleVisualizerOption(partial: Partial<IdleVisualizerSettings>): void {
+    const idleVisualizer = { ...useIdleSettingStore.getState().idleVisualizer, ...partial };
+
+    useIdleSettingStore.setState({ idleVisualizer });
+    mergeSettings({ idleVisualizer });
+}
 
 export function setIdleCardOption(partial: Partial<IdleCardSettings>): void {
     const idleCard = { ...useIdleSettingStore.getState().idleCard, ...partial };
@@ -139,6 +155,36 @@ export function setIdleHideEnabled(idleHideEnabled: boolean): void {
 export function setIdleHideSeconds(idleHideSeconds: number): void {
     useIdleSettingStore.setState({ idleHideSeconds });
     mergeSettings({ idleHideSeconds });
+}
+
+/* ---------- Visualizer ---------- */
+
+interface VisualizerSettingState {
+    visualizer: VisualizerSettings;
+    /** Whether the sidebar links to the Visualizer page. */
+    showVisualizerPage: boolean;
+}
+
+export const useVisualizerSettingStore = create<VisualizerSettingState>(() => {
+    const { visualizer, showVisualizerPage } = loadSettings();
+    return { visualizer, showVisualizerPage };
+});
+
+export function setVisualizerOption(partial: Partial<VisualizerSettings>): void {
+    const visualizer = { ...useVisualizerSettingStore.getState().visualizer, ...partial };
+
+    useVisualizerSettingStore.setState({ visualizer });
+    mergeSettings({ visualizer });
+}
+
+export function setShowVisualizerPage(showVisualizerPage: boolean): void {
+    useVisualizerSettingStore.setState({ showVisualizerPage });
+    mergeSettings({ showVisualizerPage });
+
+    // Don't leave the user on a page that no longer has a sidebar link.
+    if (!showVisualizerPage && useNavigationStore.getState().page.name === "visualizer") {
+        navigate({ name: "player" });
+    }
 }
 
 /* ---------- Toasts ---------- */

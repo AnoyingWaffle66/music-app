@@ -13,9 +13,13 @@ import {
     useIdleModeStore,
     useIdleSettingStore,
     useNavigationStore,
+    useVisualizerSettingStore,
 } from "../../stores/ui-store";
 import { usePlaybackSelector } from "../../use-playback";
-import { idleClasses } from "./idle-classes";
+import { useArtworkColor } from "../../visualizer/use-visualizer-color";
+import { useLiveFrames } from "../../visualizer/use-live-frames";
+import { Visualizer } from "../../visualizer/Visualizer";
+import { idleClasses, visualizerLayout } from "./idle-classes";
 
 // Everything this page renders except position/duration, which only the
 // progress bar reads. Excluding them keeps 100 ms ticks from re-rendering it.
@@ -36,7 +40,10 @@ export function PlayerPage() {
     const toggleQueue = useNavigationStore(state => state.toggleQueue);
     const idle = useIdleModeStore(state => state.active);
     const idleCard = useIdleSettingStore(state => state.idleCard);
-    const classes = idleClasses(idle, idleCard);
+    const idleVisualizer = useIdleSettingStore(state => state.idleVisualizer);
+    const visualizer = useVisualizerSettingStore(state => state.visualizer);
+    const classes = idleClasses(idle, idleCard, idleVisualizer, visualizer.style);
+    const frames = useLiveFrames();
 
     const queue = controller.queue;
     const tracks = queue.getTracks();
@@ -62,6 +69,7 @@ export function PlayerPage() {
     );
 
     const backdropSrc = useTrackArtwork(currentTrack?.uri);
+    const visualizerColor = useArtworkColor(backdropSrc, visualizer.color);
 
     return (
         <div className={"player-page" + classes.page}>
@@ -72,6 +80,26 @@ export function PlayerPage() {
                     style={{ backgroundImage: `url("${backdropSrc}")` }}
                     aria-hidden="true"
                 />
+            )}
+
+            {/* Stays mounted while enabled so it can fade out when idle ends. */}
+            {idleVisualizer.enabled && (
+                <div
+                    className={[
+                        "player-page__viz",
+                        `player-page__viz--${visualizerLayout(visualizer.style, idleVisualizer.size)}`,
+                        classes.visualizer ? "player-page__viz--visible" : "",
+                    ].join(" ")}
+                    aria-hidden="true"
+                >
+                    <Visualizer
+                        frames={frames}
+                        style={visualizer.style}
+                        settings={visualizer}
+                        color={visualizerColor}
+                        active={classes.visualizer !== null}
+                    />
+                </div>
             )}
 
             <div className="player-stage">
@@ -87,6 +115,7 @@ export function PlayerPage() {
                         currentIndex={currentIndex}
                         trackCount={tracks.length}
                         isPlayingFromPriority={priorityCurrent !== null}
+                        inlineMeta={classes.inlineMeta}
                     />
 
                     {/* Sections collapse smoothly when the simplified card hides them. */}
