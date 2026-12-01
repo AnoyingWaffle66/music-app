@@ -1,0 +1,262 @@
+
+.queue {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    border-top: 1px solid #242424;
+    padding-top: 24px;
+    box-sizing: border-box;
+    max-height: 100vh;
+    opacity: 1;
+    transform: translateY(0);
+    will-change: transform, opacity, max-height;
+    transition:
+        max-height 0.2s cubic-bezier(0.2, 1, 0.3, 1),
+        opacity 0.2s ease,
+        transform 0.2s cubic-bezier(0.2, 1, 0.3, 1),
+        padding-top 0.2s cubic-bezier(0.2, 1, 0.3, 1);
+}
+
+.queue--hidden {
+    max-height: 0;
+    opacity: 0;
+    transform: translateY(100%);
+    padding-top: 0;
+    border-top: none;
+    pointer-events: none;
+}
+
+.queue h2 {
+    flex-shrink: 0;
+    font-size: 16px;
+    font-weight: 600;
+    margin: 0 0 12px;
+}
+
+.queue__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    position: relative;
+
+    /* Keep scrollbar separate from track content */
+    padding-right: 8px;
+    scrollbar-gutter: stable;
+
+    /* Firefox */
+    scrollbar-width: thin;
+    scrollbar-color: #960000 #111;
+}
+
+/* Scrollbar - hidden by default */
+.queue__list {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+}
+
+.queue__list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.queue__list::-webkit-scrollbar-track {
+    background: transparent;
+    border-radius: 10px;
+}
+
+.queue__list::-webkit-scrollbar-thumb {
+    background: transparent;
+    border-radius: 10px;
+}
+
+/* Show while scrolling */
+.queue__list--scrolling {
+    scrollbar-color: #960000 #111;
+}
+
+.queue__list--scrolling::-webkit-scrollbar-track {
+    background: #111;
+}
+
+.queue__list--scrolling::-webkit-scrollbar-thumb {
+    background: #960000;
+}
+
+/* Show when the actual scrollbar is hovered */
+.queue__list::-webkit-scrollbar-thumb:hover {
+    background: #d10000;
+}
+
+.queue__list::-webkit-scrollbar-track:hover {
+    background: #111;
+}
+
+
+.queue__item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    gap: 12px;
+    padding: 8px 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: white;
+    text-align: left;
+    cursor: default;
+    font-size: 14px;
+}
+
+.queue__item:hover,
+.queue__item:focus-within,
+.queue__item--menu-open {
+    background: #191919;
+}
+
+.queue__number {
+    width: 12px;
+    flex-shrink: 0;
+    color: #aaa;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+.queue__info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.queue__title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.queue__item--active .queue__title {
+    font-weight: 600;
+}
+
+.queue__artist {
+    font-size: 12px;
+    color: #ddd;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.queue__playing {
+    flex-shrink: 0;
+    padding: 4px 9px;
+    border-radius: 20px;
+    background: #003c1b;
+    color: #00d65a;
+    font-size: 11px;
+}
+
+.queue__empty {
+    color: #888;
+    font-size: 14px;
+    padding: 12px 0;
+}
+
+/* ---------- Virtualization ---------- */
+
+/* Sized to the full list height so the scrollbar is correct; only the
+   visible items (plus overscan) are actually rendered inside it. */
+.queue__viewport {
+    position: relative;
+    width: 100%;
+    flex-shrink: 0;
+}
+
+.queue__virtual-item {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+}
+
+/* ---------- Section headers ---------- */
+
+.queue__section {
+    flex-shrink: 0;
+    padding: 12px 0 6px;
+    color: #aaa;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+/* ---------- Hover actions ---------- */
+
+.queue__actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    padding-right: 4px;
+    /* Kept in the DOM and hidden with CSS so hovering never re-renders rows. */
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease;
+}
+
+.queue__item:hover .queue__actions,
+.queue__item:focus-within .queue__actions,
+.queue__item--menu-open .queue__actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.queue__action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #ddd;
+    cursor: pointer;
+}
+
+.queue__action:hover {
+    background: #2a2a2a;
+    color: #fff;
+}
+
+.queue__action:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: 1px;
+}
+
+.queue__action svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.queue__action svg.queue__more-icon {
+    fill: currentColor;
+    stroke: none;
+}

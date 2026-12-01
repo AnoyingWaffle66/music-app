@@ -1,8 +1,21 @@
 export interface Track {
-  id: string;
-  title: string;
-  artistName?: string;
-  albumTitle?: string;
-  durationMs?: number;
-  artworkUrl?: string;
+    id: string;
+    title: string;
+    artist?: string;
+    album?: string;
+    genre?: string;
+    year?: number;
+    trackNumber?: number;
+    discNumber?: number;
+    duration?: number;
+    /** From the file's tags; used to recognize songs already in the library. */
+    isrc?: string;
+    musicbrainzRecordingId?: string;
+    coverArt?: string;
+
+    // Identifies where the track is located.
+    sourceId: string;
+
+    // Opaque location understood by the source.
+    uri: string;
 }

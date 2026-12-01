@@ -1,0 +1,355 @@
+/* ---------- Search source tabs ---------- */
+
+.search-tabs {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.search-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 999px;
+    background: #1c1c1c;
+    color: #ccc;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.search-tab:hover {
+    background: #262626;
+}
+
+.search-tab[aria-selected="true"] {
+    background: #eee;
+    color: #111;
+}
+
+.search-tab:focus-visible {
+    outline: 2px solid #ff3232;
+    outline-offset: 2px;
+}
+
+.search-tab__count {
+    font-weight: 500;
+    opacity: 0.7;
+}
+
+/* ---------- Online results ---------- */
+
+.online-results {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+}
+
+.online-results__status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 18px;
+    color: #999;
+    font-size: 12.5px;
+    flex-shrink: 0;
+}
+
+.online-results__error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.online-results__list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding-bottom: 20px;
+    scrollbar-width: thin;
+    scrollbar-color: #333 transparent;
+}
+
+.online-results__more {
+    display: block;
+    margin: 12px auto 0;
+}
+
+.online-row {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 5fr) minmax(0, 3fr) 52px 124px;
+    align-items: center;
+    column-gap: 12px;
+    height: 56px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 14px;
+}
+
+.online-row:hover,
+.online-row:focus-within {
+    background: #191919;
+}
+
+.online-row__art {
+    border-radius: 4px;
+}
+
+.online-row__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.online-row__title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.online-row__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.online-row__tag {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 45%;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #242424;
+    color: #aaa;
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.online-row__tag--library {
+    flex-shrink: 0;
+    background: #10301a;
+    color: #7fd99a;
+}
+
+.online-row__artist,
+.online-row__album,
+.online-row__error {
+    color: #999;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.online-row__album {
+    font-size: 13px;
+}
+
+.online-row__error {
+    color: #ff9a9a;
+}
+
+.online-row__notice {
+    color: #f0c674;
+    font-size: 12.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.online-row__choose {
+    padding: 5px 12px;
+    font-size: 12.5px;
+}
+
+.online-row__duration {
+    color: #999;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.online-row__action {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.online-row__progress {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #bbb;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* ---------- Spinner + progress ring ---------- */
+
+.spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border: 2px solid #3a3a3a;
+    border-top-color: #ff3232;
+    border-radius: 50%;
+    animation: spinner-rotate 0.8s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes spinner-rotate {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .spinner {
+        animation-duration: 2.4s;
+    }
+}
+
+.progress-ring {
+    width: 18px;
+    height: 18px;
+    transform: rotate(-90deg);
+}
+
+.progress-ring circle {
+    fill: none;
+    stroke-width: 2.5;
+}
+
+.progress-ring__track {
+    stroke: #3a3a3a;
+}
+
+.progress-ring__value {
+    stroke: #ff3232;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.2s linear;
+}
+
+/* ---------- Source picker (no confident match) ---------- */
+
+.modal--wide {
+    width: min(640px, calc(100vw - 32px));
+    max-height: min(680px, calc(100vh - 64px));
+}
+
+.source-picker__intro {
+    margin-bottom: 12px;
+    color: #aaa;
+    font-size: 13px;
+}
+
+.source-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    margin: 0 -8px;
+    padding: 0;
+    list-style: none;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #333 transparent;
+}
+
+.source-picker__item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #eee;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.source-picker__item:hover,
+.source-picker__item:focus-visible {
+    background: #1f1f1f;
+    outline: none;
+}
+
+.source-picker__thumb {
+    display: block;
+    width: 96px;
+    height: 54px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    background: #1c1c1c;
+    object-fit: cover;
+}
+
+.source-picker__text {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
+}
+
+.source-picker__title {
+    font-size: 13.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.source-picker__meta {
+    color: #999;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.source-picker__diff {
+    min-width: 52px;
+    flex-shrink: 0;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.source-picker__diff--good {
+    color: #7fd99a;
+}
+
+.source-picker__diff--warn {
+    color: #f0c674;
+}
+
+.source-picker__diff--bad {
+    color: #ff9a9a;
+}
+
+.source-picker__link {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+    flex-shrink: 0;
+}
+
+.source-picker__link .text-input {
+    flex: 1;
+    min-width: 0;
+}

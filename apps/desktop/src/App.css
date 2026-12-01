@@ -5,71 +5,700 @@
 
 body {
     margin: 0;
-    font-family: Arial, sans-serif;
-    background-color: #1e1e1e;
-    color: white;
+    min-width: 320px;
+    height: 100vh;
+    overflow: hidden;
+    background: #000;
+    color: #fff;
+    font-family: Inter, Arial, sans-serif;
+    /* App UI, not a document: only text fields are selectable. */
+    user-select: none;
+    -webkit-user-select: none;
 }
 
-.container {
+input,
+textarea,
+[contenteditable]:not([contenteditable="false"]) {
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+#root {
+    height: 100%;
+}
+
+/* ---------- App shell ---------- */
+
+.app-shell {
+    display: grid;
+    grid-template-columns: 232px minmax(0, 1fr);
+    /* Explicit bottom row (the bar's height) so it can animate to 0. */
+    grid-template-rows: minmax(0, 1fr) 88px;
+    grid-template-areas:
+        "sidebar main"
+        "bottom bottom";
+    height: 100vh;
+    overflow: hidden;
+    transition:
+        grid-template-columns 300ms ease,
+        grid-template-rows 300ms ease;
+}
+
+/* Lets the inert wrappers around the bars stay out of the grid layout. */
+.app-shell__bar {
+    display: contents;
+}
+
+/* Idle mode: the sidebar and bottom bar slide away and the main view fills the window. */
+.app-shell--idle {
+    grid-template-columns: 0px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 0px;
+}
+
+.app-shell--idle,
+.app-shell--idle * {
+    cursor: none !important;
+}
+
+.app-shell--idle .sidebar {
+    transform: translateX(-100%);
+}
+
+.app-shell--idle .bottom-bar {
+    transform: translateY(100%);
+}
+
+
+.app-main {
+    grid-area: main;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: #000;
+}
+
+/* ---------- Player page ---------- */
+
+.player-page {
+    height: 100%;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 16px;
+    /* Contains the backdrop's negative z-index within the page. */
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    /* Lets the idle visualizer layout size things with cqh/cqmin. */
+    container-type: size;
+}
+
+/* The current song's cover, blurred to fill the page behind the card. */
+.player-page__backdrop {
+    position: absolute;
+    /* Overscan so the blur doesn't fade to transparent at the edges. */
+    inset: -60px;
+    z-index: -1;
+    background-position: center;
+    background-size: cover;
+    filter: blur(8px) saturate(1.1);
+    animation: player-backdrop-in 400ms ease-out;
+    pointer-events: none;
+    transition: filter 500ms ease;
+}
+
+/* Darkening layer so the page doesn't overpower the card. */
+.player-page__backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    transition: opacity 500ms ease;
+}
+
+/* Idle mode with the card hidden: optionally show the cover art clean. */
+.player-page--unblur .player-page__backdrop {
+    filter: blur(0) saturate(1.1);
+}
+
+.player-page--undim .player-page__backdrop::after {
+    opacity: 0;
+}
+
+@keyframes player-backdrop-in {
+    from {
+        opacity: 0;
+    }
+}
+
+.player-stage {
+    position: absolute;
+    inset: 16px;
+    transition: bottom 400ms ease;
+}
+
+/* ---------- Idle visualizer ---------- */
+
+/*
+ * The visualizer behind the card while idle. `band` takes the bottom of the
+ * page with the card's area (.player-stage) shrunk to the space above it;
+ * `ring` and `full` cover the page. Keep the band share in sync below.
+ */
+.player-page__viz {
+    position: absolute;
+    inset: 16px;
+    opacity: 0;
+    transition: opacity 500ms ease;
+    pointer-events: none;
+}
+
+.player-page__viz--visible {
+    opacity: 1;
+}
+
+.player-page__viz--band {
+    top: auto;
+    height: calc((100cqh - 32px) * 0.38);
+}
+
+.player-page--viz-band .player-stage {
+    bottom: calc(16px + (100cqh - 32px) * 0.38 + 16px);
+}
+
+/* Inside the ring the card is always centered. */
+.player-page.player-page--viz-ring .player {
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+}
+
+/*
+ * The square card inside the radial ring: the cover fills it with the track
+ * info over its bottom edge (or centered when the cover is hidden). Sized to
+ * fit inside the ring's inner radius (RADIAL_INNER in renderers.ts).
+ */
+.player-page--idle .player.player--square {
+    --square: calc((100cqmin - 32px) * 0.36);
+    width: var(--square);
+    height: var(--square);
+    max-width: none;
+    padding: 0;
+    gap: 0;
+}
+
+.player--square .queue,
+.player--square .player__section {
+    display: none;
+}
+
+.player--square .now-playing {
+    height: 100%;
+    max-height: none;
+}
+
+.player--square .now-playing__track {
+    position: relative;
+    display: block;
+    height: 100%;
+}
+
+.player--square .now-playing__artwork {
+    width: 100%;
+    height: 100%;
+    border-radius: 0;
+}
+
+.player--square .now-playing__metadata {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 48px 16px 14px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.85));
+}
+
+.player--square.player--no-cover .now-playing__metadata {
+    top: 0;
+    justify-content: center;
+    text-align: center;
+    padding: 16px;
+    background: none;
+}
+
+.player--square .now-playing__title {
+    font-size: 17px;
+}
+
+/*
+ * The "Now Playing" card. Positioned with left/top + translate (rather than
+ * flex centering) so moving it to another spot while idle animates.
+ */
+.player {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    transition:
+        left 400ms ease,
+        top 400ms ease,
+        translate 400ms ease,
+        width 300ms ease,
+        opacity 300ms ease,
+        visibility 0s;
+    /* Lets width animate to and from fit-content (shrink-to-fit while idle). */
+    interpolate-size: allow-keywords;
+    width: 100%;
+    max-width: 650px;
+    max-height: 100%;
     display: flex;
     flex-direction: column;
+    gap: 14px;
+    padding: 14px;
+    background: #050505;
+    border: 1px solid #292929;
+    border-radius: 17px;
+    overflow: hidden;
+}
+
+.player-page--pos-top-left .player {
+    left: 0%;
+    top: 0%;
+    translate: 0 0;
+}
+
+.player-page--pos-top .player {
+    left: 50%;
+    top: 0%;
+    translate: -50% 0;
+}
+
+.player-page--pos-top-right .player {
+    left: 100%;
+    top: 0%;
+    translate: -100% 0;
+}
+
+.player-page--pos-left .player {
+    left: 0%;
+    top: 50%;
+    translate: 0 -50%;
+}
+
+.player-page--pos-right .player {
+    left: 100%;
+    top: 50%;
+    translate: -100% -50%;
+}
+
+.player-page--pos-bottom-left .player {
+    left: 0%;
+    top: 100%;
+    translate: 0 -100%;
+}
+
+.player-page--pos-bottom .player {
+    left: 50%;
+    top: 100%;
+    translate: -50% -100%;
+}
+
+.player-page--pos-bottom-right .player {
+    left: 100%;
+    top: 100%;
+    translate: -100% -100%;
+}
+
+.player-page--card-hidden .player {
+    opacity: 0;
+    visibility: hidden;
+    /* Stay visible until the fade-out finishes. */
+    transition:
+        left 400ms ease,
+        top 400ms ease,
+        translate 400ms ease,
+        width 300ms ease,
+        opacity 300ms ease,
+        visibility 0s 300ms;
+}
+
+/*
+ * While idle the card shrinks to fit what's left in it. Hidden parts (and the
+ * collapsed queue) use contain: inline-size so they stop holding it open.
+ */
+.player-page--idle .player {
+    width: fit-content;
+}
+
+.player-page--idle .player .queue {
+    contain: inline-size;
+}
+
+/* The progress bar has no natural width of its own. */
+.player-page--idle .player__section--progress {
+    min-width: 280px;
+}
+
+/*
+ * Card sections the simplified idle card can hide. The grid row animates
+ * between its content height (1fr) and nothing (0fr).
+ */
+.player__section {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition:
+        grid-template-rows 300ms ease,
+        opacity 300ms ease,
+        margin-top 300ms ease;
+}
+
+.player__section-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+}
+
+.player--no-progress .player__section--progress,
+.player--no-controls .player__section--controls {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    /* Cancels the card's gap above the collapsed section. */
+    margin-top: -14px;
+    min-width: 0 !important;
+    contain: inline-size;
+}
+
+.player--no-progress .player__section--progress .player__section-inner,
+.player--no-controls .player__section--controls .player__section-inner {
+    overflow: hidden;
+}
+
+.now-playing {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-height: 120px;
+    transition:
+        max-height 300ms ease,
+        opacity 300ms ease,
+        margin-bottom 300ms ease;
+}
+
+.player--no-track .now-playing {
+    max-height: 0;
+    opacity: 0;
+    margin-bottom: -14px;
+    overflow: hidden;
+    contain: inline-size;
+}
+
+.now-playing__track {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+.now-playing__artwork {
+    width: 76px;
+    height: 76px;
+    flex-shrink: 0;
+    overflow: hidden;
+    border-radius: 16px;
+    background: #18254d;
+    transition:
+        width 300ms ease,
+        height 300ms ease,
+        margin-right 300ms ease,
+        opacity 300ms ease;
+}
+
+.player--no-cover .now-playing__artwork {
+    width: 0;
+    height: 0;
+    /* Cancels the row's gap next to the collapsed cover. */
+    margin-right: -12px;
+    opacity: 0;
+}
+
+.now-playing__artwork svg,
+.now-playing__artwork img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.now-playing__metadata {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.now-playing__title {
+    font-size: 15px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.now-playing__artist,
+.now-playing__count {
+    font-size: 12px;
+    color: #ddd;
+}
+
+.now-playing__title,
+.now-playing__artist,
+.now-playing__count {
+    max-height: 1.5em;
+    transition:
+        max-height 300ms ease,
+        opacity 300ms ease,
+        margin-top 300ms ease;
+}
+
+/* Idle with the cover hidden: title, artist and source on one centered line. */
+.player--inline-meta .now-playing__metadata {
+    flex: 1;
+    min-width: 0;
+}
+
+/*
+ * The one-line track info never grows the card: the controls and progress bar
+ * set its width. If only this line is shown, short text sizes the card up to
+ * this cap, and anything longer scrolls.
+ */
+.now-playing__line {
+    --marquee-max-width: 360px;
+}
+
+.now-playing__line-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #fff;
+}
+
+.now-playing__line-artist,
+.now-playing__line-source {
+    font-size: 13px;
+    color: #ddd;
+}
+
+.now-playing__line-sep {
+    font-size: 13px;
+    color: #888;
+    /* Keeps the spaces around " - " from collapsing at the span edges. */
+    white-space: pre;
+}
+
+.player--no-title .now-playing__title,
+.player--no-artist .now-playing__artist,
+.player--no-source .now-playing__count {
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    /* Cancels the metadata's gap. */
+    margin-top: -7px;
+    contain: inline-size;
+}
+
+.player-controls {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    min-height: 52px;
+}
+
+.player-controls__left {
+    display: flex;
+    justify-content: flex-start;
+}
+
+.player-controls__center {
+    display: flex;
     align-items: center;
     justify-content: center;
-    min-height: 100vh;
-    padding: 24px;
-}
-
-h1 {
-    margin-bottom: 24px;
-}
-
-.player {
-    width: 100%;
-    max-width: 450px;
-    display: flex;
-    flex-direction: column;
     gap: 12px;
-    padding: 24px;
-    background-color: #2b2b2b;
-    border-radius: 10px;
 }
 
-input {
-    padding: 12px;
-    border: 1px solid #555;
-    border-radius: 5px;
-    background-color: #181818;
-    color: white;
-    font-size: 14px;
-}
-
-.buttons {
+.player-controls__right {
     display: flex;
-    gap: 10px;
+    justify-content: flex-end;
 }
 
-button {
-    flex: 1;
-    padding: 12px;
+.icon-button,
+.playback-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    padding: 0;
     border: none;
-    border-radius: 5px;
-    background-color: #4267d5;
-    color: white;
+    background: transparent;
+    color: #eee;
     cursor: pointer;
-    font-size: 14px;
 }
 
-button:hover:not(:disabled) {
-    background-color: #5278e5;
+.icon-button {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
 }
 
-button:disabled {
-    opacity: 0.5;
+.icon-button svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.icon-button:hover:not(:disabled) {
+    /* background: #202020; */
+    color: #b8b8b8;
+}
+
+.icon-button:disabled {
+    opacity: 0.3;
     cursor: not-allowed;
 }
 
-.status {
-    margin-bottom: 0;
-    color: #bbb;
-    font-size: 14px;
+.repeat-button.active,
+.shuffle-button.active {
+    color: #ff3232;
+}
+
+.repeat-button.active:hover,
+.shuffle-button.active:hover {
+    color: #be0000;
+}
+
+.queue-button.active {
+    color: #ff3232;
+}
+
+.queue-button.active:hover {
+    color: #be0000;
+}
+
+.playback-button {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    /* background: #252525; */
+}
+
+.playback-button:hover {
+    /* background: #5e5e5e; */
+    color: #b8b8b8;
+}
+
+.playback-button svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+
+.volume-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 120px;
+}
+
+.volume-control > svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+    fill: none;
+    stroke: #eee;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.volume-control .rc-slider {
+    flex: 1;
+    height: 6px;
+    padding: 0;
+}
+
+.volume-control .rc-slider-rail,
+.volume-control .rc-slider-track {
+    height: 4px;
+    border-radius: 4px;
+}
+
+.volume-control .rc-slider-rail {
+    background: #303030;
+}
+
+.volume-control .rc-slider-track {
+    background: #d10000;
+}
+
+.volume-control .rc-slider-handle {
+    opacity: 0;
+    box-shadow: none;
+}
+
+.volume-control .rc-slider:hover .rc-slider-handle {
+    opacity: 1;
+}
+
+.volume-control .rc-slider-handle:focus,
+.volume-control .rc-slider-handle:focus-visible,
+.volume-control .rc-slider-handle:active {
+    outline: none;
+    box-shadow: none;
+}
+
+.volume-control .rc-slider-handle:active {
+    opacity: 0;
+}
+
+.player-status {
+    margin: 0;
+    font-size: 12px;
+    color: #ff7777;
+}
+
+@media (max-width: 480px) {
+    .player {
+        padding: 12px;
+    }
+
+    .player-controls__center {
+        gap: 6px;
+    }
+
+    .volume-control {
+        width: 85px;
+    }
+
+    .playback-button {
+        width: 42px;
+        height: 42px;
+    }
+}
+
+/* Remove rc-slider's default focus and dragging effects */
+.rc-slider-handle,
+.rc-slider-handle:hover,
+.rc-slider-handle:focus,
+.rc-slider-handle:focus-visible,
+.rc-slider-handle:active,
+.rc-slider-handle-dragging {
+    box-shadow: none !important;
+    outline: none !important;
+    border-color: transparent !important;
+}
+
+/* Hide handle while actively dragging */
+.playback-progress .rc-slider-handle-dragging,
+.volume-control .rc-slider-handle-dragging {
+    opacity: 0 !important;
 }

@@ -1,0 +1,348 @@
+/* ---------- Page frame ---------- */
+
+.page {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px 28px 0;
+}
+
+/* Pages without a virtualized list scroll as a whole. */
+.page--scroll {
+    overflow-y: auto;
+    padding-bottom: 28px;
+    scrollbar-width: thin;
+    scrollbar-color: #2a2a2a transparent;
+}
+
+.page__header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-shrink: 0;
+}
+
+.page__title {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 750;
+    letter-spacing: -0.01em;
+}
+
+.page__subtitle {
+    margin: 4px 0 0;
+    color: #999;
+    font-size: 13px;
+}
+
+.page__header-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.page__icon-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+.page__icon-button svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.page__error {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: #2a0a0a;
+    color: #ff9a9a;
+    font-size: 13px;
+}
+
+/* ---------- Search ---------- */
+
+.search-box {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 300px;
+    padding: 0 12px;
+    border: 1px solid #2a2a2a;
+    border-radius: 999px;
+    background: #141414;
+    cursor: text;
+}
+
+.search-box:focus-within {
+    border-color: #960000;
+}
+
+.search-box svg {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    fill: none;
+    stroke: #999;
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.search-box input {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 0;
+    border: none;
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-size: 13.5px;
+    outline: none;
+}
+
+/* ---------- Big play button ---------- */
+
+.play-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: #d10000;
+    color: #fff;
+    cursor: pointer;
+    transition: transform 0.1s ease, background 0.1s ease;
+}
+
+.play-button:hover:not(:disabled) {
+    background: #ff1f1f;
+    transform: scale(1.04);
+}
+
+.play-button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.play-button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+
+.play-button svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+}
+
+/* ---------- Playlist / Liked Songs header ---------- */
+
+.collection-header {
+    display: flex;
+    align-items: flex-end;
+    gap: 24px;
+    flex-shrink: 0;
+}
+
+.collection-header__cover {
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.6);
+}
+
+.collection-header__info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.collection-header__kind {
+    color: #bbb;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.collection-header__title {
+    margin: 0;
+    font-size: 40px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.collection-header__actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+.collection-header__more {
+    width: 36px;
+    height: 36px;
+}
+
+.collection-header__more svg {
+    width: 22px;
+    height: 22px;
+}
+
+/* ---------- Playlist grid ---------- */
+
+.playlist-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+    gap: 16px;
+}
+
+.playlist-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 12px 14px;
+    border-radius: 10px;
+    background: #0d0d0d;
+    transition: background 0.12s ease;
+}
+
+.playlist-card:hover,
+.playlist-card:focus-within,
+.playlist-card--menu-open {
+    background: #181818;
+}
+
+.playlist-card__open {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.playlist-card__open:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: -2px;
+}
+
+/* Clicks fall through to the open button, except on the action buttons. */
+.playlist-card__cover,
+.playlist-card__title,
+.playlist-card__subtitle {
+    pointer-events: none;
+}
+
+.playlist-card__cover {
+    position: relative;
+    margin-bottom: 8px;
+    aspect-ratio: 1;
+}
+
+.playlist-card__cover > .cover-art,
+.playlist-card__cover > .liked-cover {
+    width: 100% !important;
+    height: 100% !important;
+    border-radius: 8px;
+}
+
+.playlist-card__title {
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.playlist-card__subtitle {
+    color: #999;
+    font-size: 12.5px;
+}
+
+.playlist-card__play {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    pointer-events: auto;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.15s ease, transform 0.15s ease;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+}
+
+.playlist-card:hover .playlist-card__play,
+.playlist-card:focus-within .playlist-card__play {
+    opacity: 1;
+    transform: translateY(0);
+}
+
+.playlist-card__more {
+    position: absolute;
+    top: 18px;
+    right: 18px;
+    background: rgba(0, 0, 0, 0.55);
+    opacity: 0;
+}
+
+.playlist-card:hover .playlist-card__more,
+.playlist-card:focus-within .playlist-card__more,
+.playlist-card--menu-open .playlist-card__more {
+    opacity: 1;
+}
+
+/* ---------- Editable playlist title ---------- */
+
+.collection-header__title-button {
+    max-width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: text;
+}
+
+.collection-header__title-button:hover,
+.collection-header__title-button:focus-visible {
+    outline: none;
+    text-decoration: underline;
+    text-decoration-color: #555;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 6px;
+}
+
+.collection-header__title-input {
+    width: min(640px, 100%);
+    padding: 0 6px;
+    margin-left: -7px;
+    border: 1px solid #960000;
+    border-radius: 6px;
+    background: #141414;
+    color: #fff;
+    font-family: inherit;
+    line-height: 1.2;
+    outline: none;
+}

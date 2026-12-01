@@ -1,0 +1,260 @@
+/* ---------- Modal ---------- */
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.6);
+}
+
+.modal {
+    width: min(420px, calc(100vw - 32px));
+    max-height: min(560px, calc(100vh - 64px));
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    background: #111;
+    border: 1px solid #2a2a2a;
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7);
+}
+
+.modal__title {
+    margin: 0 0 14px;
+    font-size: 17px;
+    font-weight: 650;
+}
+
+.modal__message {
+    margin: 0;
+    color: #ccc;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.modal__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 20px;
+}
+
+/* ---------- Buttons and inputs (shared across the app) ---------- */
+
+.button {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 999px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.button:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.button:focus-visible {
+    outline: 2px solid #ff3232;
+    outline-offset: 2px;
+}
+
+.button--primary {
+    background: #d10000;
+    color: #fff;
+}
+
+.button--primary:hover:not(:disabled) {
+    background: #ff1f1f;
+}
+
+.button--secondary {
+    background: #242424;
+    color: #eee;
+}
+
+.button--secondary:hover:not(:disabled) {
+    background: #303030;
+}
+
+.button--danger {
+    background: #7a0000;
+    color: #fff;
+}
+
+.button--danger:hover:not(:disabled) {
+    background: #a00000;
+}
+
+.text-input {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1px solid #333;
+    border-radius: 6px;
+    background: #1a1a1a;
+    color: #fff;
+    font: inherit;
+    font-size: 14px;
+}
+
+.text-input:focus {
+    outline: none;
+    border-color: #960000;
+}
+
+/* ---------- Playlist picker ---------- */
+
+.playlist-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    overflow-y: auto;
+    margin: 0 -8px;
+}
+
+.playlist-picker__item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #eee;
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.playlist-picker__item:hover,
+.playlist-picker__item:focus-visible {
+    background: #1f1f1f;
+    outline: none;
+}
+
+.playlist-picker__item .cover-art {
+    border-radius: 4px;
+}
+
+.playlist-picker__new-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    background: #242424;
+}
+
+.playlist-picker__new-icon svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+
+.playlist-picker__name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.playlist-picker__count {
+    color: #888;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Toasts ---------- */
+
+.toasts {
+    position: fixed;
+    left: 50%;
+    bottom: 104px;
+    z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.toast {
+    padding: 9px 16px;
+    border-radius: 6px;
+    background: #eee;
+    color: #111;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- Keyboard shortcuts ---------- */
+
+.shortcuts {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    overflow-y: auto;
+}
+
+.shortcuts__heading {
+    margin: 0 0 8px;
+    color: #888;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.shortcuts__list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+}
+
+.shortcuts__row {
+    display: grid;
+    grid-template-columns: 170px 1fr;
+    align-items: center;
+    gap: 12px;
+}
+
+.shortcuts__keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.shortcuts__key {
+    padding: 2px 7px;
+    background: #242424;
+    border: 1px solid #333;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    color: #eee;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.shortcuts__description {
+    margin: 0;
+    color: #ccc;
+    font-size: 13px;
+    line-height: 1.4;
+}

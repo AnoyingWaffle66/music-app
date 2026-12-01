@@ -1,0 +1,150 @@
+
+.playback-progress {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.playback-progress__times {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    color: #888;
+}
+
+.playback-progress__slider {
+    position: relative;
+    width: 100%;
+    padding-top: 12px;
+    cursor: pointer;
+}
+
+/* Preview elements are hidden by default */
+.playback-progress__preview-fill,
+.playback-progress__tooltip {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.1s ease, visibility 0.1s ease;
+}
+
+/* Preview fill */
+.playback-progress__preview-fill {
+    position: absolute;
+    top: 12px;
+    height: 4px;
+    background-color: #960000;
+    border-radius: 4px;
+    pointer-events: none;
+    z-index: 1;
+}
+
+/* Timestamp tooltip */
+.playback-progress__tooltip {
+    position: absolute;
+    top: -12px;
+    transform: translateX(-50%);
+    background-color: #252525;
+    color: white;
+    padding: 3px 7px;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 5;
+}
+
+/* Slider styling */
+.playback-progress .rc-slider {
+    height: 6px;
+    padding: 0;
+}
+
+.playback-progress .rc-slider-rail,
+.playback-progress .rc-slider-track {
+    height: 4px;
+    border-radius: 4px;
+}
+
+.playback-progress .rc-slider-track {
+    background-color: #ff0000;
+    z-index: 1;
+}
+
+/* Handle hidden by default */
+.playback-progress .rc-slider-handle {
+    opacity: 0;
+    transition: opacity 0.1s ease;
+    box-shadow: none;
+}
+
+/* All hover effects use the actual slider as their trigger */
+.playback-progress .rc-slider:hover .rc-slider-handle {
+    opacity: 1;
+}
+
+/* Remove default blue outline and shadow */
+.playback-progress .rc-slider-handle:focus,
+.playback-progress .rc-slider-handle:focus-visible,
+.playback-progress .rc-slider-handle:active {
+    outline: none;
+    box-shadow: none;
+}
+
+.playback-progress .rc-slider-handle:active {
+    opacity: 0;
+}
+
+.playback-progress__slider:has(.rc-slider:hover) .playback-progress__preview-fill,
+.playback-progress__slider:has(.rc-slider:hover) .playback-progress__tooltip {
+    opacity: 1;
+    visibility: visible;
+}
+
+/* Remove rc-slider's default focus and dragging effects */
+.rc-slider-handle,
+.rc-slider-handle:hover,
+.rc-slider-handle:focus,
+.rc-slider-handle:focus-visible,
+.rc-slider-handle:active,
+.rc-slider-handle-dragging {
+    box-shadow: none !important;
+    outline: none !important;
+    border-color: transparent !important;
+}
+
+/* Hide handle while actively dragging */
+.playback-progress .rc-slider-handle-dragging,
+.volume-control .rc-slider-handle-dragging {
+    opacity: 0 !important;
+}
+/* ---------- Compact (bottom bar) ---------- */
+
+.playback-progress--compact {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+}
+
+.playback-progress--compact .playback-progress__slider {
+    flex: 1;
+    padding-top: 0;
+}
+
+.playback-progress--compact .playback-progress__preview-fill {
+    top: 0;
+}
+
+.playback-progress--compact .playback-progress__tooltip {
+    top: -26px;
+}
+
+.playback-progress__time {
+    min-width: 38px;
+    color: #888;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}

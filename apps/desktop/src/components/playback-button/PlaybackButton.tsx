@@ -1,28 +1,25 @@
 import { PlaybackState } from "../../enums/PlaybackState";
-
-function PlaybackToString(state: PlaybackState) { // This is temporary, eventually PlaybackState will map to image icons to display over the buttons
-    let stateString = "";
-    switch(state) {
-        case PlaybackState.PLAYING:
-            stateString = "Playing";
-            break;
-        case PlaybackState.PAUSED:
-            stateString = "Paused";
-            break;
-        case PlaybackState.STOPPED:
-            stateString = "Stopped";
-            break;
-    }
-    return stateString;
-}
+import { PauseFilledIcon, PlayFilledIcon } from "../icons/icons";
 
 export interface PlaybackButtonProps {
-    state: PlaybackState,
-    onClick: () => void,
+    state: PlaybackState;
+    onClick: () => void;
 }
 
-export const PlaybackButton = (props: PlaybackButtonProps) => {
+export const PlaybackButton = ({
+    state,
+    onClick
+}: PlaybackButtonProps) => {
+    const isPlaying = state === PlaybackState.PLAYING;
+
     return (
-        <button onClick={props.onClick}>{PlaybackToString(props.state)}</button>
-    )
-}
+        <button
+            className="playback-button"
+            onClick={onClick}
+            aria-label={isPlaying ? "Pause" : "Play"}
+            title={isPlaying ? "Pause" : "Play"}
+        >
+            {isPlaying ? <PauseFilledIcon /> : <PlayFilledIcon />}
+        </button>
+    );
+};

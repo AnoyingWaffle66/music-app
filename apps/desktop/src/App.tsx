@@ -1,208 +1,113 @@
-﻿import { useEffect, useRef, useState } from "react";
-import Slider from "rc-slider";
-import { invoke } from "@tauri-apps/api/core";
-import { PlaybackState } from "./enums/PlaybackState";
-import { PlaybackProgress } from "@music/shared-types"
+﻿import { useEffect, useMemo, useState } from "react";
+
+import { BottomBar } from "./components/bottom-bar/BottomBar";
+import { DialogHost } from "./components/dialogs/DialogHost";
+import { Sidebar } from "./components/sidebar/Sidebar";
+import { DownloadsPage } from "./pages/downloads/DownloadsPage";
+import { PlayerPage } from "./pages/player/PlayerPage";
+import { LikedSongsPage, PlaylistPage } from "./pages/playlist/CollectionPage";
+import { PlaylistsPage } from "./pages/playlists/PlaylistsPage";
+import { SettingsPage } from "./pages/settings/SettingsPage";
+import { SongsPage } from "./pages/songs/SongsPage";
+import { VisualizerPage } from "./pages/visualizer/VisualizerPage";
+import { listenForDownloads } from "./online/download-store";
+import { resumeSpotifyImport } from "./spotify/import-store";
+import { PlaybackControllerDesktop } from "./playback-controller";
+import { PlaybackProvider } from "./playback-context";
+import { useNavigationStore } from "./stores/ui-store";
+import { useHistoryShortcuts } from "./use-history-shortcuts";
+import { useIdleMode } from "./use-idle-mode";
+import { useKeyboardShortcuts } from "./use-keyboard-shortcuts";
+import { useMediaSession } from "./use-media-session";
+import { usePersistPlayback } from "./use-persist-playback";
+import { usePlayerActions } from "./use-player-actions";
+import { useRestorePlayback } from "./use-restore-playback";
+import { setUpTrackEditing } from "./track-edit-actions";
+
 import "./App.css";
-import "rc-slider/assets/index.css";
-import { PlaybackButton } from "./components/playback-button/PlaybackButton";
+
+function MainView() {
+    const page = useNavigationStore(state => state.page);
+
+    switch (page.name) {
+        case "songs":
+            return <SongsPage />;
+        case "playlists":
+            return <PlaylistsPage />;
+        case "playlist":
+            // Keyed so per-playlist state (open menus, scroll) resets.
+            return <PlaylistPage key={page.playlistId} playlistId={page.playlistId} />;
+        case "liked":
+            return <LikedSongsPage />;
+        case "player":
+            return <PlayerPage />;
+        case "visualizer":
+            return <VisualizerPage />;
+        case "downloads":
+            return <DownloadsPage />;
+        case "settings":
+            return <SettingsPage />;
+    }
+}
+
+/**
+ * Renders nothing; isolated in its own component so queue changes it listens
+ * for don't re-render the whole app.
+ */
+function PlaybackPersistence({
+    controller,
+    enabled,
+}: {
+    controller: PlaybackControllerDesktop;
+    enabled: boolean;
+}) {
+    usePersistPlayback(controller, enabled);
+    return null;
+}
 
 function App() {
-    const [filePath, setFilePath] = useState("");
-    const [status, setStatus] = useState("Ready");
-    const [volumeValue, setVolumeValue] = useState(1.0);
-    const [playbackState, setPlayBackState] = useState(PlaybackState.STOPPED);
-    const [songCounter, setSongCounter] = useState(0);
-    const changingPosition = useRef(false);
-    const positionRequestId = useRef(0);
-    const [position, setPosition] = useState(0);
-    const [duration, setDuration] = useState(0);
+    const [controller] = useState(() => new PlaybackControllerDesktop());
+    const initialized = useRestorePlayback(controller);
+    const actions = usePlayerActions(controller);
+    const playback = useMemo(() => ({ controller, actions }), [controller, actions]);
 
-    async function playFile() {
-        try {
-            await invoke("play_file", {
-                path: filePath
-            });
-
-            setStatus("Playing");
-            setPlayBackState(PlaybackState.PLAYING);
-        } catch (error) {
-            console.error(String(error))
-            setStatus(`Error: ${String(error)}`);
-        }
-    }
-
-    async function pauseFile() {
-        try {
-            await invoke("pause_file");
-
-            setStatus("Paused");
-            setPlayBackState(PlaybackState.PAUSED);
-        } catch (error) {
-            console.error(String(error))
-            setStatus(`Error: ${String(error)}`);
-        }
-    }
-
-    async function resumeFile() {
-        try {
-            await invoke("resume_file");
-
-            setStatus("Playing");
-            setPlayBackState(PlaybackState.PLAYING)
-        } catch (error) {
-            console.error(String(error))
-            setStatus(`Error: ${String(error)}`)
-        }
-    }
-
-    async function seek(seekPos: Number) {
-        try {
-            await invoke("seek_file", {
-                location: seekPos
-            });
-        } catch (error) {
-            console.error(String(error));
-        }
-    }
-
-    useEffect(() => {
-        async function getDuration() {
-            try {
-                const currentDuration = await invoke<number>(
-                    "get_duration"
-                );
-
-                setDuration(currentDuration);
-            } catch (error) {
-                console.error(String(error));
-            }
-        }
-        getDuration();
-    }, [songCounter])
-
-    useEffect(() => {
-        async function setVolume(volume: number) {
-            try {
-                await invoke("set_volume", {
-                    volume: volume
-                });
-            } catch (error) {
-                console.error(String(error));
-            }
-        }
-        setVolume(volumeValue);
-    }, [volumeValue])
-
-    useEffect(() => {
-        if (playbackState !== PlaybackState.PLAYING) return;
-
-        let requestInProgress = false;
-
-        const interval = setInterval(async () => {
-            if (changingPosition.current || requestInProgress) return;
-
-            requestInProgress = true;
-            const requestId = positionRequestId.current;
-
-            try {
-                const currentPosition = await invoke<number>(
-                    "get_position"
-                );
-
-                // Ignore stale responses.
-                if (
-                    !changingPosition.current &&
-                    requestId === positionRequestId.current
-                ) {
-                    setPosition(currentPosition);
-                }
-            } catch (error) {
-                console.error(String(error));
-            } finally {
-                requestInProgress = false;
-            }
-        }, 100);
-
-        return () => clearInterval(interval);
-    }, [playbackState]);
+    // Downloads outlive the search page, so listen app-wide.
+    useEffect(() => listenForDownloads(), []);
+    // Picks up a Spotify import that was interrupted by closing the app.
+    useEffect(() => resumeSpotifyImport(), []);
+    // Cover changes and re-downloads swap files under the player.
+    useEffect(() => setUpTrackEditing(controller), [controller]);
+    useHistoryShortcuts();
+    useKeyboardShortcuts(controller, actions);
+    useMediaSession(controller, actions);
+    const idle = useIdleMode(controller);
 
     return (
-        <main className="container">
-            <h1>Music Player</h1>
+        <>
+            <PlaybackPersistence controller={controller} enabled={initialized} />
 
-            <div className="player">
-                <label htmlFor="file-path">
-                    MP3 File Path
-                </label>
+            {initialized && (
+                <PlaybackProvider value={playback}>
+                    <div className={idle ? "app-shell app-shell--idle" : "app-shell"}>
+                        {/* Wrappers are display: contents; inert keeps the
+                            off-screen bars out of the tab order. */}
+                        <div className="app-shell__bar" inert={idle}>
+                            <Sidebar />
+                        </div>
 
-                <input
-                    id="file-path"
-                    type="text"
-                    value={filePath}
-                    onChange={(e) => setFilePath(e.target.value)}
-                    placeholder="Enter absolute file path..."
-                    spellCheck={false}
-                />
+                        <main className="app-main">
+                            <MainView />
+                        </main>
 
-                <div className="buttons">
-                    <PlaybackButton state={playbackState} onClick={() => {
-                        switch(playbackState) {
-                            case PlaybackState.PLAYING:
-                                pauseFile();
-                                break;
-                            case PlaybackState.PAUSED:
-                                resumeFile();
-                                break;
-                            case PlaybackState.STOPPED:
-                                playFile();
-                                setSongCounter(songCounter + 1);
-                                break;
-                        }
-                    }
-                    } />
-                </div>
+                        <div className="app-shell__bar" inert={idle}>
+                            <BottomBar />
+                        </div>
+                    </div>
 
-                <div>
-                    Song Position
-                    <Slider 
-                        min={0} 
-                        max={duration} 
-                        step={0.1} 
-                        value={position} 
-                        onChange={(value) => {
-                            changingPosition.current = true;
-                            positionRequestId.current++;
-
-                            setPosition(Number(value))
-                        }}
-                        onChangeComplete={async (value) => {
-                            try {
-                                await seek(Number(value))
-                                setPosition(Number(value))
-                            } finally {
-                                changingPosition.current = false;
-                                positionRequestId.current++;
-                            }
-                        }}
-                    />
-                </div>
-                <div>
-                    Volume
-                    <Slider 
-                        min={0.0} 
-                        max={1.0} 
-                        step={0.01} 
-                        value={volumeValue} 
-                        onChange={(value) => setVolumeValue(Number(value))} 
-                    />
-                </div>
-
-                <p className="status">
-                    Status: {status}
-                </p>
-            </div>
-        </main>
+                    <DialogHost />
+                </PlaybackProvider>
+            )}
+        </>
     );
 }
 
