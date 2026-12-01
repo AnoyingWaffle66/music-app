@@ -47,11 +47,13 @@ export async function deletePlaylistWithConfirm(playlist: Playlist): Promise<boo
 
     if (!confirmed || !(await deletePlaylist(playlist.id))) return false;
 
-    const page = useNavigationStore.getState().page;
+    const { page, removePlaylistFromHistory } = useNavigationStore.getState();
 
     if (page.name === "playlist" && page.playlistId === playlist.id) {
         navigate({ name: "playlists" });
     }
+
+    removePlaylistFromHistory(playlist.id);
 
     return true;
 }

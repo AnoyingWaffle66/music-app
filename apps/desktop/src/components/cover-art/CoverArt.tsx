@@ -49,6 +49,12 @@ function fetchArtwork(trackUri: string): Promise<string | null> {
     return pending;
 }
 
+/** A track's artwork URL (null when it has none), using the session cache. */
+export function loadTrackArtwork(trackUri: string): Promise<string | null> {
+    const cached = resolvedArtwork.get(trackUri);
+    return cached !== undefined ? Promise.resolve(cached) : fetchArtwork(trackUri);
+}
+
 // Rows that flash past during a fast scroll unmount before this elapses and
 // never hit the backend.
 const LOAD_DELAY_MS = 75;
@@ -71,30 +77,25 @@ function cachedSrc(trackUri?: string): string | null | undefined {
     return trackUri ? resolvedArtwork.get(trackUri) : null;
 }
 
-export function CoverArt({
-    trackUri,
-    src,
-    alt = "Cover art",
-    className = "",
-    width = 76,
-    height = 76,
-}: CoverArtProps) {
+/**
+ * Resolves a track's embedded artwork to an image URL, sharing the session
+ * cache. `undefined` while loading, `null` when there is none (or it failed).
+ * Pass `enabled = false` to skip the lookup entirely.
+ */
+export function useTrackArtwork(
+    trackUri?: string,
+    enabled = true
+): string | null | undefined {
     const [imageSrc, setImageSrc] = useState(() =>
-        src !== undefined ? src : cachedSrc(trackUri)
+        enabled ? cachedSrc(trackUri) : undefined
     );
-    const [failed, setFailed] = useState(false);
 
     useEffect(() => {
-        if (src !== undefined) {
-            setImageSrc(src);
-            setFailed(false);
-            return;
-        }
+        if (!enabled) return;
 
         const cached = cachedSrc(trackUri);
 
         setImageSrc(cached);
-        setFailed(false);
 
         if (!trackUri || cached !== undefined) return;
 
@@ -108,7 +109,7 @@ export function CoverArt({
                 .catch(error => {
                     if (!cancelled) {
                         console.error("Failed to load track artwork:", error);
-                        setFailed(true);
+                        setImageSrc(null);
                     }
                 });
         }, LOAD_DELAY_MS);
@@ -117,7 +118,24 @@ export function CoverArt({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [trackUri, src]);
+    }, [trackUri, enabled]);
+
+    return imageSrc;
+}
+
+export function CoverArt({
+    trackUri,
+    src,
+    alt = "Cover art",
+    className = "",
+    width = 76,
+    height = 76,
+}: CoverArtProps) {
+    const artwork = useTrackArtwork(trackUri, src === undefined);
+    const imageSrc = src !== undefined ? src : artwork;
+    const [failed, setFailed] = useState(false);
+
+    useEffect(() => setFailed(false), [imageSrc]);
 
     return (
         <div

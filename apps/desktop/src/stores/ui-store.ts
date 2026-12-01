@@ -1,5 +1,7 @@
 import { create } from "zustand";
 
+import { loadSettings, mergeSettings, type IdleCardSettings } from "../settings";
+
 /* ---------- Navigation ---------- */
 
 export type Page =
@@ -11,25 +13,133 @@ export type Page =
     | { name: "downloads" }
     | { name: "settings" };
 
+export function samePage(a: Page, b: Page): boolean {
+    if (a.name === "playlist" && b.name === "playlist") {
+        return a.playlistId === b.playlistId;
+    }
+
+    return a.name === b.name;
+}
+
+const MAX_HISTORY = 50;
+
+/** Drops consecutive repeats, e.g. left behind after removing a page between them. */
+function dedupeAdjacent(pages: Page[]): Page[] {
+    return pages.filter((page, i) => i === 0 || !samePage(page, pages[i - 1]));
+}
+
 interface NavigationState {
     page: Page;
+    /** Pages to return to with Back, most recent last. */
+    back: Page[];
+    /** Pages to return to with Forward, most recent last. */
+    forward: Page[];
     /** Whether the queue panel on the Player page is expanded. */
     queueVisible: boolean;
     navigate: (page: Page) => void;
+    goBack: () => void;
+    goForward: () => void;
+    /** Forgets a deleted playlist so Back/Forward never land on it. */
+    removePlaylistFromHistory: (playlistId: string) => void;
     toggleQueue: () => void;
     /** Opens the Player page with the queue expanded. */
     showQueue: () => void;
 }
 
-export const useNavigationStore = create<NavigationState>(set => ({
+export const useNavigationStore = create<NavigationState>((set, get) => ({
     page: { name: "songs" },
+    back: [],
+    forward: [],
     queueVisible: false,
-    navigate: page => set({ page }),
+    navigate: page =>
+        set(state => {
+            if (samePage(state.page, page)) return {};
+
+            return {
+                page,
+                back: [...state.back, state.page].slice(-MAX_HISTORY),
+                forward: [],
+            };
+        }),
+    goBack: () =>
+        set(state => {
+            const previous = state.back.at(-1);
+            if (!previous) return {};
+
+            return {
+                page: previous,
+                back: state.back.slice(0, -1),
+                forward: [...state.forward, state.page],
+            };
+        }),
+    goForward: () =>
+        set(state => {
+            const next = state.forward.at(-1);
+            if (!next) return {};
+
+            return {
+                page: next,
+                back: [...state.back, state.page],
+                forward: state.forward.slice(0, -1),
+            };
+        }),
+    removePlaylistFromHistory: playlistId =>
+        set(state => {
+            const keep = (p: Page) => !(p.name === "playlist" && p.playlistId === playlistId);
+            const back = dedupeAdjacent(state.back.filter(keep));
+            const forward = dedupeAdjacent(state.forward.filter(keep));
+
+            // Don't leave the current page as the next step in either direction.
+            if (back.length > 0 && samePage(back[back.length - 1], state.page)) back.pop();
+            if (forward.length > 0 && samePage(forward[forward.length - 1], state.page)) forward.pop();
+
+            return { back, forward };
+        }),
     toggleQueue: () => set(state => ({ queueVisible: !state.queueVisible })),
-    showQueue: () => set({ page: { name: "player" }, queueVisible: true }),
+    showQueue: () => {
+        get().navigate({ name: "player" });
+        set({ queueVisible: true });
+    },
 }));
 
 export const navigate = (page: Page) => useNavigationStore.getState().navigate(page);
+export const goBack = () => useNavigationStore.getState().goBack();
+export const goForward = () => useNavigationStore.getState().goForward();
+
+/* ---------- Idle mode ---------- */
+
+interface IdleSettingState {
+    /** Whether the Player page hides the bars after `idleHideSeconds` of inactivity. */
+    idleHideEnabled: boolean;
+    idleHideSeconds: number;
+    /** How the Player page's "Now Playing" card looks while idle. */
+    idleCard: IdleCardSettings;
+}
+
+export const useIdleSettingStore = create<IdleSettingState>(() => {
+    const { idleHideEnabled, idleHideSeconds, idleCard } = loadSettings();
+    return { idleHideEnabled, idleHideSeconds, idleCard };
+});
+
+export function setIdleCardOption(partial: Partial<IdleCardSettings>): void {
+    const idleCard = { ...useIdleSettingStore.getState().idleCard, ...partial };
+
+    useIdleSettingStore.setState({ idleCard });
+    mergeSettings({ idleCard });
+}
+
+/** Whether idle mode is currently active (set by `useIdleMode`). */
+export const useIdleModeStore = create<{ active: boolean }>(() => ({ active: false }));
+
+export function setIdleHideEnabled(idleHideEnabled: boolean): void {
+    useIdleSettingStore.setState({ idleHideEnabled });
+    mergeSettings({ idleHideEnabled });
+}
+
+export function setIdleHideSeconds(idleHideSeconds: number): void {
+    useIdleSettingStore.setState({ idleHideSeconds });
+    mergeSettings({ idleHideSeconds });
+}
 
 /* ---------- Toasts ---------- */
 

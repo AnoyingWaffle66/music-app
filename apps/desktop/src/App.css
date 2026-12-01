@@ -32,12 +32,42 @@ textarea,
 .app-shell {
     display: grid;
     grid-template-columns: 232px minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    /* Explicit bottom row (the bar's height) so it can animate to 0. */
+    grid-template-rows: minmax(0, 1fr) 88px;
     grid-template-areas:
         "sidebar main"
         "bottom bottom";
     height: 100vh;
+    overflow: hidden;
+    transition:
+        grid-template-columns 300ms ease,
+        grid-template-rows 300ms ease;
 }
+
+/* Lets the inert wrappers around the bars stay out of the grid layout. */
+.app-shell__bar {
+    display: contents;
+}
+
+/* Idle mode: the sidebar and bottom bar slide away and the main view fills the window. */
+.app-shell--idle {
+    grid-template-columns: 0px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 0px;
+}
+
+.app-shell--idle,
+.app-shell--idle * {
+    cursor: none !important;
+}
+
+.app-shell--idle .sidebar {
+    transform: translateX(-100%);
+}
+
+.app-shell--idle .bottom-bar {
+    transform: translateY(100%);
+}
+
 
 .app-main {
     grid-area: main;
@@ -55,9 +85,73 @@ textarea,
     justify-content: center;
     align-items: center;
     padding: 16px;
+    /* Contains the backdrop's negative z-index within the page. */
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
 }
 
+/* The current song's cover, blurred to fill the page behind the card. */
+.player-page__backdrop {
+    position: absolute;
+    /* Overscan so the blur doesn't fade to transparent at the edges. */
+    inset: -60px;
+    z-index: -1;
+    background-position: center;
+    background-size: cover;
+    filter: blur(8px) saturate(1.1);
+    animation: player-backdrop-in 400ms ease-out;
+    pointer-events: none;
+    transition: filter 500ms ease;
+}
+
+/* Darkening layer so the page doesn't overpower the card. */
+.player-page__backdrop::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    transition: opacity 500ms ease;
+}
+
+/* Idle mode with the card hidden: optionally show the cover art clean. */
+.player-page--unblur .player-page__backdrop {
+    filter: blur(0) saturate(1.1);
+}
+
+.player-page--undim .player-page__backdrop::after {
+    opacity: 0;
+}
+
+@keyframes player-backdrop-in {
+    from {
+        opacity: 0;
+    }
+}
+
+.player-stage {
+    position: absolute;
+    inset: 16px;
+}
+
+/*
+ * The "Now Playing" card. Positioned with left/top + translate (rather than
+ * flex centering) so moving it to another spot while idle animates.
+ */
 .player {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+    transition:
+        left 400ms ease,
+        top 400ms ease,
+        translate 400ms ease,
+        width 300ms ease,
+        opacity 300ms ease,
+        visibility 0s;
+    /* Lets width animate to and from fit-content (shrink-to-fit while idle). */
+    interpolate-size: allow-keywords;
     width: 100%;
     max-width: 650px;
     max-height: 100%;
@@ -71,16 +165,136 @@ textarea,
     overflow: hidden;
 }
 
+.player-page--pos-top-left .player {
+    left: 0%;
+    top: 0%;
+    translate: 0 0;
+}
+
+.player-page--pos-top .player {
+    left: 50%;
+    top: 0%;
+    translate: -50% 0;
+}
+
+.player-page--pos-top-right .player {
+    left: 100%;
+    top: 0%;
+    translate: -100% 0;
+}
+
+.player-page--pos-left .player {
+    left: 0%;
+    top: 50%;
+    translate: 0 -50%;
+}
+
+.player-page--pos-right .player {
+    left: 100%;
+    top: 50%;
+    translate: -100% -50%;
+}
+
+.player-page--pos-bottom-left .player {
+    left: 0%;
+    top: 100%;
+    translate: 0 -100%;
+}
+
+.player-page--pos-bottom .player {
+    left: 50%;
+    top: 100%;
+    translate: -50% -100%;
+}
+
+.player-page--pos-bottom-right .player {
+    left: 100%;
+    top: 100%;
+    translate: -100% -100%;
+}
+
+.player-page--card-hidden .player {
+    opacity: 0;
+    visibility: hidden;
+    /* Stay visible until the fade-out finishes. */
+    transition:
+        left 400ms ease,
+        top 400ms ease,
+        translate 400ms ease,
+        width 300ms ease,
+        opacity 300ms ease,
+        visibility 0s 300ms;
+}
+
+/*
+ * While idle the card shrinks to fit what's left in it. Hidden parts (and the
+ * collapsed queue) use contain: inline-size so they stop holding it open.
+ */
+.player-page--idle .player {
+    width: fit-content;
+}
+
+.player-page--idle .player .queue {
+    contain: inline-size;
+}
+
+/* The progress bar has no natural width of its own. */
+.player-page--idle .player__section--progress {
+    min-width: 280px;
+}
+
+/*
+ * Card sections the simplified idle card can hide. The grid row animates
+ * between its content height (1fr) and nothing (0fr).
+ */
+.player__section {
+    display: grid;
+    grid-template-rows: 1fr;
+    transition:
+        grid-template-rows 300ms ease,
+        opacity 300ms ease,
+        margin-top 300ms ease;
+}
+
+.player__section-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+}
+
+.player--no-progress .player__section--progress,
+.player--no-controls .player__section--controls {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    /* Cancels the card's gap above the collapsed section. */
+    margin-top: -14px;
+    min-width: 0 !important;
+    contain: inline-size;
+}
+
+.player--no-progress .player__section--progress .player__section-inner,
+.player--no-controls .player__section--controls .player__section-inner {
+    overflow: hidden;
+}
+
 .now-playing {
     display: flex;
     flex-direction: column;
     gap: 14px;
+    max-height: 120px;
+    transition:
+        max-height 300ms ease,
+        opacity 300ms ease,
+        margin-bottom 300ms ease;
 }
 
-.now-playing__header h1 {
-    font-size: 16px;
-    font-weight: 650;
-    margin: 2px 0 0;
+.player--no-track .now-playing {
+    max-height: 0;
+    opacity: 0;
+    margin-bottom: -14px;
+    overflow: hidden;
+    contain: inline-size;
 }
 
 .now-playing__track {
@@ -96,6 +310,19 @@ textarea,
     overflow: hidden;
     border-radius: 16px;
     background: #18254d;
+    transition:
+        width 300ms ease,
+        height 300ms ease,
+        margin-right 300ms ease,
+        opacity 300ms ease;
+}
+
+.player--no-cover .now-playing__artwork {
+    width: 0;
+    height: 0;
+    /* Cancels the row's gap next to the collapsed cover. */
+    margin-right: -12px;
+    opacity: 0;
 }
 
 .now-playing__artwork svg,
@@ -124,6 +351,27 @@ textarea,
 .now-playing__count {
     font-size: 12px;
     color: #ddd;
+}
+
+.now-playing__title,
+.now-playing__artist,
+.now-playing__count {
+    max-height: 1.5em;
+    transition:
+        max-height 300ms ease,
+        opacity 300ms ease,
+        margin-top 300ms ease;
+}
+
+.player--no-title .now-playing__title,
+.player--no-artist .now-playing__artist,
+.player--no-source .now-playing__count {
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    /* Cancels the metadata's gap. */
+    margin-top: -7px;
+    contain: inline-size;
 }
 
 .player-controls {

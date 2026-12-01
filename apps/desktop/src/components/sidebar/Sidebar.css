@@ -1,5 +1,8 @@
 .sidebar {
     grid-area: sidebar;
+    /* Fixed so the contents don't squash while idle mode collapses the column. */
+    width: 232px;
+    transition: transform 300ms ease;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -7,6 +10,51 @@
     padding: 12px 8px;
     background: #050505;
     border-right: 1px solid #1f1f1f;
+}
+
+.sidebar__history {
+    display: flex;
+    gap: 4px;
+    padding: 0 4px;
+}
+
+.sidebar__history-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #aaa;
+    cursor: pointer;
+}
+
+.sidebar__history-button:hover:not(:disabled) {
+    background: #1f1f1f;
+    color: #fff;
+}
+
+.sidebar__history-button:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: -2px;
+}
+
+.sidebar__history-button:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+.sidebar__history-button svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 
 .sidebar__section {

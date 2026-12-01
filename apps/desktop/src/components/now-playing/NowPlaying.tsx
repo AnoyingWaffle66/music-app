@@ -28,6 +28,10 @@ function describePosition({
     return source ? `Playing from ${source.name} · ${position}` : `${position} tracks`;
 }
 
+/**
+ * The track info at the top of the Player page's "Now Playing" card: cover
+ * art, title, artist and where it's playing from.
+ */
 export const NowPlaying = memo(function NowPlaying(props: NowPlayingProps) {
     const { track } = props;
     const menu = useMenuAnchor();
@@ -38,10 +42,6 @@ export const NowPlaying = memo(function NowPlaying(props: NowPlayingProps) {
 
     return (
         <section className="now-playing">
-            <div className="now-playing__header">
-                <h1>Now Playing</h1>
-            </div>
-
             <div
                 className="now-playing__track"
                 onContextMenu={track ? menu.openAtCursor : undefined}

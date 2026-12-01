@@ -8,6 +8,7 @@
     padding: 0 16px;
     background: #050505;
     border-top: 1px solid #1f1f1f;
+    transition: transform 300ms ease;
 }
 
 /* ---------- Track ---------- */

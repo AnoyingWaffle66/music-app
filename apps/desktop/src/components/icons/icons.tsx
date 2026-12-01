@@ -160,6 +160,18 @@ export const SearchIcon = ({ className }: IconProps) => (
 
 /* ---------- Navigation ---------- */
 
+export const ChevronLeftIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M15 5l-7 7 7 7" />
+    </svg>
+);
+
+export const ChevronRightIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M9 5l7 7-7 7" />
+    </svg>
+);
+
 export const MusicNoteIcon = ({ className }: IconProps) => (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
         <path d="M9 18V5l11-2v13" />

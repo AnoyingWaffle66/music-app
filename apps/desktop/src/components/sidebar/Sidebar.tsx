@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { usePlayback } from "../../playback-context";
 import { useCollectionsStore } from "../../stores/collections-store";
-import { useNavigationStore, type Page } from "../../stores/ui-store";
+import { samePage, useNavigationStore, type Page } from "../../stores/ui-store";
 import {
     createPlaylistWithPrompt,
     getLikedSongsMenuItems,
@@ -10,6 +10,8 @@ import {
 } from "../../playlist-actions";
 import { ContextMenu, useMenuAnchor, type ContextMenuItem } from "../context-menu/ContextMenu";
 import {
+    ChevronLeftIcon,
+    ChevronRightIcon,
     DiscIcon,
     DownloadIcon,
     HeartFilledIcon,
@@ -22,12 +24,34 @@ import { useDownloadStore } from "../../online/download-store";
 import { useImportStore } from "../../spotify/import-store";
 import "./Sidebar.css";
 
-function isActive(current: Page, target: Page): boolean {
-    if (current.name === "playlist" && target.name === "playlist") {
-        return current.playlistId === target.playlistId;
-    }
+function HistoryButtons() {
+    const canGoBack = useNavigationStore(state => state.back.length > 0);
+    const canGoForward = useNavigationStore(state => state.forward.length > 0);
+    const goBack = useNavigationStore(state => state.goBack);
+    const goForward = useNavigationStore(state => state.goForward);
 
-    return current.name === target.name;
+    return (
+        <div className="sidebar__history">
+            <button
+                className="sidebar__history-button"
+                onClick={goBack}
+                disabled={!canGoBack}
+                title="Back (Alt+←)"
+                aria-label="Back"
+            >
+                <ChevronLeftIcon />
+            </button>
+            <button
+                className="sidebar__history-button"
+                onClick={goForward}
+                disabled={!canGoForward}
+                title="Forward (Alt+→)"
+                aria-label="Forward"
+            >
+                <ChevronRightIcon />
+            </button>
+        </div>
+    );
 }
 
 interface NavItemProps {
@@ -43,7 +67,7 @@ interface NavItemProps {
 function NavItem({ page, icon, label, badge, getContextMenuItems }: NavItemProps) {
     const current = useNavigationStore(state => state.page);
     const navigate = useNavigationStore(state => state.navigate);
-    const active = isActive(current, page);
+    const active = samePage(current, page);
     const menu = useMenuAnchor();
 
     return (
@@ -104,6 +128,8 @@ export function Sidebar() {
 
     return (
         <nav className="sidebar" aria-label="Main">
+            <HistoryButtons />
+
             <div className="sidebar__section">
                 <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
                 <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />

@@ -1,5 +1,6 @@
 import { FolderIcon } from "../../components/icons/icons";
 import { useLibraryStore } from "../../stores/library-store";
+import { IdleModeSection } from "./IdleModeSection";
 import { SpotifySection } from "./SpotifySection";
 import "../pages.css";
 import "./settings.css";
@@ -32,6 +33,8 @@ export function SettingsPage() {
                     </button>
                 </div>
             </section>
+
+            <IdleModeSection />
 
             <SpotifySection />
         </div>

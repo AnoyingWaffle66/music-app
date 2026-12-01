@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { PlaybackState } from "../../enums/PlaybackState";
+import { useTrackArtwork } from "../../components/cover-art/CoverArt";
 import { NowPlaying } from "../../components/now-playing/NowPlaying";
 import { LivePlaybackProgress } from "../../components/playback-progress/LivePlaybackProgress";
 import { PlayerControls } from "../../components/player-controls/PlayerControls";
@@ -8,8 +9,13 @@ import { Queue } from "../../components/queue/queue";
 import type { PlaybackSnapshot } from "../../playback-controller";
 import { usePlayback } from "../../playback-context";
 import { useCollectionsStore } from "../../stores/collections-store";
-import { useNavigationStore } from "../../stores/ui-store";
+import {
+    useIdleModeStore,
+    useIdleSettingStore,
+    useNavigationStore,
+} from "../../stores/ui-store";
 import { usePlaybackSelector } from "../../use-playback";
+import { idleClasses } from "./idle-classes";
 
 // Everything this page renders except position/duration, which only the
 // progress bar reads. Excluding them keeps 100 ms ticks from re-rendering it.
@@ -28,6 +34,9 @@ export function PlayerPage() {
     const playback = usePlaybackSelector(controller, selectPlayerState);
     const queueVisible = useNavigationStore(state => state.queueVisible);
     const toggleQueue = useNavigationStore(state => state.toggleQueue);
+    const idle = useIdleModeStore(state => state.active);
+    const idleCard = useIdleSettingStore(state => state.idleCard);
+    const classes = idleClasses(idle, idleCard);
 
     const queue = controller.queue;
     const tracks = queue.getTracks();
@@ -52,43 +61,71 @@ export function PlayerPage() {
         [savedSource, playlistName]
     );
 
+    const backdropSrc = useTrackArtwork(currentTrack?.uri);
+
     return (
-        <div className="player-page">
-            <div className="player">
-                <NowPlaying
-                    track={currentTrack}
-                    source={source}
-                    currentIndex={currentIndex}
-                    trackCount={tracks.length}
-                    isPlayingFromPriority={priorityCurrent !== null}
+        <div className={"player-page" + classes.page}>
+            {backdropSrc && (
+                <div
+                    key={backdropSrc}
+                    className="player-page__backdrop"
+                    style={{ backgroundImage: `url("${backdropSrc}")` }}
+                    aria-hidden="true"
                 />
+            )}
 
-                <LivePlaybackProgress controller={controller} />
+            <div className="player-stage">
+                {/* The "Now Playing" card */}
+                <div
+                    className={"player" + classes.card}
+                    aria-label="Now Playing"
+                    inert={classes.cardHidden}
+                >
+                    <NowPlaying
+                        track={currentTrack}
+                        source={source}
+                        currentIndex={currentIndex}
+                        trackCount={tracks.length}
+                        isPlayingFromPriority={priorityCurrent !== null}
+                    />
 
-                <PlayerControls
-                    state={playback.state}
-                    volume={playback.volume}
-                    looping={playback.looping}
-                    shuffle={playback.shuffle}
-                    hasTracks={tracks.length > 0}
-                    currentTrackId={currentTrack?.id}
-                    queueVisible={queueVisible}
-                    onToggleQueue={toggleQueue}
-                    actions={actions.player}
-                />
+                    {/* Sections collapse smoothly when the simplified card hides them. */}
+                    <div className="player__section player__section--progress">
+                        <div className="player__section-inner">
+                            <LivePlaybackProgress controller={controller} />
+                        </div>
+                    </div>
 
-                <PlayerStatus status={playback.status} />
+                    <div className="player__section player__section--controls">
+                        <div className="player__section-inner">
+                            <PlayerControls
+                                state={playback.state}
+                                volume={playback.volume}
+                                looping={playback.looping}
+                                shuffle={playback.shuffle}
+                                hasTracks={tracks.length > 0}
+                                currentTrackId={currentTrack?.id}
+                                queueVisible={queueVisible}
+                                onToggleQueue={toggleQueue}
+                                actions={actions.player}
+                            />
 
-                <Queue
-                    className={queueVisible ? "" : "queue--hidden"}
-                    tracks={tracks}
-                    currentIndex={currentIndex}
-                    priorityEntries={queue.getPriorityEntries()}
-                    priorityCurrent={priorityCurrent}
-                    isLooping={playback.looping}
-                    isPlaying={playback.state === PlaybackState.PLAYING}
-                    actions={actions.queue}
-                />
+                            <PlayerStatus status={playback.status} />
+                        </div>
+                    </div>
+
+                    <Queue
+                        // Collapsed while idle without forgetting that it was open.
+                        className={queueVisible && !idle ? "" : "queue--hidden"}
+                        tracks={tracks}
+                        currentIndex={currentIndex}
+                        priorityEntries={queue.getPriorityEntries()}
+                        priorityCurrent={priorityCurrent}
+                        isLooping={playback.looping}
+                        isPlaying={playback.state === PlaybackState.PLAYING}
+                        actions={actions.queue}
+                    />
+                </div>
             </div>
         </div>
     );

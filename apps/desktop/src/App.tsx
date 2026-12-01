@@ -14,6 +14,8 @@ import { resumeSpotifyImport } from "./spotify/import-store";
 import { PlaybackControllerDesktop } from "./playback-controller";
 import { PlaybackProvider } from "./playback-context";
 import { useNavigationStore } from "./stores/ui-store";
+import { useHistoryShortcuts } from "./use-history-shortcuts";
+import { useIdleMode } from "./use-idle-mode";
 import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
@@ -67,6 +69,8 @@ function App() {
     useEffect(() => listenForDownloads(), []);
     // Picks up a Spotify import that was interrupted by closing the app.
     useEffect(() => resumeSpotifyImport(), []);
+    useHistoryShortcuts();
+    const idle = useIdleMode(controller);
 
     return (
         <>
@@ -74,14 +78,20 @@ function App() {
 
             {initialized && (
                 <PlaybackProvider value={playback}>
-                    <div className="app-shell">
-                        <Sidebar />
+                    <div className={idle ? "app-shell app-shell--idle" : "app-shell"}>
+                        {/* Wrappers are display: contents; inert keeps the
+                            off-screen bars out of the tab order. */}
+                        <div className="app-shell__bar" inert={idle}>
+                            <Sidebar />
+                        </div>
 
                         <main className="app-main">
                             <MainView />
                         </main>
 
-                        <BottomBar />
+                        <div className="app-shell__bar" inert={idle}>
+                            <BottomBar />
+                        </div>
                     </div>
 
                     <DialogHost />
