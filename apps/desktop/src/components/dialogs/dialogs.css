@@ -201,3 +201,60 @@
     font-weight: 500;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
 }
+
+/* ---------- Keyboard shortcuts ---------- */
+
+.shortcuts {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    overflow-y: auto;
+}
+
+.shortcuts__heading {
+    margin: 0 0 8px;
+    color: #888;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.shortcuts__list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+}
+
+.shortcuts__row {
+    display: grid;
+    grid-template-columns: 170px 1fr;
+    align-items: center;
+    gap: 12px;
+}
+
+.shortcuts__keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.shortcuts__key {
+    padding: 2px 7px;
+    background: #242424;
+    border: 1px solid #333;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    color: #eee;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.shortcuts__description {
+    margin: 0;
+    color: #ccc;
+    font-size: 13px;
+    line-height: 1.4;
+}

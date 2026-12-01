@@ -43,6 +43,7 @@ unicode-normalization = "0.1"
 
 # Spotify import (src/spotify/)
 base64 = "0.22"
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 
 # Optimize dependencies (audio decoders, tag parsers) even in dev builds;
 # unoptimized symphonia can stutter. Our own crate still compiles fast.

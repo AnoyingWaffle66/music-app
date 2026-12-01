@@ -51,6 +51,10 @@ interface NavigationState {
     toggleQueue: () => void;
     /** Opens the Player page with the queue expanded. */
     showQueue: () => void;
+    /** Set by Ctrl+F; the Songs page focuses its search box and clears it. */
+    searchFocusPending: boolean;
+    /** Opens the Songs page with its search box focused. */
+    focusSearch: () => void;
 }
 
 export const useNavigationStore = create<NavigationState>((set, get) => ({
@@ -106,6 +110,11 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     showQueue: () => {
         get().navigate({ name: "player" });
         set({ queueVisible: true });
+    },
+    searchFocusPending: false,
+    focusSearch: () => {
+        get().navigate({ name: "songs" });
+        set({ searchFocusPending: true });
     },
 }));
 
@@ -237,7 +246,8 @@ export type DialogRequest =
           confirmLabel: string;
           resolve: (value: string | null) => void;
       }
-    | { type: "addToPlaylist"; trackIds: string[] };
+    | { type: "addToPlaylist"; trackIds: string[] }
+    | { type: "shortcuts" };
 
 interface DialogState {
     dialog: DialogRequest | null;
@@ -287,4 +297,12 @@ export function promptDialog(options: {
 
 export function openAddToPlaylist(trackIds: string[]): void {
     openDialog({ type: "addToPlaylist", trackIds });
+}
+
+/** Opens the keyboard shortcuts dialog, or closes it if it's already open. */
+export function toggleShortcutsDialog(): void {
+    const { dialog, close } = useDialogStore.getState();
+
+    if (dialog?.type === "shortcuts") close();
+    else openDialog({ type: "shortcuts" });
 }

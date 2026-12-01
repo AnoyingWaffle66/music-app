@@ -1,5 +1,6 @@
 mod audio;
 mod commands;
+mod media_controls;
 mod models;
 mod online;
 mod spotify;
@@ -117,6 +118,7 @@ pub fn run() {
             let online = online::OnlineState::new(app.handle())?;
             app.manage(Arc::new(online));
             app.manage(spotify::SpotifyState::new(app.handle())?);
+            media_controls::init(app.handle());
             Ok(())
         })
         .manage(
@@ -147,7 +149,9 @@ pub fn run() {
             resume_file,
             seek_file,
             get_playback_status,
-            get_visualizer_samples
+            get_visualizer_samples,
+            media_controls::media_set_metadata,
+            media_controls::media_set_playback
         ])
         .run(tauri::generate_context!())
         .expect("Error while running Tauri application");

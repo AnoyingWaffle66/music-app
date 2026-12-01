@@ -17,6 +17,8 @@ import { PlaybackProvider } from "./playback-context";
 import { useNavigationStore } from "./stores/ui-store";
 import { useHistoryShortcuts } from "./use-history-shortcuts";
 import { useIdleMode } from "./use-idle-mode";
+import { useKeyboardShortcuts } from "./use-keyboard-shortcuts";
+import { useMediaSession } from "./use-media-session";
 import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
@@ -73,6 +75,8 @@ function App() {
     // Picks up a Spotify import that was interrupted by closing the app.
     useEffect(() => resumeSpotifyImport(), []);
     useHistoryShortcuts();
+    useKeyboardShortcuts(controller, actions);
+    useMediaSession(controller, actions);
     const idle = useIdleMode(controller);
 
     return (

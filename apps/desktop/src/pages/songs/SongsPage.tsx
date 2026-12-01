@@ -1,10 +1,11 @@
-import { useCallback, useDeferredValue, useMemo } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
 import type { Track } from "@music/shared-types";
 import { FolderIcon, SearchIcon } from "../../components/icons/icons";
 import { TrackList, type TrackListRow } from "../../components/track-list/TrackList";
 import { usePlayback } from "../../playback-context";
 import { useLibraryStore } from "../../stores/library-store";
+import { useNavigationStore } from "../../stores/ui-store";
 import { getTrackMenuItems } from "../../track-actions";
 import { ALL_SONGS_SOURCE, SEARCH_SOURCE } from "../../playback-sources";
 import { pluralize } from "../../format";
@@ -51,6 +52,17 @@ export function SongsPage() {
     const pickedView = useSearchStore(state => state.view);
     const setView = useSearchStore(state => state.setView);
     const online = useOnlineSearch(query);
+    const searchInputRef = useRef<HTMLInputElement>(null);
+    const searchFocusPending = useNavigationStore(state => state.searchFocusPending);
+
+    // Ctrl+F / F3 from anywhere lands here.
+    useEffect(() => {
+        if (!searchFocusPending) return;
+
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        useNavigationStore.setState({ searchFocusPending: false });
+    }, [searchFocusPending]);
 
     // Filtering thousands of tracks on every keystroke would make typing lag;
     // the deferred value lets React render the input first.
@@ -122,6 +134,7 @@ export function SongsPage() {
                     <label className="search-box">
                         <SearchIcon />
                         <input
+                            ref={searchInputRef}
                             type="search"
                             placeholder="Search your library or online"
                             value={query}

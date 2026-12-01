@@ -1,19 +1,9 @@
 import { useEffect } from "react";
+import { isEditable } from "./shortcuts";
 import { goBack, goForward, useDialogStore } from "./stores/ui-store";
 
 const MOUSE_BACK = 3;
 const MOUSE_FORWARD = 4;
-
-function isEditable(target: EventTarget | null): boolean {
-    if (!(target instanceof HTMLElement)) return false;
-
-    return (
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        target.isContentEditable
-    );
-}
 
 /** Mouse side buttons and Alt+Left/Right move through page history. */
 export function useHistoryShortcuts(): void {

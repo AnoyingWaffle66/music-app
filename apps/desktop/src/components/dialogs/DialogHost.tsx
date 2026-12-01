@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useDialogStore, useToastStore } from "../../stores/ui-store";
 import { Modal } from "./Modal";
 import { AddToPlaylistDialog } from "./AddToPlaylistDialog";
+import { SHORTCUT_GROUPS } from "../../shortcuts";
 
 /** Renders whichever dialog is open (at most one) plus the toast stack. */
 export function DialogHost() {
@@ -35,6 +36,8 @@ export function DialogHost() {
             {dialog?.type === "addToPlaylist" && (
                 <AddToPlaylistDialog trackIds={dialog.trackIds} onClose={close} />
             )}
+
+            {dialog?.type === "shortcuts" && <ShortcutsDialog onClose={close} />}
 
             <Toasts />
         </>
@@ -119,6 +122,43 @@ function PromptDialog({
                     </button>
                 </div>
             </form>
+        </Modal>
+    );
+}
+
+function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+    return (
+        <Modal title="Keyboard shortcuts" className="modal--wide" onClose={onClose}>
+            <div className="shortcuts">
+                {SHORTCUT_GROUPS.map(group => (
+                    <section key={group.title} className="shortcuts__group">
+                        <h3 className="shortcuts__heading">{group.title}</h3>
+
+                        <dl className="shortcuts__list">
+                            {group.shortcuts.map(shortcut => (
+                                <div key={shortcut.description} className="shortcuts__row">
+                                    <dt className="shortcuts__keys">
+                                        {shortcut.keys.map(key => (
+                                            <kbd key={key} className="shortcuts__key">
+                                                {key}
+                                            </kbd>
+                                        ))}
+                                    </dt>
+                                    <dd className="shortcuts__description">
+                                        {shortcut.description}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </section>
+                ))}
+            </div>
+
+            <div className="modal__actions">
+                <button className="button button--secondary" onClick={onClose}>
+                    Close
+                </button>
+            </div>
         </Modal>
     );
 }
