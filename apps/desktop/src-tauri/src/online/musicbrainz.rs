@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
-    text::{normalize, unexpected_markers, variant_markers, word_coverage, words},
+    text::{
+        is_filler, miss_score, normalize, significant_words, unexpected_markers, variant_markers, words,
+        FUZZY_MIN_CHARS,
+    },
     OnlineError,
 };
 
@@ -42,6 +45,12 @@ const RETRY_BACKOFF: &[Duration] = &[
 const SEARCH_PAGE_SIZE: u32 = 100;
 const MAX_RESULTS: usize = 50;
 const MIN_QUERY_CHARS: usize = 2;
+/// Words beyond this are ignored, so a pasted paragraph can't build a huge
+/// Lucene query.
+const MAX_QUERY_TERMS: usize = 12;
+/// Results must match at least this share of the query's words (counting
+/// typo and prefix matches) somewhere in title, artist or release.
+const MIN_MATCHED_SHARE: f64 = 0.5;
 
 // ------------------------------------------------------------
 // Results sent to the frontend
@@ -315,7 +324,17 @@ impl MusicBrainz {
             )
             .await?;
 
-        Ok(rank(response.recordings, query)
+        // The query lets partial matches through so one typo doesn't empty
+        // the results; drop the ones that only share a word or two.
+        let query_words = significant_words(query);
+        let max_misses = query_words.len() as f64 * (1.0 - MIN_MATCHED_SHARE);
+        let recordings = response
+            .recordings
+            .into_iter()
+            .filter(|recording| miss_score(&query_words, &searchable_with_releases(recording)) <= max_misses)
+            .collect();
+
+        Ok(rank(recordings, query)
             .into_iter()
             .take(MAX_RESULTS)
             .map(to_online_track)
@@ -365,18 +384,21 @@ impl MusicBrainz {
             }
         }
 
-        let title_words = words(&core_title);
-        let artist_words = words(artist);
+        // Every word required, but quoted so MusicBrainz tokenizes "don't"
+        // the way its index does.
+        let title_terms = query_terms(&core_title);
+        let artist_terms = query_terms(artist);
 
-        if title_words.is_empty() {
+        if title_terms.is_empty() {
             return Ok(None);
         }
 
-        let mut query = format!("recording:({})", title_words.join(" AND "));
-
-        if !artist_words.is_empty() {
-            query.push_str(&format!(" AND artist:({})", artist_words.join(" AND ")));
-        }
+        let query = title_terms
+            .iter()
+            .map(|term| format!("recording:{}", term.phrase))
+            .chain(artist_terms.iter().map(|term| format!("artist:{}", term.phrase)))
+            .collect::<Vec<_>>()
+            .join(" AND ");
 
         self.find_with(&query, &format!("{} {}", core_title, artist), length_ms).await
     }
@@ -463,29 +485,105 @@ fn title_case(text: &str) -> String {
 // Query building and ranking
 // ------------------------------------------------------------
 
+/// One whitespace-separated word of a query.
+struct QueryTerm {
+    /// The word as typed, lowercased, as a quoted Lucene phrase. Quoting
+    /// lets MusicBrainz's analyzer split it the way it split the indexed
+    /// text: "don't", "AC/DC" and "P!nk" all fail when pre-split by us.
+    phrase: String,
+    /// The normalized word, when the term is a single plain word. Wildcard
+    /// and fuzzy terms aren't analyzed, so only these can use them.
+    word: Option<String>,
+}
+
+/// The query's terms, minus pure punctuation ("-", "&") and filler words
+/// ("feat", "and"), at most `MAX_QUERY_TERMS`.
+fn query_terms(text: &str) -> Vec<QueryTerm> {
+    text.split_whitespace()
+        .filter_map(|raw| {
+            let normalized = words(raw);
+
+            if normalized.is_empty() || normalized.iter().all(|w| is_filler(w)) {
+                return None;
+            }
+
+            let cleaned: String = raw.to_lowercase().chars().filter(|c| !matches!(c, '"' | '\\')).collect();
+
+            Some(QueryTerm {
+                phrase: format!("\"{}\"", cleaned),
+                word: (normalized.len() == 1).then(|| normalized[0].clone()),
+            })
+        })
+        .take(MAX_QUERY_TERMS)
+        .collect()
+}
+
 /// A plain query only searches recording titles ("radiohead creep" finds
-/// covers titled "Creep (Radiohead)"). Instead, require every word to appear
-/// in the title, the artist or the release. `words()` keeps only letters and
-/// digits, so nothing needs Lucene escaping, and lowercase "and"/"or" aren't
-/// operators.
+/// covers titled "Creep (Radiohead)"), so each word is matched against the
+/// title, the artist and the release. Two parts, in one request:
+///
+/// - strict, boosted: every word somewhere, the last one also as a prefix
+///   because searches run while the user types. These rank first.
+/// - loose: any word in title or artist, with one typo allowed. This keeps a
+///   misspelled or extra word from emptying the results; `search` and `rank`
+///   then sort and filter what comes back.
 pub(crate) fn build_query(query: &str) -> Option<String> {
     if query.trim().chars().count() < MIN_QUERY_CHARS {
         return None;
     }
 
-    let terms = words(query);
+    let terms = query_terms(query);
+    let last = terms.len().checked_sub(1)?;
 
-    if terms.is_empty() {
-        return None;
+    let strict = terms
+        .iter()
+        .enumerate()
+        .map(|(i, term)| {
+            let p = &term.phrase;
+            let mut clause = format!("recording:{p} OR artist:{p} OR release:{p}");
+
+            if let Some(w) = term.word.as_ref().filter(|w| i == last && w.chars().count() >= MIN_QUERY_CHARS) {
+                clause.push_str(&format!(" OR recording:{w}* OR artist:{w}* OR release:{w}*"));
+            }
+
+            format!("({clause})")
+        })
+        .collect::<Vec<_>>()
+        .join(" AND ");
+
+    let loose = terms
+        .iter()
+        .map(|term| {
+            let p = &term.phrase;
+            let mut clause = format!("recording:{p} OR artist:{p}");
+
+            if let Some(w) = term.word.as_ref().filter(|w| w.chars().count() >= FUZZY_MIN_CHARS) {
+                clause.push_str(&format!(" OR recording:{w}~1 OR artist:{w}~1"));
+            }
+
+            clause
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
+
+    Some(format!("({strict})^10 OR {loose}"))
+}
+
+/// Title and artist credit: what a good match should contain.
+fn searchable(recording: &ApiRecording) -> String {
+    format!("{} {}", recording.title, credit_string(&recording.artist_credit))
+}
+
+/// `searchable` plus every release title.
+fn searchable_with_releases(recording: &ApiRecording) -> String {
+    let mut text = searchable(recording);
+
+    for release in &recording.releases {
+        text.push(' ');
+        text.push_str(&release.title);
     }
 
-    Some(
-        terms
-            .iter()
-            .map(|t| format!("(recording:{t} OR artist:{t} OR release:{t})"))
-            .collect::<Vec<_>>()
-            .join(" AND "),
-    )
+    text
 }
 
 fn credit_string(credits: &[ApiArtistCredit]) -> String {
@@ -549,14 +647,19 @@ fn pick_release(recording: &ApiRecording) -> Option<&ApiRelease> {
 }
 
 struct Ranked {
-    /// 0 when every query word is in the title or artist; release-only
-    /// matches ("Diva" for "beyonce halo", via the single "Halo") sort after.
-    tier: u8,
+    /// How badly title + artist miss the query (`miss_score`): 0 when every
+    /// word is there exactly, more per typo or missing word.
+    misses: f64,
+    /// The same, also counting release titles. Breaks ties so release-only
+    /// matches ("Diva" for "beyonce halo", via the single "Halo") come after.
+    misses_with_releases: f64,
     score: f64,
     recording: ApiRecording,
 }
 
 fn rank(recordings: Vec<ApiRecording>, query: &str) -> Vec<ApiRecording> {
+    let query_words = significant_words(query);
+
     let mut ranked: Vec<Ranked> = recordings
         .into_iter()
         .filter(|recording| {
@@ -574,14 +677,21 @@ fn rank(recordings: Vec<ApiRecording>, query: &str) -> Vec<ApiRecording> {
                 + if recording.isrcs.is_empty() { 0.0 } else { 5.0 }
                 + if recording.length.is_some() { 2.0 } else { 0.0 };
 
-            let searchable = format!("{} {}", recording.title, credit_string(&recording.artist_credit));
-            let tier = if word_coverage(query, &searchable) >= 1.0 { 0 } else { 1 };
-
-            Ranked { tier, score, recording }
+            Ranked {
+                misses: miss_score(&query_words, &searchable(&recording)),
+                misses_with_releases: miss_score(&query_words, &searchable_with_releases(&recording)),
+                score,
+                recording,
+            }
         })
         .collect();
 
-    ranked.sort_by(|a, b| a.tier.cmp(&b.tier).then(b.score.total_cmp(&a.score)));
+    ranked.sort_by(|a, b| {
+        a.misses
+            .total_cmp(&b.misses)
+            .then(a.misses_with_releases.total_cmp(&b.misses_with_releases))
+            .then(b.score.total_cmp(&a.score))
+    });
 
     // Remasters and re-entries of the same song are separate recordings with
     // near-identical lengths; keep the best-ranked one.
@@ -717,13 +827,81 @@ mod tests {
     }
 
     #[test]
-    fn query_requires_every_word_somewhere() {
+    fn query_quotes_words_and_prefixes_the_last_one() {
         assert_eq!(
             build_query("AC/DC").unwrap(),
-            "(recording:ac OR artist:ac OR release:ac) AND (recording:dc OR artist:dc OR release:dc)"
+            r#"((recording:"ac/dc" OR artist:"ac/dc" OR release:"ac/dc"))^10 OR recording:"ac/dc" OR artist:"ac/dc""#
+        );
+        assert_eq!(
+            build_query("Don't st").unwrap(),
+            concat!(
+                r#"((recording:"don't" OR artist:"don't" OR release:"don't") AND "#,
+                r#"(recording:"st" OR artist:"st" OR release:"st" OR recording:st* OR artist:st* OR release:st*))^10 OR "#,
+                r#"recording:"don't" OR artist:"don't" OR recording:"st" OR artist:"st""#
+            )
         );
         assert!(build_query("a").is_none());
         assert!(build_query("  !! ").is_none());
+        assert!(build_query("feat. &").is_none());
+    }
+
+    #[test]
+    fn query_skips_filler_and_strips_quotes() {
+        let query = build_query(r#"Florence & the Machine feat. "ovr\"#).unwrap();
+
+        assert!(!query.contains("feat"));
+        assert!(!query.contains('&'));
+        assert!(!query.contains('\\'));
+        assert!(query.contains(r#"recording:"ovr""#));
+        assert!(query.contains("recording:ovr~1"));
+        assert!(query.contains("recording:ovr*"));
+        assert!(query.contains("recording:machine~1"));
+    }
+
+    /// `cargo test print_live_search_results -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn print_live_search_results() {
+        let musicbrainz = MusicBrainz::new().unwrap();
+
+        for query in [
+            "aerosmith i don't want to miss a thing",
+            "florence and the machine dog days are ovr",
+            "red hot chili peppers under the brid",
+            "king gizzard and the lizard wizard rattlesnake",
+            "calvin harris feat rihanna this is what you came for",
+            "radiohead creep",
+            "beyonce halo",
+            "AC/DC thunderstruck",
+            "yoasobi アイドル",
+        ] {
+            let results = musicbrainz.search(query).await.unwrap();
+            println!("\n{query} ({} results)", results.len());
+
+            for track in results.iter().take(3) {
+                println!("  {} — {} [{}]", track.title, track.artist_credit, track.disambiguation.as_deref().unwrap_or(""));
+            }
+        }
+
+        let imported = musicbrainz
+            .find_recording("I Don't Want to Miss a Thing - Remastered", "Aerosmith", None, None)
+            .await
+            .unwrap();
+        println!("\nimport match: {:?}", imported.map(|t| (t.title, t.artist_credit)));
+    }
+
+    #[test]
+    fn exact_matches_beat_typo_matches() {
+        let mut exact = recording("Dog Days Are Over", "Florence + the Machine", "", vec![]);
+        let mut near = recording("Dog Days Are Ova", "Florence + the Machine", "", vec![release("Hits", "Album", &[], "2010", "1")]);
+        exact.id = "exact".into();
+        near.id = "near".into();
+        near.length = Some(100_000);
+
+        let ranked = rank(vec![near, exact], "florence and the machine dog days are over");
+
+        assert_eq!(ranked[0].id, "exact");
+        assert_eq!(ranked[1].id, "near");
     }
 
     #[test]
