@@ -27,4 +27,7 @@ export interface UserLibraryStore {
 
     listLikedTracks(): Promise<LikedTrack[]>;
     setLiked(trackId: string, liked: boolean): Promise<LikedTrack[]>;
+    /** Likes many tracks at once (e.g. an import), keeping their given
+     *  `likedAt`. Tracks that are already liked are left as they are. */
+    likeTracks(likes: LikedTrack[]): Promise<LikedTrack[]>;
 }

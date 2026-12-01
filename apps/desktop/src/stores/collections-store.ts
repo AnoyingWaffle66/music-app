@@ -200,6 +200,36 @@ export async function setLiked(trackId: string, liked: boolean): Promise<void> {
     if (likes && pendingLikeWrites === 0) setLikes(likes);
 }
 
+/** Likes many tracks in one write (used by imports). */
+export async function likeTracks(likes: LikedTrack[]): Promise<void> {
+    if (likes.length === 0) return;
+
+    const result = await run("like songs", () => store.likeTracks(likes));
+
+    if (result && pendingLikeWrites === 0) setLikes(result);
+}
+
+/**
+ * Appends tracks to a playlist without asking or notifying, skipping any
+ * already in it (used by imports). Returns the updated playlist.
+ */
+export async function appendToPlaylist(playlistId: string, trackIds: string[]): Promise<Playlist | null> {
+    const playlist = get().playlists.find(p => p.id === playlistId);
+
+    if (!playlist) return null;
+
+    const existing = new Set(playlist.entries.map(entry => entry.trackId));
+    const added = [...new Set(trackIds)].filter(id => !existing.has(id));
+
+    if (added.length === 0) return playlist;
+
+    const updated = await run("add to playlist", () => store.addTracks(playlistId, added));
+
+    if (updated) replacePlaylist(updated);
+
+    return updated;
+}
+
 export function toggleLiked(trackId: string): Promise<void> {
     return setLiked(trackId, !get().likedIds.has(trackId));
 }

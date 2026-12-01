@@ -2,6 +2,7 @@ mod audio;
 mod commands;
 mod models;
 mod online;
+mod spotify;
 mod storage;
 
 use std::sync::Arc;
@@ -104,9 +105,11 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let online = online::OnlineState::new(app.handle())?;
             app.manage(Arc::new(online));
+            app.manage(spotify::SpotifyState::new(app.handle())?);
             Ok(())
         })
         .manage(
@@ -123,6 +126,13 @@ pub fn run() {
             online::prepare_downloader,
             online::start_download,
             online::cancel_download,
+            online::online_match,
+            spotify::spotify_status,
+            spotify::spotify_connect,
+            spotify::spotify_cancel_connect,
+            spotify::spotify_disconnect,
+            spotify::spotify_library,
+            spotify::spotify_tracks,
             load_file,
             play_file,
             pause_file,

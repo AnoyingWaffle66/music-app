@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{sync::Mutex, time::Instant};
 
 use super::{
-    text::{normalize, unexpected_markers, word_coverage, words},
+    text::{normalize, unexpected_markers, variant_markers, word_coverage, words},
     OnlineError,
 };
 
@@ -341,6 +341,110 @@ impl MusicBrainz {
     }
 }
 
+impl MusicBrainz {
+    /// Finds the recording a track from another service (Spotify) refers to:
+    /// by ISRC first, then by title and artist. Only accepts a result whose
+    /// length is within `MATCH_LENGTH_TOLERANCE_MS` when both lengths are
+    /// known. Unlike `search`, this is never superseded, so imports and
+    /// interactive searches don't cancel each other.
+    pub async fn find_recording(
+        &self,
+        title: &str,
+        artist: &str,
+        isrc: Option<&str>,
+        length_ms: Option<u64>,
+    ) -> Result<Option<OnlineTrack>, OnlineError> {
+        let core_title = core_title(title);
+        let reference = format!("{} {}", title, artist);
+
+        if let Some(isrc) = isrc.map(sanitize_isrc).filter(|isrc| isrc.len() == 12) {
+            let found = self.find_with(&format!("isrc:{}", isrc), &reference, length_ms).await?;
+
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+
+        let title_words = words(&core_title);
+        let artist_words = words(artist);
+
+        if title_words.is_empty() {
+            return Ok(None);
+        }
+
+        let mut query = format!("recording:({})", title_words.join(" AND "));
+
+        if !artist_words.is_empty() {
+            query.push_str(&format!(" AND artist:({})", artist_words.join(" AND ")));
+        }
+
+        self.find_with(&query, &format!("{} {}", core_title, artist), length_ms).await
+    }
+
+    async fn find_with(
+        &self,
+        lucene: &str,
+        reference: &str,
+        length_ms: Option<u64>,
+    ) -> Result<Option<OnlineTrack>, OnlineError> {
+        let response: SearchResponse = self
+            .get_json("recording", &[("query", lucene), ("limit", "50")], || true)
+            .await?;
+
+        Ok(rank(response.recordings, reference)
+            .into_iter()
+            .find(|recording| match (recording.length, length_ms) {
+                (Some(a), Some(b)) => a.abs_diff(b) <= MATCH_LENGTH_TOLERANCE_MS,
+                _ => true,
+            })
+            .map(to_online_track))
+    }
+}
+
+const MATCH_LENGTH_TOLERANCE_MS: u64 = 5000;
+
+fn sanitize_isrc(isrc: &str) -> String {
+    isrc.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_uppercase()
+}
+
+/// Spotify titles carry suffixes MusicBrainz titles don't: "Song - Remastered
+/// 2011", "Song (feat. X)". Drops those so the title search can match.
+/// Variant suffixes ("- Live", "(Remix)") are kept: they're a different
+/// recording.
+pub(crate) fn core_title(title: &str) -> String {
+    let mut core = title.to_string();
+
+    if let Some((head, tail)) = core.split_once(" - ") {
+        if variant_markers(tail).is_empty() {
+            core = head.to_string();
+        }
+    }
+
+    let mut out = String::with_capacity(core.len());
+    let mut rest = core.as_str();
+
+    while let Some(start) = rest.find(['(', '[']) {
+        let close = if rest[start..].starts_with('(') { ')' } else { ']' };
+        let Some(len) = rest[start..].find(close) else { break };
+        let inner = &rest[start + 1..start + len];
+        let lower = inner.to_lowercase();
+        let droppable = ["feat", "ft.", "with ", "remaster", "explicit"]
+            .iter()
+            .any(|word| lower.contains(word));
+
+        out.push_str(&rest[..start]);
+        if !droppable {
+            out.push_str(&rest[start..start + len + 1]);
+        }
+        rest = &rest[start + len + 1..];
+    }
+
+    out.push_str(rest);
+
+    let trimmed = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if trimmed.is_empty() { title.trim().to_string() } else { trimmed }
+}
+
 /// MusicBrainz genres are lowercase ("alternative rock").
 fn title_case(text: &str) -> String {
     text.split(' ')
@@ -561,6 +665,15 @@ pub fn cover_url(release_group_id: &str, size: Option<u32>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_title_drops_spotify_suffixes() {
+        assert_eq!(core_title("Come Together - Remastered 2009"), "Come Together");
+        assert_eq!(core_title("Stay (feat. Justin Bieber)"), "Stay");
+        assert_eq!(core_title("Creep - Live"), "Creep - Live");
+        assert_eq!(core_title("Old Town Road (Remix)"), "Old Town Road (Remix)");
+        assert_eq!(core_title("(feat. X)"), "(feat. X)");
+    }
 
     fn credit(name: &str) -> ApiArtistCredit {
         ApiArtistCredit {

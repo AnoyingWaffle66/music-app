@@ -3,11 +3,14 @@
 import { BottomBar } from "./components/bottom-bar/BottomBar";
 import { DialogHost } from "./components/dialogs/DialogHost";
 import { Sidebar } from "./components/sidebar/Sidebar";
+import { DownloadsPage } from "./pages/downloads/DownloadsPage";
 import { PlayerPage } from "./pages/player/PlayerPage";
 import { LikedSongsPage, PlaylistPage } from "./pages/playlist/CollectionPage";
 import { PlaylistsPage } from "./pages/playlists/PlaylistsPage";
+import { SettingsPage } from "./pages/settings/SettingsPage";
 import { SongsPage } from "./pages/songs/SongsPage";
 import { listenForDownloads } from "./online/download-store";
+import { resumeSpotifyImport } from "./spotify/import-store";
 import { PlaybackControllerDesktop } from "./playback-controller";
 import { PlaybackProvider } from "./playback-context";
 import { useNavigationStore } from "./stores/ui-store";
@@ -32,6 +35,10 @@ function MainView() {
             return <LikedSongsPage />;
         case "player":
             return <PlayerPage />;
+        case "downloads":
+            return <DownloadsPage />;
+        case "settings":
+            return <SettingsPage />;
     }
 }
 
@@ -58,6 +65,8 @@ function App() {
 
     // Downloads outlive the search page, so listen app-wide.
     useEffect(() => listenForDownloads(), []);
+    // Picks up a Spotify import that was interrupted by closing the app.
+    useEffect(() => resumeSpotifyImport(), []);
 
     return (
         <>

@@ -11,6 +11,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 # 0.21+ is required for m4a: 0.20's Decoder never reports the file length,
 # which symphonia's MP4 reader needs, and it panics on every m4a.
 # `mp4` = AAC in MP4 (downloads are saved this way); ALAC/AIFF cover the rest
@@ -35,10 +36,13 @@ blake3 = "1"
 rayon = "1"
 
 # Online search + downloads (src/online/)
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "http2"] }
-tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "query", "form", "http2"] }
+tokio = { version = "1", features = ["process", "io-util", "sync", "time", "macros", "fs", "net"] }
 sha2 = "0.10"
 unicode-normalization = "0.1"
+
+# Spotify import (src/spotify/)
+base64 = "0.22"
 
 # Optimize dependencies (audio decoders, tag parsers) even in dev builds;
 # unoptimized symphonia can stutter. Our own crate still compiles fast.

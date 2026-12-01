@@ -19,6 +19,11 @@ export interface UserSettings {
     // playlist may hold the same track twice); null in older settings.
     mainQueueIndex: number | null;
     playingFromPriority: boolean;
+    // Whether the main queue is shuffled. The shuffled order itself lives in
+    // the queue snapshot.
+    shuffle: boolean;
+    // The Client ID of the user's own Spotify developer app (for imports).
+    spotifyClientId: string | null;
 }
 
 const DEFAULTS: UserSettings = {
@@ -30,6 +35,8 @@ const DEFAULTS: UserSettings = {
     mainTrackUri: null,
     mainQueueIndex: null,
     playingFromPriority: false,
+    shuffle: false,
+    spotifyClientId: null,
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -55,7 +62,10 @@ function isUserSettings(value: unknown): value is UserSettings {
         (settings.mainQueueIndex === null ||
             (typeof settings.mainQueueIndex === 'number' &&
                 Number.isInteger(settings.mainQueueIndex))) &&
-        typeof settings.playingFromPriority === 'boolean'
+        typeof settings.playingFromPriority === 'boolean' &&
+        typeof settings.shuffle === 'boolean' &&
+        (settings.spotifyClientId === null ||
+            typeof settings.spotifyClientId === 'string')
     );
 }
 
@@ -131,7 +141,13 @@ export function mergeSettings(partial: Partial<UserSettings>): void {
  */
 export interface QueueSnapshot {
     source: PlaybackSource | null;
+    /** The main queue in its original (unshuffled) order. */
     trackIds: string[];
+    /**
+     * The shuffled play order as indices into `trackIds`, or null/absent when
+     * not shuffled (absent in snapshots saved before shuffle existed).
+     */
+    shuffleOrder?: number[] | null;
 }
 
 const SOURCE_KINDS = new Set(['library', 'search', 'playlist', 'liked']);
@@ -157,7 +173,11 @@ function isQueueSnapshot(value: unknown): value is QueueSnapshot {
     return (
         (snapshot.source === null || isPlaybackSource(snapshot.source)) &&
         Array.isArray(snapshot.trackIds) &&
-        snapshot.trackIds.every(id => typeof id === 'string')
+        snapshot.trackIds.every(id => typeof id === 'string') &&
+        (snapshot.shuffleOrder === undefined ||
+            snapshot.shuffleOrder === null ||
+            (Array.isArray(snapshot.shuffleOrder) &&
+                snapshot.shuffleOrder.every(i => Number.isInteger(i))))
     );
 }
 

@@ -1,0 +1,236 @@
+/* ---------- Settings cards ---------- */
+
+.settings-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: 760px;
+    padding: 18px 20px;
+    border: 1px solid #1f1f1f;
+    border-radius: 10px;
+    background: #0d0d0d;
+}
+
+.settings-card__title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 650;
+}
+
+.settings-card__text {
+    margin: 0;
+    color: #bbb;
+    font-size: 13.5px;
+    line-height: 1.5;
+}
+
+.settings-card__text--muted {
+    color: #888;
+    font-size: 12.5px;
+}
+
+.settings-callout {
+    padding: 10px 12px;
+    border-left: 3px solid #d10000;
+    border-radius: 6px;
+    background: #1a0b0b;
+    color: #ddd;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.settings-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.settings-row__value {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #ccc;
+    font-size: 13px;
+}
+
+.settings-row__input {
+    flex: 1;
+    min-width: 240px;
+    font-family: ui-monospace, monospace;
+}
+
+.settings-row__status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #aaa;
+    font-size: 13px;
+}
+
+/* ---------- Setup steps ---------- */
+
+.settings-steps {
+    padding: 10px 14px;
+    border: 1px solid #222;
+    border-radius: 8px;
+    background: #111;
+    font-size: 13.5px;
+}
+
+.settings-steps summary {
+    color: #eee;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.settings-steps ol {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 12px 0;
+    padding-left: 22px;
+    color: #ccc;
+    line-height: 1.5;
+}
+
+.settings-copy {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.settings-copy code {
+    padding: 5px 8px;
+    border-radius: 5px;
+    background: #1c1c1c;
+    color: #fff;
+    font-size: 12.5px;
+    user-select: all;
+}
+
+.settings-copy .button {
+    padding: 4px 12px;
+}
+
+.link-button {
+    padding: 0;
+    border: none;
+    background: none;
+    color: #ff5a5a;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+/* ---------- Spotify playlist picker ---------- */
+
+.spotify-import {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.spotify-import__toolbar,
+.spotify-import__footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.spotify-import__footer {
+    justify-content: flex-end;
+}
+
+.spotify-import__check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #ccc;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.spotify-import__list {
+    max-height: 380px;
+    margin: 0;
+    padding: 4px;
+    overflow-y: auto;
+    border: 1px solid #1f1f1f;
+    border-radius: 8px;
+    list-style: none;
+    scrollbar-width: thin;
+    scrollbar-color: #2a2a2a transparent;
+}
+
+.spotify-import__row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.spotify-import__row:hover {
+    background: #161616;
+}
+
+.spotify-import__row--disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.spotify-import__row input,
+.spotify-import__check input {
+    accent-color: #d10000;
+}
+
+.spotify-import__cover {
+    flex-shrink: 0;
+    border-radius: 4px;
+}
+
+.spotify-import__liked {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 4px;
+    background: linear-gradient(135deg, #5a0000, #d10000);
+}
+
+.spotify-import__liked svg {
+    width: 18px;
+    height: 18px;
+    fill: #fff;
+}
+
+.spotify-import__text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.spotify-import__name,
+.spotify-import__meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.spotify-import__name {
+    color: #eee;
+    font-size: 14px;
+}
+
+.spotify-import__meta {
+    color: #888;
+    font-size: 12.5px;
+}

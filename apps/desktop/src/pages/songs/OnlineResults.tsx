@@ -295,7 +295,7 @@ function RowAction({
 const RING_RADIUS = 7;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-function ProgressRing({ value }: { value: number }) {
+export function ProgressRing({ value }: { value: number }) {
     return (
         <svg className="progress-ring" viewBox="0 0 18 18" aria-hidden="true">
             <circle className="progress-ring__track" cx="9" cy="9" r={RING_RADIUS} />

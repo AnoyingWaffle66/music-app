@@ -7,6 +7,7 @@ import {
     PreviousIcon,
     QueueIcon,
     RepeatIcon,
+    ShuffleIcon,
 } from "../icons/icons";
 import { LikeButton } from "../like-button/LikeButton";
 import { VolumeControl } from "./VolumeControl";
@@ -20,6 +21,7 @@ export interface PlayerActions {
     previous: () => void;
     next: () => void;
     toggleLooping: () => void;
+    toggleShuffle: () => void;
     setVolume: (volume: number) => void;
 }
 
@@ -27,6 +29,7 @@ interface PlayerControlsProps {
     state: PlaybackState;
     volume: number;
     looping: boolean;
+    shuffle: boolean;
     hasTracks: boolean;
     currentTrackId: string | undefined;
     queueVisible: boolean;
@@ -38,6 +41,7 @@ export const PlayerControls = memo(function PlayerControls({
     state,
     volume,
     looping,
+    shuffle,
     hasTracks,
     currentTrackId,
     queueVisible,
@@ -76,6 +80,15 @@ export const PlayerControls = memo(function PlayerControls({
                     disabled={!hasTracks}
                 >
                     <NextIcon />
+                </IconButton>
+
+                <IconButton
+                    label="Toggle shuffle"
+                    className="shuffle-button"
+                    active={shuffle}
+                    onClick={actions.toggleShuffle}
+                >
+                    <ShuffleIcon />
                 </IconButton>
 
                 <IconButton

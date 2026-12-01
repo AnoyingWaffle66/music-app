@@ -64,6 +64,12 @@ export function usePlayerActions(controller: PlaybackControllerDesktop) {
             next: () => void controller.next(),
             toggleLooping: () =>
                 controller.setLooping(!controller.getSnapshot().looping),
+            toggleShuffle: () => {
+                const shuffle = !controller.getSnapshot().shuffle;
+
+                controller.setShuffle(shuffle);
+                mergeSettings({ shuffle });
+            },
             setVolume: volume => {
                 void controller.setVolume(volume);
                 mergeSettings({ volume });

@@ -9,7 +9,17 @@ import {
     getPlaylistMenuItems,
 } from "../../playlist-actions";
 import { ContextMenu, useMenuAnchor, type ContextMenuItem } from "../context-menu/ContextMenu";
-import { DiscIcon, HeartFilledIcon, LibraryIcon, MusicNoteIcon, PlusIcon } from "../icons/icons";
+import {
+    DiscIcon,
+    DownloadIcon,
+    HeartFilledIcon,
+    LibraryIcon,
+    MusicNoteIcon,
+    PlusIcon,
+    SettingsIcon,
+} from "../icons/icons";
+import { useDownloadStore } from "../../online/download-store";
+import { useImportStore } from "../../spotify/import-store";
 import "./Sidebar.css";
 
 function isActive(current: Page, target: Page): boolean {
@@ -24,11 +34,13 @@ interface NavItemProps {
     page: Page;
     icon?: ReactNode;
     label: string;
+    /** Small count shown at the end, e.g. active downloads. */
+    badge?: number;
     /** Enables a right-click menu. */
     getContextMenuItems?: () => ContextMenuItem[];
 }
 
-function NavItem({ page, icon, label, getContextMenuItems }: NavItemProps) {
+function NavItem({ page, icon, label, badge, getContextMenuItems }: NavItemProps) {
     const current = useNavigationStore(state => state.page);
     const navigate = useNavigationStore(state => state.navigate);
     const active = isActive(current, page);
@@ -49,6 +61,11 @@ function NavItem({ page, icon, label, getContextMenuItems }: NavItemProps) {
             >
                 {icon}
                 <span className="sidebar__label">{label}</span>
+                {badge !== undefined && badge > 0 && (
+                    <span className="sidebar__badge" aria-label={`${badge} active`}>
+                        {badge > 99 ? "99+" : badge}
+                    </span>
+                )}
             </button>
 
             {menu.anchor && getContextMenuItems && (
@@ -60,6 +77,22 @@ function NavItem({ page, icon, label, getContextMenuItems }: NavItemProps) {
             )}
         </>
     );
+}
+
+/** Downloads running or waiting, plus import songs still to be matched. */
+function useActiveDownloadCount(): number {
+    const jobs = useDownloadStore(state => state.jobs);
+    const items = useImportStore(state => state.items);
+
+    let count = Object.keys(jobs).length;
+
+    for (const item of Object.values(items)) {
+        if (item.status === "pending" || item.status === "matching" || item.status === "unmatched" || item.status === "cancelled") {
+            count++;
+        }
+    }
+
+    return count;
 }
 
 export function Sidebar() {
@@ -121,6 +154,16 @@ export function Sidebar() {
                         onClose={sectionMenu.close}
                     />
                 )}
+            </div>
+
+            <div className="sidebar__section sidebar__section--bottom">
+                <NavItem
+                    page={{ name: "downloads" }}
+                    icon={<DownloadIcon />}
+                    label="Downloads"
+                    badge={useActiveDownloadCount()}
+                />
+                <NavItem page={{ name: "settings" }} icon={<SettingsIcon />} label="Settings" />
             </div>
         </nav>
     );

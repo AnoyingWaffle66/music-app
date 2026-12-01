@@ -60,6 +60,16 @@ export const RepeatIcon = ({ className }: IconProps) => (
     </svg>
 );
 
+export const ShuffleIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M17 3l4 4-4 4" />
+        <path d="M3 17h3.5a4 4 0 0 0 3.3-1.7l4.4-6.6A4 4 0 0 1 17.5 7H21" />
+        <path d="M17 13l4 4-4 4" />
+        <path d="M3 7h3.5a4 4 0 0 1 3.3 1.7l.7 1" />
+        <path d="M13.5 14.3l.7 1A4 4 0 0 0 17.5 17H21" />
+    </svg>
+);
+
 export const VolumeIcon = ({ className }: IconProps) => (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
         <path d="M11 5L6 9H3v6h3l5 4z" />
@@ -163,6 +173,13 @@ export const LibraryIcon = ({ className }: IconProps) => (
         <path d="M4 4v16" />
         <path d="M9 4v16" />
         <path d="M14 4.5l5.5 15" />
+    </svg>
+);
+
+export const SettingsIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
 );
 

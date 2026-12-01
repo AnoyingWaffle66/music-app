@@ -272,4 +272,18 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
             return document.likedTracks.map(like => ({ ...like }));
         });
     }
+
+    likeTracks(likes: LikedTrack[]): Promise<LikedTrack[]> {
+        return this.mutate(document => {
+            const liked = new Set(document.likedTracks.map(l => l.trackId));
+
+            for (const like of likes) {
+                if (liked.has(like.trackId)) continue;
+                liked.add(like.trackId);
+                document.likedTracks.push({ ...like });
+            }
+
+            return document.likedTracks.map(like => ({ ...like }));
+        });
+    }
 }

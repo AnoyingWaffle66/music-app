@@ -7,7 +7,9 @@ export type Page =
     | { name: "playlists" }
     | { name: "playlist"; playlistId: string }
     | { name: "liked" }
-    | { name: "player" };
+    | { name: "player" }
+    | { name: "downloads" }
+    | { name: "settings" };
 
 interface NavigationState {
     page: Page;

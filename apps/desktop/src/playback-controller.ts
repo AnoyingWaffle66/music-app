@@ -16,6 +16,7 @@ export interface PlaybackSnapshot {
     volume: number;
     status: string;
     looping: boolean;
+    shuffle: boolean;
     // Mirrors PlaybackQueue.getVersion() so React re-renders on queue changes
     // that don't otherwise touch playback state (e.g. "Add to queue").
     queueVersion: number;
@@ -46,6 +47,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
         volume: 0.05,
         status: "Fine",
         looping: true,
+        shuffle: false,
         queueVersion: 0
     };
 
@@ -285,6 +287,15 @@ export class PlaybackControllerDesktop implements PlaybackController {
 
         this.updateSnapshot({
             looping
+        });
+    }
+
+    /** Shuffles or unshuffles the main queue; the priority queue is untouched. */
+    setShuffle(shuffle: boolean): void {
+        this.queue.setShuffle(shuffle);
+
+        this.updateSnapshot({
+            shuffle
         });
     }
 

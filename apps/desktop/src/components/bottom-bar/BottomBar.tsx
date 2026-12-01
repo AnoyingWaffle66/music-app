@@ -7,7 +7,13 @@ import { getNowPlayingMenuItems } from "../../track-actions";
 import { ContextMenu, useMenuAnchor } from "../context-menu/ContextMenu";
 import { CoverArt } from "../cover-art/CoverArt";
 import { IconButton } from "../icon-button/IconButton";
-import { NextIcon, PreviousIcon, QueueIcon, RepeatIcon } from "../icons/icons";
+import {
+    NextIcon,
+    PreviousIcon,
+    QueueIcon,
+    RepeatIcon,
+    ShuffleIcon,
+} from "../icons/icons";
 import { LikeButton } from "../like-button/LikeButton";
 import { PlaybackButton } from "../playback-button/PlaybackButton";
 import { LivePlaybackProgress } from "../playback-progress/LivePlaybackProgress";
@@ -18,6 +24,7 @@ const selectBarState = (snapshot: PlaybackSnapshot) => ({
     state: snapshot.state,
     volume: snapshot.volume,
     looping: snapshot.looping,
+    shuffle: snapshot.shuffle,
     queueVersion: snapshot.queueVersion,
 });
 
@@ -113,8 +120,15 @@ export function BottomBar() {
                         <NextIcon />
                     </IconButton>
 
-                    {/* Balances the repeat button so play stays centered. */}
-                    <span className="bottom-bar__spacer" />
+                    {/* Mirrors the repeat button so play stays centered. */}
+                    <IconButton
+                        label="Toggle shuffle"
+                        className="shuffle-button"
+                        active={playback.shuffle}
+                        onClick={actions.player.toggleShuffle}
+                    >
+                        <ShuffleIcon />
+                    </IconButton>
                 </div>
 
                 <LivePlaybackProgress controller={controller} compact />

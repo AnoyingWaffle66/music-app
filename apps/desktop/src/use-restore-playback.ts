@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Track } from "@music/shared-types";
+import type { PlaybackSource, Track } from "@music/shared-types";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
 import { resolveTracks, useLibraryStore } from "./stores/library-store";
@@ -8,21 +8,50 @@ import { ALL_SONGS_SOURCE } from "./playback-sources";
 
 
 /**
- * Rebuilds the main queue. Uses the saved snapshot when there is one; settings
- * from before playlists existed have none, and back then the whole library was
- * the queue, so fall back to that.
+ * Rebuilds the main queue in its original order, plus the saved shuffle order
+ * when there is one. Uses the saved snapshot when there is one; settings from
+ * before playlists existed have none, and back then the whole library was the
+ * queue, so fall back to that.
  */
-function restoreMainQueue(library: Track[], byId: Map<string, Track>) {
+function restoreMainQueue(
+    library: Track[],
+    byId: Map<string, Track>
+): { tracks: Track[]; source: PlaybackSource | null; shuffleOrder: number[] | null } {
     const snapshot = loadQueueSnapshot();
 
-    if (snapshot) {
+    if (!snapshot) {
+        return { tracks: library, source: ALL_SONGS_SOURCE, shuffleOrder: null };
+    }
+
+    if (!snapshot.shuffleOrder) {
         return {
             tracks: resolveTracks(snapshot.trackIds, byId),
             source: snapshot.source,
+            shuffleOrder: null,
         };
     }
 
-    return { tracks: library, source: ALL_SONGS_SOURCE };
+    // Tracks removed from the library since are dropped, which shifts the
+    // indices after them; remap the shuffle order to match.
+    const tracks: Track[] = [];
+    const newIndex = new Map<number, number>();
+
+    snapshot.trackIds.forEach((id, oldIndex) => {
+        const track = byId.get(id);
+
+        if (track) {
+            newIndex.set(oldIndex, tracks.length);
+            tracks.push(track);
+        }
+    });
+
+    const shuffleOrder = snapshot.shuffleOrder.flatMap(i => newIndex.get(i) ?? []);
+
+    return {
+        tracks,
+        source: snapshot.source,
+        shuffleOrder,
+    };
 }
 
 /**
@@ -62,6 +91,10 @@ export async function restorePlayback(
     // Independent of the music folder, so start it right away.
     const collections = loadCollections();
 
+    // Sets the flag even when there's no queue to restore, so the next
+    // source played is shuffled.
+    controller.setShuffle(settings.shuffle);
+
     try {
         await controller.setVolume(settings.volume);
     } catch (error) {
@@ -73,7 +106,7 @@ export async function restorePlayback(
             const library = await useLibraryStore.getState().scan(settings.musicFolder);
             const byUri = new Map(library.map(track => [track.uri, track]));
             const { byId } = useLibraryStore.getState();
-            const { tracks, source } = restoreMainQueue(library, byId);
+            const { tracks, source, shuffleOrder } = restoreMainQueue(library, byId);
 
             // Priority tracks no longer in the library are dropped.
             const priorityTracks = settings.priorityQueueUris.flatMap(
@@ -85,7 +118,19 @@ export async function restorePlayback(
                     ? byUri.get(settings.currentTrackUri) ?? null
                     : null;
 
-            const mainIndex = findMainIndex(tracks, settings);
+            // The saved main index points into the order the queue was
+            // playing in, which is the shuffled order when one was saved.
+            const playingOrder = shuffleOrder
+                ? shuffleOrder.map(i => tracks[i])
+                : tracks;
+            let mainIndex = findMainIndex(playingOrder, settings);
+
+            // A shuffled order was saved but shuffle is now off: resume from
+            // the same track in the original order.
+            if (shuffleOrder && !settings.shuffle && mainIndex >= 0) {
+                mainIndex = shuffleOrder[mainIndex];
+            }
+
             const hasSavedPosition = mainIndex >= 0 || priorityCurrent;
 
             controller.queue.restore(
@@ -93,7 +138,9 @@ export async function restorePlayback(
                 Math.max(mainIndex, 0),
                 tracks.length > 0 ? source : null,
                 priorityTracks,
-                priorityCurrent
+                priorityCurrent,
+                settings.shuffle,
+                shuffleOrder
             );
 
             if (hasSavedPosition) {

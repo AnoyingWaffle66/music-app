@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
-import type { DownloadState, DownloadUpdate, OnlineTrack, VideoCandidate } from "@music/shared-types";
+import type { DownloadState, DownloadUpdate, OnlineTrack, Track, VideoCandidate } from "@music/shared-types";
 import { useLibraryStore } from "../stores/library-store";
 import { DOWNLOAD_EVENT, cancelDownload, describeOnlineError, startDownload } from "./online-api";
 
@@ -8,6 +8,8 @@ import { DOWNLOAD_EVENT, cancelDownload, describeOnlineError, startDownload } fr
 export type ActiveDownloadState = Exclude<DownloadState["state"], "done" | "cancelled">;
 
 export interface DownloadJob {
+    /** What's being downloaded, so the Downloads page can show and retry it. */
+    track: OnlineTrack;
     /** null until the backend has assigned one. */
     jobId: string | null;
     state: ActiveDownloadState;
@@ -57,6 +59,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             set(state => ({
                 jobs: withJob(state.jobs, track.recordingId, {
                     ...idleFields,
+                    track,
                     jobId: null,
                     state: "failed",
                     error: "Choose a music folder first.",
@@ -67,7 +70,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
         // Show "Queued" right away; the backend's events take over from here.
         set(state => ({
-            jobs: withJob(state.jobs, track.recordingId, { ...idleFields, jobId: null, state: "queued" }),
+            jobs: withJob(state.jobs, track.recordingId, { ...idleFields, track, jobId: null, state: "queued" }),
         }));
 
         try {
@@ -82,6 +85,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
             set(state => ({
                 jobs: withJob(state.jobs, track.recordingId, {
                     ...idleFields,
+                    track,
                     jobId: null,
                     state: "failed",
                     error: describeOnlineError(error),
@@ -105,24 +109,44 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
     },
 }));
 
+type DoneListener = (recordingId: string, track: Track) => void;
+
+const doneListeners = new Set<DoneListener>();
+
+/** Called with each finished download's library track. Returns the unsubscribe function. */
+export function onDownloadDone(listener: DoneListener): () => void {
+    doneListeners.add(listener);
+    return () => doneListeners.delete(listener);
+}
+
 function applyUpdate(update: DownloadUpdate): void {
     const { recordingId, jobId } = update;
+    const existing = useDownloadStore.getState().jobs[recordingId];
 
     switch (update.state) {
         case "done":
             useLibraryStore.getState().addTracks([update.track]);
+            // Before the job disappears, so watchers of `jobs` can tell a
+            // finished download from a dismissed one.
+            for (const listener of doneListeners) listener(recordingId, update.track);
             useDownloadStore.setState(state => ({ jobs: withJob(state.jobs, recordingId, null) }));
             return;
 
         case "cancelled":
             useDownloadStore.setState(state => ({ jobs: withJob(state.jobs, recordingId, null) }));
             return;
+    }
 
+    // Every job is created by `start`, which records the track first.
+    if (!existing) return;
+
+    const base = { ...idleFields, track: existing.track, jobId };
+
+    switch (update.state) {
         case "failed":
             useDownloadStore.setState(state => ({
                 jobs: withJob(state.jobs, recordingId, {
-                    ...idleFields,
-                    jobId,
+                    ...base,
                     state: "failed",
                     error: describeOnlineError(update.error),
                 }),
@@ -132,8 +156,7 @@ function applyUpdate(update: DownloadUpdate): void {
         case "needsChoice":
             useDownloadStore.setState(state => ({
                 jobs: withJob(state.jobs, recordingId, {
-                    ...idleFields,
-                    jobId,
+                    ...base,
                     state: "needsChoice",
                     candidates: update.candidates,
                 }),
@@ -143,8 +166,7 @@ function applyUpdate(update: DownloadUpdate): void {
         default:
             useDownloadStore.setState(state => ({
                 jobs: withJob(state.jobs, recordingId, {
-                    ...idleFields,
-                    jobId,
+                    ...base,
                     state: update.state,
                     progress: update.state === "downloading" ? update.progress : null,
                 }),

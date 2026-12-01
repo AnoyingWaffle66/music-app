@@ -1,4 +1,19 @@
 ﻿import type { PlaybackSource, Track } from "@music/shared-types";
+import { shuffle } from "@music/shuffle";
+
+/** True when `order` holds each index in `0..length-1` exactly once. */
+function isPermutation(order: number[] | null, length: number): order is number[] {
+    if (!order || order.length !== length) return false;
+
+    const seen = new Array<boolean>(length).fill(false);
+
+    for (const i of order) {
+        if (!Number.isInteger(i) || i < 0 || i >= length || seen[i]) return false;
+        seen[i] = true;
+    }
+
+    return true;
+}
 
 /**
  * A track the user explicitly queued. The same track may be queued multiple
@@ -20,12 +35,24 @@ export interface QueueEntry {
  * While a priority track is playing it lives in `priorityCurrent` and
  * `currentIndex` stays on the main track that played before it, so the main
  * queue resumes from `currentIndex + 1` once the priority queue drains.
+ *
+ * Shuffle only reorders the main queue; the priority queue keeps its order
+ * and still plays first. While shuffled, `tracks` holds the shuffled order and
+ * `originalTracks` the order it came in, so shuffle can be turned off again.
  */
 export class PlaybackQueue {
     private tracks: Track[] = [];
     private source: PlaybackSource | null = null;
     private currentIndex = -1;
     private looping = true;
+
+    // The user's shuffle setting. Stays on while the queue is empty so the
+    // next source played is shuffled too.
+    private shuffleEnabled = false;
+    // Set only while `tracks` is shuffled: the unshuffled main queue, and for
+    // each shuffled position the index of its track in `originalTracks`.
+    private originalTracks: Track[] | null = null;
+    private shuffleOrder: number[] | null = null;
 
     private priority: QueueEntry[] = [];
     private priorityCurrent: QueueEntry | null = null;
@@ -59,29 +86,127 @@ export class PlaybackQueue {
                 ? Math.min(Math.max(startIndex, 0), tracks.length - 1)
                 : -1;
         this.priorityCurrent = null;
+        this.clearShuffle();
+
+        // The selected track plays first; everything after it is shuffled.
+        if (this.shuffleEnabled) this.applyShuffle();
+
         this.changed();
     }
 
     /**
-     * Restores a previously persisted state. `mainIndex` is clamped into
-     * range; `current`, when given, becomes the playing priority track.
+     * Restores a previously persisted state. `tracks` is the main queue in its
+     * original (unshuffled) order and `shuffleOrder` the saved shuffled order,
+     * as returned by {@link getShuffleOrder}. `mainIndex` indexes the playing
+     * order (shuffled when shuffle is on) and is clamped into range;
+     * `current`, when given, becomes the playing priority track.
      */
     restore(
         tracks: Track[],
         mainIndex: number,
         source: PlaybackSource | null,
         priorityTracks: Track[],
-        current: Track | null
+        current: Track | null,
+        shuffleEnabled = false,
+        shuffleOrder: number[] | null = null
     ) {
-        this.tracks = tracks;
         this.source = source;
+        this.shuffleEnabled = shuffleEnabled;
+        this.clearShuffle();
+
+        if (shuffleEnabled && isPermutation(shuffleOrder, tracks.length)) {
+            this.originalTracks = tracks;
+            this.shuffleOrder = shuffleOrder;
+            this.tracks = shuffleOrder.map(i => tracks[i]);
+        } else {
+            this.tracks = tracks;
+        }
+
         this.currentIndex =
-            tracks.length > 0
-                ? Math.min(Math.max(mainIndex, 0), tracks.length - 1)
+            this.tracks.length > 0
+                ? Math.min(Math.max(mainIndex, 0), this.tracks.length - 1)
                 : -1;
+
+        // Shuffle is on but no usable order was saved: shuffle afresh around
+        // the current track.
+        if (shuffleEnabled && !this.shuffleOrder) this.applyShuffle();
+
         this.priority = priorityTracks.map(track => this.createEntry(track));
         this.priorityCurrent = current ? this.createEntry(current) : null;
         this.changed();
+    }
+
+    /**
+     * Turns shuffle on or off. Turning it on keeps the current main track in
+     * place and shuffles every other main-queue track after it; turning it off
+     * restores the original order, continuing from the same track. The
+     * priority queue is never touched.
+     */
+    setShuffle(enabled: boolean, random: () => number = Math.random) {
+        if (enabled === this.shuffleEnabled) return;
+
+        this.shuffleEnabled = enabled;
+
+        if (enabled) {
+            this.applyShuffle(random);
+        } else if (this.originalTracks && this.shuffleOrder) {
+            if (this.currentIndex >= 0) {
+                this.currentIndex = this.shuffleOrder[this.currentIndex];
+            }
+
+            this.tracks = this.originalTracks;
+            this.clearShuffle();
+        }
+
+        this.changed();
+    }
+
+    isShuffled(): boolean {
+        return this.shuffleEnabled;
+    }
+
+    /**
+     * For each position in the playing order, the index of its track in
+     * {@link getOriginalTracks}. Null when the queue isn't shuffled.
+     */
+    getShuffleOrder(): number[] | null {
+        return this.shuffleOrder;
+    }
+
+    /** The main queue in the order it was played from, ignoring shuffle. */
+    getOriginalTracks(): Track[] {
+        return this.originalTracks ?? this.tracks;
+    }
+
+    private clearShuffle() {
+        this.originalTracks = null;
+        this.shuffleOrder = null;
+    }
+
+    /**
+     * Shuffles the main queue by index, so every track stays in it (including
+     * duplicates). The current track moves to the front so it keeps playing
+     * and the rest follow in random order.
+     */
+    private applyShuffle(random: () => number = Math.random) {
+        const original = this.tracks;
+
+        if (original.length === 0) return;
+
+        const current = this.currentIndex;
+        const others: number[] = [];
+
+        for (let i = 0; i < original.length; i++) {
+            if (i !== current) others.push(i);
+        }
+
+        const order = current >= 0 ? [current, ...shuffle(others, random)] : shuffle(others, random);
+
+        this.originalTracks = original;
+        this.shuffleOrder = order;
+        this.tracks = order.map(i => original[i]);
+
+        if (current >= 0) this.currentIndex = 0;
     }
 
     /** Where the main queue came from, or null when it is empty. */

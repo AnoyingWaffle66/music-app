@@ -84,15 +84,17 @@ export function usePersistPlayback(
             playingFromPriority: queue.isPlayingFromPriority(),
         });
 
-        // The main queue only gets a new array when a new source is played,
-        // so this (potentially large) write is skipped on track changes.
+        // The main queue only gets a new array when a new source is played or
+        // shuffle is toggled, so this (potentially large) write is skipped on
+        // track changes.
         const tracks = queue.getTracks();
 
         if (tracks !== savedMainTracks.current) {
             savedMainTracks.current = tracks;
             saveQueueSnapshot({
                 source: queue.getSource(),
-                trackIds: tracks.map(track => track.id),
+                trackIds: queue.getOriginalTracks().map(track => track.id),
+                shuffleOrder: queue.getShuffleOrder(),
             });
         }
     }, [controller, queueVersion, enabled]);

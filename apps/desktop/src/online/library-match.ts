@@ -13,18 +13,41 @@ import type { OnlineTrack, Track } from "@music/shared-types";
  *    only the explicit one is.
  */
 export function findInLibrary(online: OnlineTrack, tracks: Track[]): Track | null {
+    return findMatchInLibrary(
+        {
+            recordingId: online.recordingId,
+            isrc: online.isrc,
+            title: online.title,
+            artist: online.artists[0]?.name ?? online.artistCredit,
+            lengthMs: online.lengthMs,
+        },
+        tracks
+    );
+}
+
+/** What's known about a song from any source (MusicBrainz, Spotify). */
+export interface MatchInput {
+    recordingId: string | null;
+    isrc: string | null;
+    title: string;
+    /** The primary artist. */
+    artist: string;
+    lengthMs: number | null;
+}
+
+export function findMatchInLibrary(input: MatchInput, tracks: Track[]): Track | null {
     const index = matchIndex(tracks);
 
     const exact =
-        index.byRecordingId.get(online.recordingId) ??
-        (online.isrc ? index.byIsrc.get(online.isrc.toUpperCase()) : undefined);
+        (input.recordingId ? index.byRecordingId.get(input.recordingId) : undefined) ??
+        (input.isrc ? index.byIsrc.get(input.isrc.toUpperCase()) : undefined);
 
     if (exact) return exact;
 
-    const artist = normalize(online.artists[0]?.name ?? online.artistCredit);
-    const lengthSeconds = online.lengthMs !== null ? online.lengthMs / 1000 : null;
+    const artist = normalize(input.artist);
+    const lengthSeconds = input.lengthMs !== null ? input.lengthMs / 1000 : null;
 
-    const candidates = index.byTitle.get(titleKey(online.title)) ?? [];
+    const candidates = index.byTitle.get(titleKey(input.title)) ?? [];
 
     return (
         candidates.find(track => {

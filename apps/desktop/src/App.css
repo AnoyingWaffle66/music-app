@@ -189,11 +189,13 @@ textarea,
     cursor: not-allowed;
 }
 
-.repeat-button.active {
+.repeat-button.active,
+.shuffle-button.active {
     color: #ff3232;
 }
 
-.repeat-button.active:hover {
+.repeat-button.active:hover,
+.shuffle-button.active:hover {
     color: #be0000;
 }
 

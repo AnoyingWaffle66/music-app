@@ -169,6 +169,22 @@ pub async fn online_search(
     state.musicbrainz.search(&query).await
 }
 
+/// The MusicBrainz recording for a track known by title/artist/ISRC (used
+/// when importing from Spotify), or null when nothing matches confidently.
+#[tauri::command]
+pub async fn online_match(
+    title: String,
+    artist: String,
+    isrc: Option<String>,
+    length_ms: Option<u64>,
+    state: State<'_, Arc<OnlineState>>,
+) -> Result<Option<OnlineTrack>, OnlineError> {
+    state
+        .musicbrainz
+        .find_recording(&title, &artist, isrc.as_deref(), length_ms)
+        .await
+}
+
 /// What's installed, without installing anything.
 #[tauri::command]
 pub async fn downloader_status(state: State<'_, Arc<OnlineState>>) -> Result<ToolsStatus, OnlineError> {

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@music/shared-types": "workspace:^"
+    "@music/shared-types": "workspace:^",
+    "@music/shuffle": "workspace:^"
   }
 }
