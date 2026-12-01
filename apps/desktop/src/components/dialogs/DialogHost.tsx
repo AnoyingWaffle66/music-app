@@ -78,33 +78,42 @@ function ConfirmDialog({
 
 function PromptDialog({
     title,
+    message,
     initialValue,
     placeholder,
+    maxLength = 100,
+    isValid,
     confirmLabel,
     onDone,
 }: {
     title: string;
+    message?: string;
     initialValue: string;
     placeholder?: string;
+    maxLength?: number;
+    isValid?: (value: string) => boolean;
     confirmLabel: string;
     onDone: (value: string | null) => void;
 }) {
     const [value, setValue] = useState(initialValue);
     const trimmed = value.trim();
+    const valid = trimmed !== "" && (isValid?.(trimmed) ?? true);
 
     return (
         <Modal title={title} onClose={() => onDone(null)}>
             <form
                 onSubmit={event => {
                     event.preventDefault();
-                    if (trimmed) onDone(trimmed);
+                    if (valid) onDone(trimmed);
                 }}
             >
+                {message && <p className="modal__message">{message}</p>}
+
                 <input
                     className="text-input"
                     value={value}
                     placeholder={placeholder}
-                    maxLength={100}
+                    maxLength={maxLength}
                     onChange={event => setValue(event.target.value)}
                     onFocus={event => event.currentTarget.select()}
                 />
@@ -117,7 +126,7 @@ function PromptDialog({
                     >
                         Cancel
                     </button>
-                    <button type="submit" className="button button--primary" disabled={!trimmed}>
+                    <button type="submit" className="button button--primary" disabled={!valid}>
                         {confirmLabel}
                     </button>
                 </div>

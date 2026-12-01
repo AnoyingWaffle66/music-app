@@ -21,6 +21,8 @@ interface LibraryState {
      * keeping the title order.
      */
     addTracks: (tracks: Track[]) => void;
+    /** Removes tracks by id (e.g. a file replaced by one at a new path). */
+    removeTracks: (ids: string[]) => void;
     /** Asks for a folder, scans it and remembers it for next launch. */
     selectMusicFolder: () => Promise<void>;
 }
@@ -86,6 +88,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
         set(state => {
             const tracks = mergeTracks(state.tracks, added);
+            return { tracks, byId: new Map(tracks.map(track => [track.id, track])) };
+        });
+    },
+
+    removeTracks: ids => {
+        if (ids.length === 0) return;
+
+        const removed = new Set(ids);
+        addedDuringScan = addedDuringScan.filter(track => !removed.has(track.id));
+
+        set(state => {
+            const tracks = state.tracks.filter(track => !removed.has(track.id));
             return { tracks, byId: new Map(tracks.map(track => [track.id, track])) };
         });
     },

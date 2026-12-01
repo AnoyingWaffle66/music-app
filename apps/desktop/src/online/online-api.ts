@@ -4,6 +4,9 @@ import type { DownloaderStatus, OnlineError, OnlineTrack } from "@music/shared-t
 /** Matches `DOWNLOAD_EVENT` in src-tauri/src/online/mod.rs. */
 export const DOWNLOAD_EVENT = "download:update";
 
+// Loose check for instant feedback; the backend validates for real.
+export const YOUTUBE_LINK = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i;
+
 /** Ranked MusicBrainz results. Rejects with an `OnlineError`. */
 export function onlineSearch(query: string): Promise<OnlineTrack[]> {
     return invoke<OnlineTrack[]>("online_search", { query });

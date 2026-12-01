@@ -56,6 +56,9 @@ export class PlaybackControllerDesktop implements PlaybackController {
     private progressInterval: ReturnType<typeof setInterval> | null = null;
     private requestInProgress = false;
     private changingPosition = false;
+    // Set while the current track's file is being replaced; the player has
+    // released it, so status polls would report errors or a false "finished".
+    private replacingFile = false;
 
     subscribe = (listener: () => void) => {
         this.listeners.add(listener);
@@ -247,7 +250,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
     }
 
     private async updateProgress() {
-        if (this.requestInProgress || this.changingPosition) return;
+        if (this.requestInProgress || this.changingPosition || this.replacingFile) return;
 
         this.requestInProgress = true;
 
@@ -255,7 +258,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
             const { position, finished } =
                 await invoke<PlaybackStatus>("get_playback_status");
 
-            if (this.changingPosition) return;
+            if (this.changingPosition || this.replacingFile) return;
 
             if (finished) {
                 await this.next();
@@ -271,6 +274,101 @@ export class PlaybackControllerDesktop implements PlaybackController {
             this.setError(error);
         } finally {
             this.requestInProgress = false;
+        }
+    }
+
+    /**
+     * Runs `operation`, which rewrites or replaces the file of the track
+     * `trackId` and resolves to the re-read track. If that track is the one
+     * loaded in the player, the player first lets go of the file, and
+     * afterwards the new file is loaded at the same position (clamped to its
+     * new length) and in the same play/pause state. If the operation fails,
+     * the old file is reloaded instead. Every queued copy of the track is
+     * updated either way.
+     */
+    async replaceTrackFile<T extends { track: Track }>(
+        trackId: string,
+        operation: () => Promise<T>
+    ): Promise<T> {
+        const current = this.queue.getCurrentTrack();
+        const { state, position } = this.snapshot;
+
+        if (current?.id !== trackId || state === PlaybackState.STOPPED || this.replacingFile) {
+            const result = await operation();
+
+            this.queue.replaceTrack(trackId, result.track);
+            this.updateSnapshot({});
+
+            return result;
+        }
+
+        const wasPlaying = state === PlaybackState.PLAYING;
+
+        this.replacingFile = true;
+        this.stopProgressPolling();
+
+        try {
+            await invoke("release_file");
+
+            let result: T | undefined;
+            let failure: unknown;
+
+            try {
+                result = await operation();
+                this.queue.replaceTrack(trackId, result.track);
+            } catch (error) {
+                failure = error;
+            }
+
+            // Reload unless the user moved on to another song meanwhile.
+            const track = this.queue.getCurrentTrack();
+            const reloadId = result ? result.track.id : trackId;
+
+            if (track && track.id === reloadId) {
+                await this.reload(track, position, wasPlaying);
+            } else {
+                this.updateSnapshot({});
+            }
+
+            if (failure !== undefined || !result) throw failure;
+
+            return result;
+        } finally {
+            this.replacingFile = false;
+
+            if (this.playbackProgress.isPlaying) this.startProgressPolling();
+        }
+    }
+
+    /** Loads `track` at `position`, playing or paused. */
+    private async reload(track: Track, position: number, play: boolean): Promise<void> {
+        try {
+            const duration = resolveDuration(
+                await invoke<number | null>("load_file", { path: track.uri }),
+                track
+            );
+            const resumeAt = Math.max(0, Math.min(position, duration - 1));
+
+            if (resumeAt > 0) {
+                await invoke("seek_file", { location: resumeAt });
+            }
+
+            if (play) await invoke("resume_file");
+
+            this.playbackProgress.isPlaying = play;
+            this.playbackProgress.setDuration(duration);
+            this.playbackProgress.setPosition(resumeAt);
+
+            this.updateSnapshot({
+                state: play ? PlaybackState.PLAYING : PlaybackState.PAUSED,
+                position: resumeAt,
+                duration,
+                status: "Fine",
+            });
+        } catch (error) {
+            this.playbackProgress.isPlaying = false;
+            this.updateSnapshot({ state: PlaybackState.PAUSED });
+            this.setError(error);
         }
     }
 

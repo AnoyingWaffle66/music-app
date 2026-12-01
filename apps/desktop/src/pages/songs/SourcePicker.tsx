@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { OnlineTrack, VideoCandidate } from "@music/shared-types";
 import { Modal } from "../../components/dialogs/Modal";
 import { formatDuration } from "../../format";
+import { YOUTUBE_LINK } from "../../online/online-api";
 
 interface SourcePickerProps {
     track: OnlineTrack;
@@ -10,8 +11,6 @@ interface SourcePickerProps {
     onClose: () => void;
 }
 
-// Loose check for instant feedback; the backend validates for real.
-const YOUTUBE_LINK = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i;
 
 /**
  * Shown when no YouTube video matched confidently: lists what was found,

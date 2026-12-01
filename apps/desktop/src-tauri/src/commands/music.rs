@@ -56,7 +56,7 @@ fn get_metadata_string(
 
 /// Stable across rescans and restarts, so React keys and anything that refers
 /// to a track by id (e.g. future playlists) survive a rescan.
-fn track_id(uri: &str) -> String {
+pub(crate) fn track_id(uri: &str) -> String {
     blake3::hash(uri.as_bytes()).to_hex().as_str()[..32].to_string()
 }
 
@@ -307,7 +307,7 @@ fn artwork_extension(mime: &str) -> &'static str {
     }
 }
 
-fn extract_and_cache_artwork(
+pub(crate) fn extract_and_cache_artwork(
     path: PathBuf,
     cache_dir: PathBuf,
 ) -> Result<Option<String>, String> {

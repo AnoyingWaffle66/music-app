@@ -2,6 +2,7 @@ import type { Track } from "@music/shared-types";
 import type { ContextMenuItem } from "./components/context-menu/ContextMenu";
 import { setLiked, useCollectionsStore } from "./stores/collections-store";
 import { openAddToPlaylist } from "./stores/ui-store";
+import { coverMenuItems } from "./track-edit-actions";
 import type { LibraryActions } from "./use-player-actions";
 
 export function addToPlaylist(track: Track): void {
@@ -58,10 +59,11 @@ export function getTrackMenuItems(
         addToPlaylistItem(track),
         likeItem(track),
         ...goToItems(track),
+        ...coverMenuItems(track),
     ];
 }
 
 /** Menu for the currently playing song (bottom bar and Player page). */
 export function getNowPlayingMenuItems(track: Track): ContextMenuItem[] {
-    return [addToPlaylistItem(track), ...goToItems(track)];
+    return [addToPlaylistItem(track), ...goToItems(track), ...coverMenuItems(track)];
 }

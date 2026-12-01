@@ -278,7 +278,7 @@ pub async fn run_pipeline(
 
 /// Downloads the best m4a/AAC stream (YouTube format 140/139). There's no
 /// fallback to Opus/WebM because the player can't decode Opus.
-async fn download_audio(
+pub(super) async fn download_audio(
     tools: &ToolPaths,
     url: &str,
     job_dir: &Path,

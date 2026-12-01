@@ -1,5 +1,5 @@
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import "./CoverArt.css";
 
@@ -31,17 +31,70 @@ const PLACEHOLDER_BARS = (
 const resolvedArtwork = new Map<string, string | null>();
 const pendingArtwork = new Map<string, Promise<string | null>>();
 
+/**
+ * Bumped per URI when a track's artwork changes, so mounted components
+ * re-read the cache instead of keeping the old image.
+ */
+const artworkVersions = new Map<string, number>();
+const versionListeners = new Set<() => void>();
+
+export function artworkVersion(trackUri: string): number {
+    return artworkVersions.get(trackUri) ?? 0;
+}
+
+export function subscribeToArtworkVersions(listener: () => void): () => void {
+    versionListeners.add(listener);
+    return () => versionListeners.delete(listener);
+}
+
+/**
+ * Drops a track's cached artwork after its cover changed. Pass the new image
+ * URL when it's already known (`null` for none) to skip the next lookup.
+ */
+export function invalidateTrackArtwork(trackUri: string, src?: string | null): void {
+    pendingArtwork.delete(trackUri);
+
+    if (src === undefined) {
+        resolvedArtwork.delete(trackUri);
+    } else {
+        resolvedArtwork.set(trackUri, src);
+    }
+
+    artworkVersions.set(trackUri, artworkVersion(trackUri) + 1);
+    versionListeners.forEach(listener => listener());
+}
+
+/** Changes whenever `trackUri`'s artwork is invalidated. */
+export function useArtworkVersion(trackUri?: string): number {
+    return useSyncExternalStore(subscribeToArtworkVersions, () =>
+        trackUri ? artworkVersion(trackUri) : 0
+    );
+}
+
 function fetchArtwork(trackUri: string): Promise<string | null> {
     let pending = pendingArtwork.get(trackUri);
 
     if (!pending) {
+        const version = artworkVersion(trackUri);
+
         pending = invoke<string | null>("get_track_artwork", { path: trackUri })
             .then(cachedPath => {
                 const src = cachedPath ? convertFileSrc(cachedPath) : null;
+
+                // A lookup started before the cover changed must not cache
+                // the old image.
+                if (artworkVersion(trackUri) !== version) {
+                    return loadTrackArtwork(trackUri);
+                }
+
                 resolvedArtwork.set(trackUri, src);
                 return src;
             })
-            .finally(() => pendingArtwork.delete(trackUri));
+            .finally(() => {
+                if (pendingArtwork.get(trackUri) === pending) {
+                    pendingArtwork.delete(trackUri);
+                }
+            });
 
         pendingArtwork.set(trackUri, pending);
     }
@@ -91,6 +144,7 @@ export function useTrackArtwork(
     const [imageSrc, setImageSrc] = useState(() =>
         enabled ? cachedSrc(trackUri) : undefined
     );
+    const version = useArtworkVersion(enabled ? trackUri : undefined);
 
     useEffect(() => {
         if (!enabled) return;
@@ -120,7 +174,7 @@ export function useTrackArtwork(
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [trackUri, enabled]);
+    }, [trackUri, enabled, version]);
 
     return imageSrc;
 }

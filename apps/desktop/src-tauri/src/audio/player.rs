@@ -50,6 +50,11 @@ enum AudioCommand {
     GetStatus {
         reply: SyncSender<StatusResult>,
     },
+    /// Stops playback and drops the decoder, closing the audio file so it can
+    /// be rewritten or replaced.
+    Release {
+        reply: SyncSender<AudioResult>,
+    },
 }
 
 /// Handle to the audio thread. Cheap to clone; all clones talk to the same
@@ -184,6 +189,14 @@ impl AudioPlayer {
 
                         send_reply(reply, result);
                     }
+
+                    AudioCommand::Release { reply } => {
+                        if let Some(old_sink) = sink.take() {
+                            old_sink.stop();
+                        }
+
+                        send_reply(reply, Ok(()));
+                    }
                 }
             }
         });
@@ -245,6 +258,11 @@ impl AudioPlayer {
 
     pub fn status(&self) -> StatusResult {
         self.send_command(|reply| AudioCommand::GetStatus { reply })
+    }
+
+    /// Stops playback and closes the current file.
+    pub fn release(&self) -> AudioResult {
+        self.send_command(|reply| AudioCommand::Release { reply })
     }
 
     /// The latest audio for the visualizer. Reads the tap directly rather than

@@ -241,8 +241,14 @@ export type DialogRequest =
     | {
           type: "prompt";
           title: string;
+          /** Shown above the input. */
+          message?: string;
           initialValue: string;
           placeholder?: string;
+          /** Defaults to 100 (names); links need more. */
+          maxLength?: number;
+          /** Keeps the confirm button disabled until this returns true. */
+          isValid?: (value: string) => boolean;
           confirmLabel: string;
           resolve: (value: string | null) => void;
       }
@@ -281,8 +287,11 @@ export function confirmDialog(options: {
 /** Resolves with the trimmed text, or null if cancelled. */
 export function promptDialog(options: {
     title: string;
+    message?: string;
     initialValue?: string;
     placeholder?: string;
+    maxLength?: number;
+    isValid?: (value: string) => boolean;
     confirmLabel: string;
 }): Promise<string | null> {
     return new Promise(resolve =>

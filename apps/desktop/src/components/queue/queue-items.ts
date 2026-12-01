@@ -1,6 +1,7 @@
 import type { Track } from "@music/shared-types";
 import type { QueueEntry } from "@music/queue";
 import { addToPlaylistItem, goToItems, likeItem } from "../../track-actions";
+import { coverMenuItems } from "../../track-edit-actions";
 import type { ContextMenuItem } from "../context-menu/ContextMenu";
 import type { QueueActions, QueueListItem, QueueRowData } from "./types";
 
@@ -129,6 +130,7 @@ export function getQueueMenuItems(
         addToPlaylistItem(row.track),
         likeItem(row.track),
         ...goToItems(row.track),
+        ...coverMenuItems(row.track),
     ];
 
     if (row.kind === "priority") {

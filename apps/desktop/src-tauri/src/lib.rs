@@ -78,6 +78,14 @@ async fn seek_file(
     with_player(player, move |player| player.seek(location)).await
 }
 
+/// Stops playback and closes the current file, so it can be replaced.
+#[tauri::command]
+async fn release_file(
+    player: State<'_, AudioPlayer>,
+) -> Result<(), String> {
+    with_player(player, |player| player.release()).await
+}
+
 /// Current position and whether the track has finished, in one round-trip.
 #[tauri::command]
 async fn get_playback_status(
@@ -128,6 +136,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::music::scan_music_folder,
             commands::music::get_track_artwork,
+            commands::track_edit::set_track_cover,
             commands::user_data::read_user_library,
             commands::user_data::write_user_library,
             online::online_search,
@@ -136,6 +145,9 @@ pub fn run() {
             online::start_download,
             online::cancel_download,
             online::online_match,
+            online::redownload_prepare,
+            online::redownload_commit,
+            online::cancel_redownload,
             spotify::spotify_status,
             spotify::spotify_connect,
             spotify::spotify_cancel_connect,
@@ -149,6 +161,7 @@ pub fn run() {
             resume_file,
             seek_file,
             get_playback_status,
+            release_file,
             get_visualizer_samples,
             media_controls::media_set_metadata,
             media_controls::media_set_playback

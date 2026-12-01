@@ -22,6 +22,7 @@ import { useMediaSession } from "./use-media-session";
 import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
+import { setUpTrackEditing } from "./track-edit-actions";
 
 import "./App.css";
 
@@ -74,6 +75,8 @@ function App() {
     useEffect(() => listenForDownloads(), []);
     // Picks up a Spotify import that was interrupted by closing the app.
     useEffect(() => resumeSpotifyImport(), []);
+    // Cover changes and re-downloads swap files under the player.
+    useEffect(() => setUpTrackEditing(controller), [controller]);
     useHistoryShortcuts();
     useKeyboardShortcuts(controller, actions);
     useMediaSession(controller, actions);

@@ -5,6 +5,7 @@ import type { Track } from "@music/shared-types";
 import { PlaybackState } from "./enums/PlaybackState";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import type { AllPlayerActions } from "./use-player-actions";
+import { artworkVersion, subscribeToArtworkVersions } from "./components/cover-art/CoverArt";
 
 /** Sent by the backend when an OS media key or overlay button is pressed. */
 type MediaControlEvent =
@@ -93,8 +94,11 @@ export function useMediaSession(
             const { state, position, duration } = controller.getSnapshot();
             const track = controller.queue.getCurrentTrack() ?? null;
 
-            // Duration can arrive after the track loads, so it's part of the key.
-            const key = track ? `${track.uri}\n${Math.round(duration)}` : null;
+            // Duration can arrive after the track loads, and the cover can be
+            // changed while it plays, so both are part of the key.
+            const key = track
+                ? `${track.uri}\n${Math.round(duration)}\n${artworkVersion(track.uri)}`
+                : null;
 
             if (key !== metadataKey) {
                 metadataKey = key;
@@ -123,6 +127,12 @@ export function useMediaSession(
         };
 
         sync();
-        return controller.subscribe(sync);
+        const unsubscribeController = controller.subscribe(sync);
+        const unsubscribeArtwork = subscribeToArtworkVersions(sync);
+
+        return () => {
+            unsubscribeController();
+            unsubscribeArtwork();
+        };
     }, [controller]);
 }

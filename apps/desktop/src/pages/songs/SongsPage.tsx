@@ -11,6 +11,8 @@ import { ALL_SONGS_SOURCE, SEARCH_SOURCE } from "../../playback-sources";
 import { pluralize } from "../../format";
 import { useOnlineSearch } from "../../online/use-online-search";
 import { OnlineResults } from "./OnlineResults";
+import { RedownloadList } from "./RedownloadList";
+import { redownloadMenuItem } from "../../track-edit-actions";
 import "../pages.css";
 
 type SearchView = "library" | "online";
@@ -99,7 +101,9 @@ export function SongsPage() {
 
     const getMenuItems = useCallback(
         (row: TrackListRow) =>
-            row.track ? getTrackMenuItems(row.track, actions.library) : [],
+            row.track
+                ? [...getTrackMenuItems(row.track, actions.library), redownloadMenuItem(row.track)]
+                : [],
         [actions]
     );
 
@@ -176,6 +180,8 @@ export function SongsPage() {
                     </button>
                 </div>
             )}
+
+            {!showOnline && <RedownloadList />}
 
             {showOnline ? (
                 <OnlineResults search={online} />

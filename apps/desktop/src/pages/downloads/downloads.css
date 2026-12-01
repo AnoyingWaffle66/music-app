@@ -146,3 +146,7 @@
     flex-shrink: 0;
     border-radius: 4px;
 }
+
+.redownload-list {
+    margin-bottom: 12px;
+}

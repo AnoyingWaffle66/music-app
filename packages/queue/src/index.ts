@@ -367,4 +367,40 @@ export class PlaybackQueue {
 
         return this.getCurrentTrack();
     }
+
+    /**
+     * Swaps every copy of the track `oldId` for `track` (e.g. after its file
+     * was re-tagged or replaced, which can change its uri and id). Order,
+     * position and queue entry ids are kept. Returns whether anything changed.
+     */
+    replaceTrack(oldId: string, track: Track): boolean {
+        let found = false;
+
+        const swap = (t: Track) => {
+            if (t.id !== oldId) return t;
+            found = true;
+            return track;
+        };
+
+        const swapEntry = (entry: QueueEntry): QueueEntry =>
+            entry.track.id === oldId ? { ...entry, track: swap(entry.track) } : entry;
+
+        // New arrays, so observers that compare by reference (e.g. the saved
+        // queue snapshot) see the change.
+        this.tracks = this.tracks.map(swap);
+
+        if (this.originalTracks) {
+            this.originalTracks = this.originalTracks.map(swap);
+        }
+
+        this.priority = this.priority.map(swapEntry);
+
+        if (this.priorityCurrent) {
+            this.priorityCurrent = swapEntry(this.priorityCurrent);
+        }
+
+        if (found) this.changed();
+
+        return found;
+    }
 }

@@ -6,6 +6,7 @@
 
 mod download;
 mod musicbrainz;
+mod redownload;
 mod text;
 mod tools;
 mod youtube;
@@ -20,8 +21,9 @@ pub use download::{DownloadState, DownloadUpdate};
 pub use musicbrainz::OnlineTrack;
 pub use tools::ToolsStatus;
 
-use download::{run_pipeline, DownloadManager, PipelineContext, PipelineResult};
+use download::{download_audio, run_pipeline, DownloadManager, PipelineContext, PipelineResult};
 use musicbrainz::MusicBrainz;
+use redownload::{RedownloadResult, RedownloadUpdate, Redownloads, REDOWNLOAD_EVENT};
 use tools::Tools;
 
 pub const DOWNLOAD_EVENT: &str = "download:update";
@@ -68,7 +70,7 @@ impl From<reqwest::Error> for OnlineError {
 pub struct Cancel(watch::Receiver<bool>);
 
 impl Cancel {
-    fn new(receiver: watch::Receiver<bool>) -> Self {
+    pub(crate) fn new(receiver: watch::Receiver<bool>) -> Self {
         Self(receiver)
     }
 
@@ -139,6 +141,7 @@ pub struct OnlineState {
     musicbrainz: MusicBrainz,
     tools: Tools,
     downloads: DownloadManager,
+    redownloads: Redownloads,
 }
 
 impl OnlineState {
@@ -151,6 +154,7 @@ impl OnlineState {
             musicbrainz: MusicBrainz::new().map_err(|error| error.to_string())?,
             tools: Tools::new(data_dir.join("bin")).map_err(|error| error.to_string())?,
             downloads: DownloadManager::new(cache_dir.join("downloads")),
+            redownloads: Redownloads::new(),
         })
     }
 }
@@ -283,4 +287,140 @@ pub async fn start_download(
 #[tauri::command]
 pub fn cancel_download(job_id: String, state: State<'_, Arc<OnlineState>>) -> bool {
     state.downloads.cancel(&job_id)
+}
+
+// ------------------------------------------------------------
+// Re-downloading a song's audio
+// ------------------------------------------------------------
+
+/// Downloads new audio for the song at `path` from a YouTube link, without
+/// touching the song yet. Resolves once the audio is ready to commit with
+/// `redownload_commit`. Progress arrives as `redownload:update` events.
+#[tauri::command]
+pub async fn redownload_prepare(
+    app: AppHandle,
+    path: String,
+    url: String,
+    music_folder: String,
+    state: State<'_, Arc<OnlineState>>,
+) -> Result<(), OnlineError> {
+    let url = youtube::validate_source_url(&url)?;
+    let original = std::path::PathBuf::from(&path);
+    redownload::check_song_path(&original, std::path::Path::new(&music_folder))?;
+
+    let track_id = crate::commands::music::track_id(&path);
+    let job_dir = state.downloads.job_dir(&format!("redl-{}", uuid::Uuid::new_v4()));
+    let mut cancel = state.redownloads.register(&track_id, job_dir.clone())?;
+
+    let emit = {
+        let app = app.clone();
+        let track_id = track_id.clone();
+
+        move |state: DownloadState| {
+            let update = RedownloadUpdate { track_id: track_id.clone(), state };
+
+            if let Err(error) = app.emit(REDOWNLOAD_EVENT, update) {
+                eprintln!("Failed to emit re-download update: {}", error);
+            }
+        }
+    };
+
+    emit(DownloadState::Preparing);
+
+    let state = state.inner().clone();
+
+    let outcome: Result<std::path::PathBuf, OnlineError> = async {
+        let tools = state.tools.ensure().await?;
+        cancel.check()?;
+
+        let slots = state.downloads.slots();
+        let _permit = tokio::select! {
+            permit = slots.acquire_owned() => permit
+                .map_err(|_| OnlineError::Other("Download queue closed".into()))?,
+            _ = cancel.cancelled() => return Err(OnlineError::Cancelled),
+        };
+
+        tokio::fs::create_dir_all(&job_dir)
+            .await
+            .map_err(|error| OnlineError::Other(format!("Couldn't create download folder: {}", error)))?;
+
+        emit(DownloadState::Downloading { progress: None });
+        let audio = download_audio(&tools, &url, &job_dir, &mut cancel.clone(), &emit).await?;
+        cancel.check()?;
+
+        Ok(audio)
+    }
+    .await;
+
+    match outcome {
+        Ok(audio) => {
+            state.redownloads.set_staged(&track_id, audio);
+            emit(DownloadState::Tagging);
+            Ok(())
+        }
+        Err(error) => {
+            state.redownloads.discard(&track_id);
+            emit(match &error {
+                OnlineError::Cancelled => DownloadState::Cancelled,
+                error => DownloadState::Failed { error: error.clone() },
+            });
+            Err(error)
+        }
+    }
+}
+
+/// Swaps the audio downloaded by `redownload_prepare` in for the song at
+/// `path`, keeping its tags. When the song wasn't an m4a its id changes, and
+/// every user's playlists and likes are updated to match.
+#[tauri::command]
+pub async fn redownload_commit(
+    app: AppHandle,
+    path: String,
+    state: State<'_, Arc<OnlineState>>,
+) -> Result<RedownloadResult, OnlineError> {
+    let track_id = crate::commands::music::track_id(&path);
+    let (staged, job_dir) = state
+        .redownloads
+        .take_staged(&track_id)
+        .ok_or_else(|| OnlineError::Other("No re-download is ready for this song.".into()))?;
+
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = redownload::commit(std::path::Path::new(&path), &staged);
+        let _ = std::fs::remove_dir_all(&job_dir);
+        result
+    })
+    .await
+    .map_err(|error| OnlineError::Other(error.to_string()))?
+    .map_err(OnlineError::Other)?;
+
+    if result.track.id != result.old_id {
+        let (old_id, new_id) = (result.old_id.clone(), result.track.id.clone());
+        let app = app.clone();
+
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::commands::user_data::migrate_track_id(&app, &old_id, &new_id)
+        })
+        .await
+        .map_err(|error| OnlineError::Other(error.to_string()))?
+        .map_err(OnlineError::Other)?;
+    }
+
+    Ok(result)
+}
+
+/// Cancels a re-download in progress, or discards one that's ready but not
+/// committed. Returns false if there was none.
+#[tauri::command]
+pub fn cancel_redownload(path: String, state: State<'_, Arc<OnlineState>>) -> bool {
+    let track_id = crate::commands::music::track_id(&path);
+    let existed = state.redownloads.take_staged(&track_id).map(|(_, dir)| {
+        let _ = std::fs::remove_dir_all(dir);
+    });
+
+    if existed.is_some() {
+        return true;
+    }
+
+    // Still downloading: signal it; `redownload_prepare` cleans up.
+    state.redownloads.cancel(&track_id)
 }
