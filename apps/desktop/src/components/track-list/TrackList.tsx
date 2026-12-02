@@ -12,9 +12,14 @@ import {
     type MenuAnchor,
 } from "../context-menu/ContextMenu";
 import { CoverArt } from "../cover-art/CoverArt";
-import { MoreIcon, PauseIcon, PlayIcon } from "../icons/icons";
+import { DownloadIcon, MoreIcon, PauseIcon, PlayIcon } from "../icons/icons";
+import { IconButton } from "../icon-button/IconButton";
+import { ProgressRing } from "../progress-ring/ProgressRing";
 import { LikeButton } from "../like-button/LikeButton";
 import { formatDuration } from "../../format";
+import { restoreDeletedSong, useRestoreStatus } from "../../deleted-song-actions";
+import type { DeletedSong } from "../../stores/deleted-songs-store";
+import { navigate } from "../../stores/ui-store";
 import { useRowDrag } from "./use-row-drag";
 import "./TrackList.css";
 
@@ -25,12 +30,16 @@ export interface TrackListRow {
     track: Track | null;
     /** Set for playlist rows. */
     entryId?: string;
+    /** Set (with a null track) for a song the user deleted from the library. */
+    deleted?: DeletedSong;
+    /** Makes this a section heading (e.g. "Deleted songs") instead of a song. */
+    heading?: string;
 }
 
 interface TrackListProps {
     rows: TrackListRow[];
     emptyMessage: string;
-    /** Plays the row at `index`. Never called for unavailable rows. */
+    /** Plays the row at `index`. Never called for unavailable, deleted or heading rows. */
     onPlay: (index: number) => void;
     /** Page-specific entries; "Play" is added in front for available rows. */
     getMenuItems: (row: TrackListRow) => ContextMenuItem[];
@@ -38,6 +47,12 @@ interface TrackListProps {
      * Enables drag-to-reorder. `to` is the row's index after the move.
      */
     onReorder?: (from: number, to: number) => void;
+    /**
+     * With `onReorder`: only the first this many rows can be dragged or
+     * dropped between (rows after them, like a "Deleted songs" section, stay
+     * put). Defaults to every row.
+     */
+    reorderableCount?: number;
 }
 
 const ROW_HEIGHT = 56;
@@ -65,6 +80,7 @@ export function TrackList({
     onPlay,
     getMenuItems,
     onReorder,
+    reorderableCount,
 }: TrackListProps) {
     const { controller, actions } = usePlayback();
     const { state } = usePlaybackSelector(controller, selectNowPlaying);
@@ -90,7 +106,7 @@ export function TrackList({
 
     const { drag, startDrag } = useRowDrag({
         listRef,
-        rowCount: rows.length,
+        rowCount: Math.min(reorderableCount ?? rows.length, rows.length),
         rowHeight: ROW_HEIGHT,
         onDrop: (from, to) => onReorder?.(from, to),
     });
@@ -112,6 +128,8 @@ export function TrackList({
     // cursor.
     const showMenu = useCallback(
         (row: TrackListRow, index: number, anchor: MenuAnchor) => {
+            if (row.heading !== undefined) return;
+
             setOpenMenu(prev =>
                 anchor instanceof HTMLElement && prev?.key === row.key
                     ? null
@@ -158,6 +176,24 @@ export function TrackList({
                         const isCurrent =
                             row.track !== null && row.track.id === currentTrackId;
 
+                        if (row.heading !== undefined) {
+                            return (
+                                <div
+                                    key={item.key}
+                                    className="track-list__heading"
+                                    style={{ transform: `translateY(${item.start}px)` }}
+                                    role="heading"
+                                    aria-level={2}
+                                >
+                                    {row.heading}
+                                </div>
+                            );
+                        }
+
+                        const reorderable =
+                            onReorder !== undefined &&
+                            item.index < (reorderableCount ?? rows.length);
+
                         return (
                             <TrackListRowView
                                 key={item.key}
@@ -170,7 +206,7 @@ export function TrackList({
                                 isDragging={drag?.from === item.index}
                                 onPlay={handlePlay}
                                 onShowMenu={showMenu}
-                                onDragStart={onReorder ? handleDragStart : undefined}
+                                onDragStart={reorderable ? handleDragStart : undefined}
                             />
                         );
                     })}
@@ -226,9 +262,16 @@ const TrackListRowView = memo(function TrackListRowView({
     onShowMenu,
     onDragStart,
 }: TrackListRowViewProps) {
-    const { track } = row;
+    const { track, deleted } = row;
     const unavailable = track === null;
-    const title = track?.title ?? "Unavailable song";
+    const title = track?.title ?? deleted?.title ?? "Unavailable song";
+
+    let subtitle = track?.artist ?? "Unknown Artist";
+    if (deleted) subtitle = deleted.artist ? `Deleted · ${deleted.artist}` : "Deleted";
+    else if (unavailable) subtitle = "No longer in your music folder";
+
+    const album = track?.album ?? deleted?.album ?? "";
+    const duration = track?.duration ?? deleted?.duration;
 
     return (
         <div
@@ -238,6 +281,7 @@ const TrackListRowView = memo(function TrackListRowView({
                 isCurrent ? "track-list__row--current" : "",
                 isMenuOpen ? "track-list__row--menu-open" : "",
                 unavailable ? "track-list__row--unavailable" : "",
+                deleted ? "track-list__row--deleted" : "",
                 onDragStart ? "track-list__row--reorderable" : "",
                 isDragging ? "track-list__row--dragging" : "",
             ].join(" ")}
@@ -254,7 +298,7 @@ const TrackListRowView = memo(function TrackListRowView({
             }}
         >
             <span className="track-list__number">
-                <span className="track-list__index">{index + 1}</span>
+                {!deleted && <span className="track-list__index">{index + 1}</span>}
                 {!unavailable && (
                     <button
                         className="track-list__play"
@@ -277,25 +321,22 @@ const TrackListRowView = memo(function TrackListRowView({
                 />
                 <span className="track-list__text">
                     <span className="track-list__title">{title}</span>
-                    <span className="track-list__artist">
-                        {unavailable
-                            ? "No longer in your music folder"
-                            : track.artist ?? "Unknown Artist"}
-                    </span>
+                    <span className="track-list__artist">{subtitle}</span>
                 </span>
             </span>
 
-            <span className="track-list__album">{track?.album ?? ""}</span>
+            <span className="track-list__album">{album}</span>
 
             <span
                 className="track-list__like"
                 onDoubleClick={event => event.stopPropagation()}
             >
                 {!unavailable && <LikeButton trackId={track.id} />}
+                {deleted && <RestoreButton song={deleted} />}
             </span>
 
             <span className="track-list__duration">
-                {track?.duration ? formatDuration(track.duration) : ""}
+                {duration ? formatDuration(duration) : ""}
             </span>
 
             <span
@@ -316,3 +357,44 @@ const TrackListRowView = memo(function TrackListRowView({
         </div>
     );
 });
+
+/** Downloads a deleted song again, showing how far along that is. */
+function RestoreButton({ song }: { song: DeletedSong }) {
+    const status = useRestoreStatus(song.id);
+
+    const job = status.kind === "active" ? status.job : null;
+
+    if (status.kind === "idle" || job?.state === "failed" || job?.state === "needsChoice") {
+        let label = `Download “${song.title}” again`;
+        let onClick = (): void => void restoreDeletedSong(song);
+
+        if (job?.state === "failed") {
+            label = `Download failed: ${job.error ?? "unknown error"}. Retry`;
+        } else if (job) {
+            // Downloading again would just ask again; the choice is made there.
+            label = "Choose a video on the Downloads page";
+            onClick = () => navigate({ name: "downloads" });
+        }
+
+        return (
+            <IconButton label={label} className="track-list__restore" onClick={onClick}>
+                <DownloadIcon />
+            </IconButton>
+        );
+    }
+
+    const progress = job?.state === "downloading" ? job.progress : null;
+
+    return (
+        <span
+            className="track-list__restore-progress"
+            title={progress !== null ? `Downloading… ${Math.round(progress * 100)}%` : "Downloading…"}
+        >
+            {progress !== null ? (
+                <ProgressRing value={progress} />
+            ) : (
+                <span className="track-list__spinner" aria-hidden="true" />
+            )}
+        </span>
+    );
+}

@@ -10,6 +10,80 @@
     padding: 12px 8px;
     background: #050505;
     border-right: 1px solid #1f1f1f;
+    /* Holds the settings panel, which slides in over the main content. */
+    position: relative;
+    overflow: hidden;
+}
+
+.sidebar__main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+}
+
+/* ---------- Settings panel ---------- */
+
+.sidebar__settings {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 8px;
+    background: #050505;
+    /* Hidden off to the left; slides in left-to-right. */
+    transform: translateX(-100%);
+    transition: transform 250ms ease;
+}
+
+.sidebar__settings--open {
+    transform: translateX(0);
+}
+
+.sidebar__settings-back {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 12px 4px 4px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 650;
+    text-align: left;
+    cursor: pointer;
+}
+
+.sidebar__settings-back:hover {
+    background: #141414;
+}
+
+.sidebar__settings-back:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: -2px;
+}
+
+.sidebar__settings-back svg {
+    width: 20px;
+    height: 20px;
+    padding: 4px;
+    box-sizing: content-box;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.sidebar__section--settings {
+    padding-top: 12px;
+    border-top: 1px solid #1f1f1f;
 }
 
 .sidebar__history {

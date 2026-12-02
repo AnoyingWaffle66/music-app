@@ -3,10 +3,13 @@ import { usePlayback } from "../../playback-context";
 import { useCollectionsStore } from "../../stores/collections-store";
 import {
     samePage,
+    scrollToSettingsSection,
     useNavigationStore,
+    useSettingsNavStore,
     useVisualizerSettingStore,
     type Page,
 } from "../../stores/ui-store";
+import { SETTINGS_SECTIONS } from "../../pages/settings/settings-sections";
 import {
     createPlaylistWithPrompt,
     getLikedSongsMenuItems,
@@ -125,6 +128,56 @@ function useActiveDownloadCount(): number {
     return count;
 }
 
+/** Leaves Settings for the previous page, or Songs if there's nowhere to go back to. */
+function exitSettings() {
+    const { back, goBack, navigate } = useNavigationStore.getState();
+
+    if (back.length > 0) goBack();
+    else navigate({ name: "songs" });
+}
+
+/** Slides in over the main sidebar while on Settings, listing the page's sections. */
+function SettingsSidebarPanel({ open }: { open: boolean }) {
+    const activeSection = useSettingsNavStore(state => state.activeSection);
+
+    return (
+        <div
+            className={["sidebar__settings", open ? "sidebar__settings--open" : ""].join(" ")}
+            inert={!open}
+            aria-hidden={!open}
+        >
+            <button
+                className="sidebar__settings-back"
+                onClick={exitSettings}
+                title="Back"
+                aria-label="Back, leave settings"
+            >
+                <ChevronLeftIcon />
+                <span>Settings</span>
+            </button>
+
+            <div className="sidebar__section sidebar__section--settings">
+                {SETTINGS_SECTIONS.map(({ id, label, icon: Icon }) => {
+                    const active = id === activeSection;
+
+                    return (
+                        <button
+                            key={id}
+                            className={["sidebar__item", active ? "sidebar__item--active" : ""].join(" ")}
+                            onClick={() => scrollToSettingsSection(id)}
+                            aria-current={active ? "true" : undefined}
+                            title={label}
+                        >
+                            <Icon />
+                            <span className="sidebar__label">{label}</span>
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
 export function Sidebar() {
     const playlists = useCollectionsStore(state => state.playlists);
     const canCreate = useCollectionsStore(state => state.status === "ready");
@@ -132,79 +185,85 @@ export function Sidebar() {
     // Right-clicking empty space in the playlists section offers "New playlist".
     const sectionMenu = useMenuAnchor();
     const showVisualizer = useVisualizerSettingStore(state => state.showVisualizerPage);
+    const settingsOpen = useNavigationStore(state => state.page.name === "settings");
+    const activeDownloadCount = useActiveDownloadCount();
 
     return (
         <nav className="sidebar" aria-label="Main">
-            <HistoryButtons />
+            <div className="sidebar__main" inert={settingsOpen}>
+                <HistoryButtons />
 
-            <div className="sidebar__section">
-                <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
-                <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
-                <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
-                {showVisualizer && (
-                    <NavItem
-                        page={{ name: "visualizer" }}
-                        icon={<VisualizerIcon />}
-                        label="Visualizer"
-                    />
-                )}
-            </div>
-
-            <div
-                className="sidebar__section sidebar__section--playlists"
-                onContextMenu={sectionMenu.openAtCursor}
-            >
-                <div className="sidebar__heading">
-                    <span>Your playlists</span>
-                    <button
-                        className="sidebar__add"
-                        onClick={() => void createPlaylistWithPrompt()}
-                        disabled={!canCreate}
-                        title="New playlist"
-                        aria-label="New playlist"
-                    >
-                        <PlusIcon />
-                    </button>
-                </div>
-
-                <div className="sidebar__playlists">
-                    <NavItem
-                        page={{ name: "liked" }}
-                        icon={<HeartFilledIcon className="sidebar__liked-icon" />}
-                        label="Liked Songs"
-                        getContextMenuItems={() => getLikedSongsMenuItems(playTracks)}
-                    />
-
-                    {playlists.map(playlist => (
+                <div className="sidebar__section">
+                    <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
+                    <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
+                    <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
+                    {showVisualizer && (
                         <NavItem
-                            key={playlist.id}
-                            page={{ name: "playlist", playlistId: playlist.id }}
-                            label={playlist.name}
-                            getContextMenuItems={() =>
-                                getPlaylistMenuItems(playlist, playTracks)
-                            }
+                            page={{ name: "visualizer" }}
+                            icon={<VisualizerIcon />}
+                            label="Visualizer"
                         />
-                    ))}
+                    )}
                 </div>
 
-                {sectionMenu.anchor && (
-                    <ContextMenu
-                        anchor={sectionMenu.anchor}
-                        items={getNewPlaylistMenuItems()}
-                        onClose={sectionMenu.close}
+                <div
+                    className="sidebar__section sidebar__section--playlists"
+                    onContextMenu={sectionMenu.openAtCursor}
+                >
+                    <div className="sidebar__heading">
+                        <span>Your playlists</span>
+                        <button
+                            className="sidebar__add"
+                            onClick={() => void createPlaylistWithPrompt()}
+                            disabled={!canCreate}
+                            title="New playlist"
+                            aria-label="New playlist"
+                        >
+                            <PlusIcon />
+                        </button>
+                    </div>
+
+                    <div className="sidebar__playlists">
+                        <NavItem
+                            page={{ name: "liked" }}
+                            icon={<HeartFilledIcon className="sidebar__liked-icon" />}
+                            label="Liked Songs"
+                            getContextMenuItems={() => getLikedSongsMenuItems(playTracks)}
+                        />
+
+                        {playlists.map(playlist => (
+                            <NavItem
+                                key={playlist.id}
+                                page={{ name: "playlist", playlistId: playlist.id }}
+                                label={playlist.name}
+                                getContextMenuItems={() =>
+                                    getPlaylistMenuItems(playlist, playTracks)
+                                }
+                            />
+                        ))}
+                    </div>
+
+                    {sectionMenu.anchor && (
+                        <ContextMenu
+                            anchor={sectionMenu.anchor}
+                            items={getNewPlaylistMenuItems()}
+                            onClose={sectionMenu.close}
+                        />
+                    )}
+                </div>
+
+                <div className="sidebar__section sidebar__section--bottom">
+                    <NavItem
+                        page={{ name: "downloads" }}
+                        icon={<DownloadIcon />}
+                        label="Downloads"
+                        badge={activeDownloadCount}
                     />
-                )}
+                    <NavItem page={{ name: "settings" }} icon={<SettingsIcon />} label="Settings" />
+                </div>
             </div>
 
-            <div className="sidebar__section sidebar__section--bottom">
-                <NavItem
-                    page={{ name: "downloads" }}
-                    icon={<DownloadIcon />}
-                    label="Downloads"
-                    badge={useActiveDownloadCount()}
-                />
-                <NavItem page={{ name: "settings" }} icon={<SettingsIcon />} label="Settings" />
-            </div>
+            <SettingsSidebarPanel open={settingsOpen} />
         </nav>
     );
 }

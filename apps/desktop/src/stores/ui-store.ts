@@ -7,6 +7,7 @@ import {
     type IdleVisualizerSettings,
     type VisualizerSettings,
 } from "../settings";
+import type { SettingsSectionId } from "../pages/settings/settings-sections";
 
 /* ---------- Navigation ---------- */
 
@@ -121,6 +122,35 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
 export const navigate = (page: Page) => useNavigationStore.getState().navigate(page);
 export const goBack = () => useNavigationStore.getState().goBack();
 export const goForward = () => useNavigationStore.getState().goForward();
+
+/* ---------- Settings sections ---------- */
+
+interface SettingsNavState {
+    /** The section highlighted in the settings sidebar. */
+    activeSection: SettingsSectionId;
+    /** Set by the sidebar; the Settings page scrolls to it. The nonce repeats a click. */
+    scrollRequest: { id: SettingsSectionId; nonce: number } | null;
+}
+
+export const useSettingsNavStore = create<SettingsNavState>(() => ({
+    activeSection: "music-folder",
+    scrollRequest: null,
+}));
+
+let scrollRequestNonce = 0;
+
+export function scrollToSettingsSection(id: SettingsSectionId): void {
+    useSettingsNavStore.setState({
+        activeSection: id,
+        scrollRequest: { id, nonce: ++scrollRequestNonce },
+    });
+}
+
+export function setActiveSettingsSection(id: SettingsSectionId): void {
+    if (useSettingsNavStore.getState().activeSection !== id) {
+        useSettingsNavStore.setState({ activeSection: id });
+    }
+}
 
 /* ---------- Idle mode ---------- */
 

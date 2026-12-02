@@ -1,3 +1,4 @@
+import { settingsSectionDomId } from "./settings-sections";
 import { useState } from "react";
 import Slider from "rc-slider";
 
@@ -240,7 +241,7 @@ export function IdleModeSection() {
     };
 
     return (
-        <section className="settings-card">
+        <section className="settings-card" id={settingsSectionDomId("player")}>
             <h2 className="settings-card__title">Player</h2>
 
             <label className="settings-check">

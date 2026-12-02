@@ -1,5 +1,4 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from "react";
-import { create } from "zustand";
 import type { Track } from "@music/shared-types";
 import { FolderIcon, SearchIcon } from "../../components/icons/icons";
 import { TrackList, type TrackListRow } from "../../components/track-list/TrackList";
@@ -12,27 +11,11 @@ import { pluralize } from "../../format";
 import { useOnlineSearch } from "../../online/use-online-search";
 import { OnlineResults } from "./OnlineResults";
 import { RedownloadList } from "./RedownloadList";
-import { redownloadMenuItem } from "../../track-edit-actions";
+import { deleteMenuItem, redownloadMenuItem } from "../../track-edit-actions";
+import { forgetMenuItem, restoreMenuItem, searchOnlineMenuItem } from "../../deleted-song-actions";
+import { useDeletedSongsStore } from "../../stores/deleted-songs-store";
+import { useSearchStore, type SearchView } from "./search-store";
 import "../pages.css";
-
-type SearchView = "library" | "online";
-
-interface SearchStore {
-    query: string;
-    /** The tab the user picked; null follows the default (see below). */
-    view: SearchView | null;
-    setQuery: (query: string) => void;
-    setView: (view: SearchView) => void;
-}
-
-// Module-level so the search survives switching pages.
-const useSearchStore = create<SearchStore>(set => ({
-    query: "",
-    view: null,
-    // Clearing the search forgets the picked tab.
-    setQuery: query => set(query.trim() ? { query } : { query, view: null }),
-    setView: view => set({ view }),
-}));
 
 function matches(track: Track, terms: string[]): boolean {
     const haystack = [track.title, track.artist, track.album]
@@ -46,6 +29,7 @@ function matches(track: Track, terms: string[]): boolean {
 export function SongsPage() {
     const { actions } = usePlayback();
     const tracks = useLibraryStore(state => state.tracks);
+    const deletedSongs = useDeletedSongsStore(state => state.songs);
     const status = useLibraryStore(state => state.status);
     const musicFolder = useLibraryStore(state => state.musicFolder);
     const selectMusicFolder = useLibraryStore(state => state.selectMusicFolder);
@@ -71,16 +55,33 @@ export function SongsPage() {
     const deferredQuery = useDeferredValue(query);
     const isSearching = deferredQuery.trim().length > 0;
 
-    const filtered = useMemo(() => {
-        const terms = deferredQuery.toLowerCase().split(/\s+/).filter(Boolean);
-
-        return terms.length > 0 ? tracks.filter(track => matches(track, terms)) : tracks;
-    }, [tracks, deferredQuery]);
-
-    const rows = useMemo<TrackListRow[]>(
-        () => filtered.map(track => ({ key: track.id, track })),
-        [filtered]
+    const terms = useMemo(
+        () => deferredQuery.toLowerCase().split(/\s+/).filter(Boolean),
+        [deferredQuery]
     );
+
+    const filtered = useMemo(
+        () => (terms.length > 0 ? tracks.filter(track => matches(track, terms)) : tracks),
+        [tracks, terms]
+    );
+
+    const filteredDeleted = useMemo(
+        () => (terms.length > 0 ? deletedSongs.filter(song => matches(song, terms)) : deletedSongs),
+        [deletedSongs, terms]
+    );
+
+    // Deleted songs (newest first) follow the library, under their own heading.
+    const rows = useMemo<TrackListRow[]>(() => {
+        const library: TrackListRow[] = filtered.map(track => ({ key: track.id, track }));
+
+        if (filteredDeleted.length === 0) return library;
+
+        return [
+            ...library,
+            { key: "deleted-songs-heading", track: null, heading: "Deleted songs" },
+            ...filteredDeleted.map(song => ({ key: `deleted:${song.id}`, track: null, deleted: song })),
+        ];
+    }, [filtered, filteredDeleted]);
 
     // A searched song plays on its own; from the full list, the rest of the
     // library follows it.
@@ -99,13 +100,21 @@ export function SongsPage() {
         [actions, filtered, isSearching]
     );
 
-    const getMenuItems = useCallback(
-        (row: TrackListRow) =>
-            row.track
-                ? [...getTrackMenuItems(row.track, actions.library), redownloadMenuItem(row.track)]
-                : [],
-        [actions]
-    );
+    const getMenuItems = useCallback((row: TrackListRow) => {
+        if (row.track) {
+            return [
+                ...getTrackMenuItems(row.track, actions.library),
+                redownloadMenuItem(row.track),
+                deleteMenuItem(row.track),
+            ];
+        }
+
+        if (row.deleted) {
+            return [restoreMenuItem(row.deleted), searchOnlineMenuItem(row.deleted), forgetMenuItem(row.deleted)];
+        }
+
+        return [];
+    }, [actions]);
 
     // Library results first; jump to online when nothing local matches.
     const view: SearchView =
@@ -131,6 +140,7 @@ export function SongsPage() {
                         {isSearching
                             ? `${pluralize(filtered.length, "result")}`
                             : pluralize(tracks.length, "song")}
+                        {filteredDeleted.length > 0 && ` · ${filteredDeleted.length.toLocaleString()} deleted`}
                     </p>
                 </div>
 

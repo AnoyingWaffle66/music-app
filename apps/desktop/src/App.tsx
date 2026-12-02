@@ -23,6 +23,7 @@ import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
 import { setUpTrackEditing } from "./track-edit-actions";
+import { setUpDeletedSongs } from "./deleted-song-actions";
 
 import "./App.css";
 
@@ -73,6 +74,7 @@ function App() {
 
     // Downloads outlive the search page, so listen app-wide.
     useEffect(() => listenForDownloads(), []);
+    useEffect(() => setUpDeletedSongs(), []);
     // Picks up a Spotify import that was interrupted by closing the app.
     useEffect(() => resumeSpotifyImport(), []);
     // Cover changes and re-downloads swap files under the player.

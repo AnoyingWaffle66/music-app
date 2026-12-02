@@ -9,6 +9,8 @@
     border: 1px solid #1f1f1f;
     border-radius: 10px;
     background: #0d0d0d;
+    /* Breathing room above a card scrolled to from the settings sidebar. */
+    scroll-margin-top: 16px;
 }
 
 .settings-card__title {

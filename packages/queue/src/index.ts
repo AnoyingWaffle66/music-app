@@ -403,4 +403,69 @@ export class PlaybackQueue {
 
         return found;
     }
+
+    /**
+     * Removes every copy of the track `id` (e.g. after its file was deleted)
+     * from the main queue, its shuffle order and the priority queue.
+     *
+     * When the current track is removed, the queue moves on the way
+     * {@link next} would have after it, and `next` is that track (null when
+     * nothing is left to play, e.g. the end of a queue that doesn't loop).
+     */
+    removeTrack(id: string): { removed: boolean; currentRemoved: boolean; next: Track | null } {
+        const currentRemoved = this.getCurrentTrack()?.id === id;
+        const priorityCurrentRemoved = this.priorityCurrent?.track.id === id;
+
+        const priority = this.priority.filter(entry => entry.track.id !== id);
+        const mainRemoved = this.tracks.some(track => track.id === id);
+        const removed =
+            mainRemoved || priorityCurrentRemoved || priority.length !== this.priority.length;
+
+        if (!removed) return { removed, currentRemoved: false, next: null };
+
+        // New arrays, so observers that compare by reference see the change.
+        this.priority = priority;
+
+        if (priorityCurrentRemoved) this.priorityCurrent = null;
+
+        if (mainRemoved) {
+            const keptBefore = this.tracks
+                .slice(0, Math.max(this.currentIndex, 0))
+                .filter(track => track.id !== id).length;
+            const mainCurrentRemoved = this.tracks[this.currentIndex]?.id === id;
+
+            if (this.originalTracks && this.shuffleOrder) {
+                const original = this.originalTracks;
+                const newIndex: number[] = [];
+                let kept = 0;
+
+                for (const track of original) newIndex.push(track.id === id ? -1 : kept++);
+
+                this.shuffleOrder = this.shuffleOrder
+                    .filter(i => newIndex[i] !== -1)
+                    .map(i => newIndex[i]);
+                this.originalTracks = original.filter(track => track.id !== id);
+            }
+
+            this.tracks = this.tracks.filter(track => track.id !== id);
+
+            if (this.tracks.length === 0) {
+                this.clearShuffle();
+                this.currentIndex = -1;
+            } else if (this.currentIndex >= 0) {
+                // A removed current main track leaves the position on the
+                // track before it, so `next` lands on the one after it.
+                this.currentIndex = mainCurrentRemoved ? keptBefore - 1 : keptBefore;
+            }
+        }
+
+        this.changed();
+
+        if (!currentRemoved) return { removed, currentRemoved, next: null };
+
+        // `next` keeps a -1 position from wrapping past the start.
+        const next = this.next();
+
+        return { removed, currentRemoved, next };
+    }
 }

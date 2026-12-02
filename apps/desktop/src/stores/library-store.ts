@@ -50,6 +50,13 @@ function mergeTracks(existing: Track[], added: Track[]): Track[] {
  */
 let addedDuringScan: Track[] = [];
 
+/**
+ * Tracks removed while a scan runs (e.g. deleted songs). The scan may have
+ * walked the folder before the file went, so they're filtered out of its
+ * result.
+ */
+let removedDuringScan = new Set<string>();
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
     tracks: [],
     byId: new Map(),
@@ -60,13 +67,19 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     scan: async folder => {
         set({ status: "scanning", error: null, musicFolder: folder });
         addedDuringScan = [];
+        removedDuringScan = new Set();
 
         try {
-            const scanned = await scanMusicFolder(folder);
+            const found = await scanMusicFolder(folder);
+            const scanned =
+                removedDuringScan.size > 0
+                    ? found.filter(track => !removedDuringScan.has(track.id))
+                    : found;
             // Downloads that landed in a previous folder don't belong here.
             const late = addedDuringScan.filter(track => track.uri.startsWith(folder));
             const tracks = late.length > 0 ? mergeTracks(scanned, late) : scanned;
             addedDuringScan = [];
+            removedDuringScan = new Set();
 
             set({
                 tracks,
@@ -84,7 +97,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     addTracks: added => {
         if (added.length === 0) return;
 
-        if (get().status === "scanning") addedDuringScan.push(...added);
+        if (get().status === "scanning") {
+            addedDuringScan.push(...added);
+            added.forEach(track => removedDuringScan.delete(track.id));
+        }
 
         set(state => {
             const tracks = mergeTracks(state.tracks, added);
@@ -97,6 +113,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
         const removed = new Set(ids);
         addedDuringScan = addedDuringScan.filter(track => !removed.has(track.id));
+
+        if (get().status === "scanning") ids.forEach(id => removedDuringScan.add(id));
 
         set(state => {
             const tracks = state.tracks.filter(track => !removed.has(track.id));

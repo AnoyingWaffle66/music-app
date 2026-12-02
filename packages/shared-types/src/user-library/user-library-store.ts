@@ -30,4 +30,11 @@ export interface UserLibraryStore {
     /** Likes many tracks at once (e.g. an import), keeping their given
      *  `likedAt`. Tracks that are already liked are left as they are. */
     likeTracks(likes: LikedTrack[]): Promise<LikedTrack[]>;
+
+    /**
+     * Points every playlist entry and like for `oldId` at `newId` instead,
+     * keeping their positions and dates (a song whose file moved, or a
+     * deleted song downloaded again). Resolves to whether anything changed.
+     */
+    replaceTrackId(oldId: string, newId: string): Promise<boolean>;
 }

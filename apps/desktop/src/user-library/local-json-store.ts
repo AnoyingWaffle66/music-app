@@ -286,4 +286,37 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
             return document.likedTracks.map(like => ({ ...like }));
         });
     }
+
+    replaceTrackId(oldId: string, newId: string): Promise<boolean> {
+        return this.mutate(document => {
+            if (oldId === newId) return false;
+
+            let changed = false;
+
+            for (const playlist of document.playlists) {
+                for (const entry of playlist.entries) {
+                    if (entry.trackId !== oldId) continue;
+                    entry.trackId = newId;
+                    changed = true;
+                }
+            }
+
+            const alreadyLiked = document.likedTracks.some(l => l.trackId === newId);
+
+            if (alreadyLiked) {
+                // Keep the existing like rather than liking the song twice.
+                const before = document.likedTracks.length;
+                document.likedTracks = document.likedTracks.filter(l => l.trackId !== oldId);
+                changed ||= document.likedTracks.length !== before;
+            } else {
+                for (const like of document.likedTracks) {
+                    if (like.trackId !== oldId) continue;
+                    like.trackId = newId;
+                    changed = true;
+                }
+            }
+
+            return changed;
+        });
+    }
 }

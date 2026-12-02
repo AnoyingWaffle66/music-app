@@ -340,6 +340,83 @@ export class PlaybackControllerDesktop implements PlaybackController {
         }
     }
 
+    /**
+     * Runs `operation`, which deletes the file of the track `trackId`, then
+     * removes every queued copy of that track. If it's the current track, the
+     * player first lets go of the file; afterwards the queue moves on to the
+     * next track, which plays if the deleted one was playing and is loaded
+     * paused otherwise. When nothing is left the player stops. If the
+     * operation fails, the track is reloaded where it was.
+     */
+    async removeTrackFile<T>(trackId: string, operation: () => Promise<T>): Promise<T> {
+        const current = this.queue.getCurrentTrack();
+        const { state, position } = this.snapshot;
+
+        if (current?.id !== trackId || this.replacingFile) {
+            const result = await operation();
+
+            this.queue.removeTrack(trackId);
+            this.updateSnapshot({});
+
+            return result;
+        }
+
+        const wasPlaying = state === PlaybackState.PLAYING;
+        const wasLoaded = state !== PlaybackState.STOPPED;
+
+        this.replacingFile = true;
+        this.stopProgressPolling();
+
+        try {
+            // Even a stopped player may still hold the file it last played.
+            await invoke("release_file");
+
+            let result: T;
+
+            try {
+                result = await operation();
+            } catch (error) {
+                // Put the song back unless the user moved on meanwhile.
+                const track = this.queue.getCurrentTrack();
+
+                if (wasLoaded && track?.id === trackId) await this.reload(track, position, wasPlaying);
+                else this.updateSnapshot({});
+
+                throw error;
+            }
+
+            // The user may have skipped to another song while the file was
+            // being deleted; then only the queued copies need removing.
+            const stillCurrent = this.queue.getCurrentTrack()?.id === trackId;
+            const { next } = this.queue.removeTrack(trackId);
+
+            if (!stillCurrent) {
+                this.updateSnapshot({});
+            } else if (next && wasPlaying) {
+                // `play` starts polling itself.
+                this.replacingFile = false;
+                await this.play();
+            } else if (next && wasLoaded) {
+                await this.reload(next, 0, false);
+            } else {
+                this.playbackProgress.isPlaying = false;
+                this.playbackProgress.setPosition(0);
+                this.updateSnapshot({
+                    state: PlaybackState.STOPPED,
+                    position: 0,
+                    duration: next?.duration ?? 0,
+                    status: "Fine",
+                });
+            }
+
+            return result;
+        } finally {
+            this.replacingFile = false;
+
+            if (this.playbackProgress.isPlaying) this.startProgressPolling();
+        }
+    }
+
     /** Loads `track` at `position`, playing or paused. */
     private async reload(track: Track, position: number, play: boolean): Promise<void> {
         try {

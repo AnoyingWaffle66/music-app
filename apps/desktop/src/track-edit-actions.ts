@@ -7,7 +7,8 @@ import type { ContextMenuItem } from "./components/context-menu/ContextMenu";
 import { invalidateTrackArtwork } from "./components/cover-art/CoverArt";
 import { describeOnlineError, YOUTUBE_LINK } from "./online/online-api";
 import type { PlaybackControllerDesktop } from "./playback-controller";
-import { loadCollections } from "./stores/collections-store";
+import { replaceTrackId } from "./stores/collections-store";
+import { useDeletedSongsStore } from "./stores/deleted-songs-store";
 import { useLibraryStore } from "./stores/library-store";
 import { confirmDialog, notify, promptDialog } from "./stores/ui-store";
 
@@ -27,6 +28,10 @@ function replaceFile<T extends { track: Track }>(
     operation: () => Promise<T>
 ): Promise<T> {
     return controller ? controller.replaceTrackFile(trackId, operation) : operation();
+}
+
+function removeFile<T>(trackId: string, operation: () => Promise<T>): Promise<T> {
+    return controller ? controller.removeTrackFile(trackId, operation) : operation();
 }
 
 /* ---------- Re-download progress ---------- */
@@ -250,7 +255,9 @@ export async function redownloadTrack(track: Track): Promise<void> {
 
         if (moved) {
             invalidateTrackArtwork(track.uri, null);
-            await loadCollections();
+            // The backend already updated the file on disk; this updates the
+            // in-memory copy too, so a later write doesn't undo it.
+            await replaceTrackId(result.oldId, result.track.id);
         }
 
         notify(`Re-downloaded “${result.track.title}”`);
@@ -285,5 +292,99 @@ export function redownloadMenuItem(track: Track): ContextMenuItem {
         label: "Re-download from YouTube…",
         onSelect: () => void redownloadTrack(track),
         disabled: !useLibraryStore.getState().musicFolder,
+    };
+}
+
+/* ---------- Deleting ---------- */
+
+/** Matches `DeleteError` in src-tauri/src/commands/track_delete.rs. */
+interface DeleteError {
+    kind: "trash" | "other";
+    message: string;
+}
+
+function describeDeleteError(error: unknown): string {
+    if (typeof error === "object" && error !== null && "message" in error) {
+        return String((error as DeleteError).message);
+    }
+    return String(error);
+}
+
+function isTrashError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && (error as DeleteError).kind === "trash";
+}
+
+// Songs being deleted, so a second click can't start another delete.
+const deleting = new Set<string>();
+
+/**
+ * Asks, then moves the song's file to the Recycle Bin and takes it out of the
+ * library and the queue. Playlists and Liked keep it (under "Deleted songs")
+ * so it can be downloaded again into the same place.
+ */
+export async function deleteTrack(track: Track): Promise<void> {
+    const musicFolder = useLibraryStore.getState().musicFolder;
+
+    if (!musicFolder || deleting.has(track.id)) return;
+
+    if (isRedownloading(track.id)) {
+        notify("Wait for the re-download to finish first");
+        return;
+    }
+
+    const confirmed = await confirmDialog({
+        title: `Delete “${track.title}”?`,
+        message:
+            "The file is moved to the Recycle Bin and the song is removed from the queue. Playlists and Liked list it under “Deleted songs”, so you can download it again.",
+        confirmLabel: "Delete",
+        destructive: true,
+    });
+
+    // Checked again: the dialog left time for a re-download or another delete.
+    if (!confirmed || deleting.has(track.id) || isRedownloading(track.id)) return;
+
+    deleting.add(track.id);
+
+    const run = (permanent: boolean) =>
+        removeFile(track.id, () =>
+            invoke("delete_track", { path: track.uri, musicFolder, permanent })
+        );
+
+    try {
+        try {
+            await run(false);
+        } catch (error) {
+            if (!isTrashError(error)) throw error;
+
+            const permanent = await confirmDialog({
+                title: "Delete permanently?",
+                message: `${describeDeleteError(error)} Delete “${track.title}” permanently instead? This can't be undone.`,
+                confirmLabel: "Delete permanently",
+                destructive: true,
+            });
+
+            if (!permanent) return;
+
+            await run(true);
+        }
+
+        useDeletedSongsStore.getState().add(track);
+        useLibraryStore.getState().removeTracks([track.id]);
+        invalidateTrackArtwork(track.uri, null);
+        notify(`Deleted “${track.title}”`);
+    } catch (error) {
+        console.error(`Failed to delete song: ${describeDeleteError(error)}`);
+        notify(`Couldn't delete “${track.title}”: ${describeDeleteError(error)}`);
+    } finally {
+        deleting.delete(track.id);
+    }
+}
+
+/** "Delete from library…", for songs in the library. */
+export function deleteMenuItem(track: Track): ContextMenuItem {
+    return {
+        label: "Delete from library…",
+        onSelect: () => void deleteTrack(track),
+        disabled: !useLibraryStore.getState().musicFolder || isRedownloading(track.id),
     };
 }

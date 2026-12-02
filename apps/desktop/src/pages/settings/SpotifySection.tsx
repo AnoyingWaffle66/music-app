@@ -1,3 +1,4 @@
+import { settingsSectionDomId } from "./settings-sections";
 import { useEffect, useMemo, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { SpotifyPlaylist } from "@music/shared-types";
@@ -30,7 +31,7 @@ export function SpotifySection() {
     }, []);
 
     return (
-        <section className="settings-card">
+        <section className="settings-card" id={settingsSectionDomId("spotify")}>
             <h2 className="settings-card__title">Import from Spotify</h2>
             <p className="settings-card__text">
                 Copy your Spotify playlists and Liked Songs into this app. Songs you don't have yet

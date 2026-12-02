@@ -21,7 +21,11 @@ import {
 } from "../../stores/collections-store";
 import { deletePlaylistWithConfirm } from "../../playlist-actions";
 import { useLibraryStore } from "../../stores/library-store";
+import { useDeletedSongsStore, type DeletedSong } from "../../stores/deleted-songs-store";
 import { getTrackMenuItems } from "../../track-actions";
+import { deleteMenuItem } from "../../track-edit-actions";
+import { restoreMenuItem, searchOnlineMenuItem } from "../../deleted-song-actions";
+import { visibleToFullIndex } from "../../user-library/reorder";
 import "../pages.css";
 
 /**
@@ -41,6 +45,45 @@ function playableFrom(rows: TrackListRow[], index: number) {
     return { tracks, startIndex };
 }
 
+const DELETED_HEADING_KEY = "deleted-songs-heading";
+
+/**
+ * Moves deleted songs out of the list into a "Deleted songs" section at the
+ * bottom. Their entries keep their places in the saved order, so a song
+ * downloaded again reappears where it was. `mainCount` is the number of rows
+ * before that section.
+ */
+function withDeletedSection(rows: TrackListRow[]): { rows: TrackListRow[]; mainCount: number } {
+    const main = rows.filter(row => !row.deleted);
+
+    if (main.length === rows.length) return { rows, mainCount: rows.length };
+
+    const deleted = rows.filter(row => row.deleted);
+
+    return {
+        rows: [...main, { key: DELETED_HEADING_KEY, track: null, heading: "Deleted songs" }, ...deleted],
+        mainCount: main.length,
+    };
+}
+
+/** A row for `trackId`: the library track, or else what's known of it if it was deleted. */
+function rowFor(
+    key: string,
+    trackId: string,
+    byId: Map<string, Track>,
+    deletedById: Map<string, DeletedSong>
+): TrackListRow {
+    const track = byId.get(trackId) ?? null;
+    const deleted = track ? undefined : deletedById.get(trackId);
+
+    return { key, track, ...(deleted ? { deleted } : {}) };
+}
+
+/** Menu entries for a deleted song. */
+function deletedSongMenuItems(song: DeletedSong): ContextMenuItem[] {
+    return [restoreMenuItem(song), searchOnlineMenuItem(song)];
+}
+
 interface CollectionViewProps {
     kind: string;
     title: string;
@@ -53,6 +96,8 @@ interface CollectionViewProps {
     /** Makes the title click-to-edit and adds "Rename" to the header menu. */
     onRename?: (name: string) => void;
     onReorder?: (from: number, to: number) => void;
+    /** Rows before the "Deleted songs" section; only these can be reordered. */
+    mainCount: number;
 }
 
 /**
@@ -136,6 +181,7 @@ function CollectionView({
     headerMenu,
     onRename,
     onReorder,
+    mainCount,
 }: CollectionViewProps) {
     const { actions } = usePlayback();
     const menu = useMenuAnchor();
@@ -148,7 +194,9 @@ function CollectionView({
 
     const available = rows.filter(row => row.track !== null);
     const totalSeconds = available.reduce((sum, row) => sum + (row.track?.duration ?? 0), 0);
-    const unavailableCount = rows.length - available.length;
+    const songCount = rows.filter(row => row.heading === undefined).length;
+    const deletedCount = rows.filter(row => row.deleted).length;
+    const unavailableCount = songCount - available.length - deletedCount;
 
     const play = useCallback(
         (index: number) => {
@@ -163,7 +211,9 @@ function CollectionView({
     const getMenuItems = useCallback(
         (row: TrackListRow) => [
             ...(row.track ? getTrackMenuItems(row.track, actions.library) : []),
+            ...(row.deleted ? deletedSongMenuItems(row.deleted) : []),
             ...extraMenuItems(row),
+            ...(row.track ? [deleteMenuItem(row.track)] : []),
         ],
         [actions, extraMenuItems]
     );
@@ -182,8 +232,9 @@ function CollectionView({
                         onRename={onRename}
                     />
                     <span className="page__subtitle">
-                        {pluralize(rows.length, "song")}
+                        {pluralize(songCount, "song")}
                         {totalSeconds > 0 && ` · ${formatTotalDuration(totalSeconds)}`}
+                        {deletedCount > 0 && ` · ${deletedCount} deleted`}
                         {unavailableCount > 0 && ` · ${unavailableCount} unavailable`}
                     </span>
 
@@ -220,6 +271,7 @@ function CollectionView({
                 onPlay={play}
                 getMenuItems={getMenuItems}
                 onReorder={onReorder}
+                reorderableCount={mainCount}
             />
 
             {menu.anchor && (
@@ -249,15 +301,33 @@ function CollectionView({
 export function PlaylistPage({ playlistId }: { playlistId: string }) {
     const playlist = usePlaylist(playlistId);
     const byId = useLibraryStore(state => state.byId);
+    const deletedById = useDeletedSongsStore(state => state.byId);
 
-    const rows = useMemo<TrackListRow[]>(
+    const { rows, mainCount } = useMemo(
         () =>
-            playlist?.entries.map(entry => ({
-                key: entry.entryId,
-                entryId: entry.entryId,
-                track: byId.get(entry.trackId) ?? null,
-            })) ?? [],
-        [playlist, byId]
+            withDeletedSection(
+                playlist?.entries.map(entry => ({
+                    ...rowFor(entry.entryId, entry.trackId, byId, deletedById),
+                    entryId: entry.entryId,
+                })) ?? []
+            ),
+        [playlist, byId, deletedById]
+    );
+
+    /**
+     * Moves an entry to `to` among the rows shown above "Deleted songs";
+     * deleted entries keep their places in the saved order.
+     */
+    const moveVisible = useCallback(
+        (entryId: string, to: number) => {
+            if (!playlist) return;
+
+            const visibleIds = rows.slice(0, mainCount).flatMap(row => row.entryId ?? []);
+            const toIndex = visibleToFullIndex(playlist.entries, visibleIds, entryId, to);
+
+            void movePlaylistEntry(playlistId, entryId, toIndex);
+        },
+        [playlist, playlistId, rows, mainCount]
     );
 
     // Menu equivalents of drag-to-reorder, so reordering also works from the
@@ -268,10 +338,17 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
 
             if (!entryId) return [];
 
+            const remove = {
+                label: "Remove from this playlist",
+                onSelect: () => void removeFromPlaylist(playlistId, entryId),
+            };
+
+            // Deleted songs aren't reordered; they go back where they were.
+            if (row.deleted) return [remove];
+
             const index = rows.findIndex(r => r.key === row.key);
-            const last = rows.length - 1;
-            const move = (to: number) => () =>
-                void movePlaylistEntry(playlistId, entryId, to);
+            const last = mainCount - 1;
+            const move = (to: number) => () => moveVisible(entryId, to);
 
             return [
                 { label: "Move up", onSelect: move(index - 1), disabled: index <= 0 },
@@ -282,16 +359,16 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
                 },
             ];
         },
-        [playlistId, rows]
+        [playlistId, rows, mainCount, moveVisible]
     );
 
     const reorder = useCallback(
         (from: number, to: number) => {
-            const entryId = rows[from]?.entryId;
+            const entryId = from < mainCount ? rows[from]?.entryId : undefined;
 
-            if (entryId) void movePlaylistEntry(playlistId, entryId, to);
+            if (entryId) moveVisible(entryId, to);
         },
-        [playlistId, rows]
+        [rows, mainCount, moveVisible]
     );
 
     const rename = useCallback(
@@ -318,6 +395,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             extraMenuItems={extraMenuItems}
             onRename={rename}
             onReorder={reorder}
+            mainCount={mainCount}
             headerMenu={[
                 { label: "Delete", onSelect: () => void deletePlaylistWithConfirm(playlist) },
             ]}
@@ -328,21 +406,22 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
 export function LikedSongsPage() {
     const likedTracks = useCollectionsStore(state => state.likedTracks);
     const byId = useLibraryStore(state => state.byId);
+    const deletedById = useDeletedSongsStore(state => state.byId);
 
-    const rows = useMemo<TrackListRow[]>(
+    // Likes keep their dates, so a song downloaded again returns to its place.
+    const { rows, mainCount } = useMemo(
         () =>
-            likedTracks.map(like => ({
-                key: like.trackId,
-                track: byId.get(like.trackId) ?? null,
-            })),
-        [likedTracks, byId]
+            withDeletedSection(
+                likedTracks.map(like => rowFor(like.trackId, like.trackId, byId, deletedById))
+            ),
+        [likedTracks, byId, deletedById]
     );
 
     // Available rows already have "Remove from Liked Songs" in the shared
-    // menu; unavailable ones need a way to clear them too.
+    // menu; unavailable and deleted ones need a way to clear them too.
     const extraMenuItems = useCallback(
         (row: TrackListRow) =>
-            row.track
+            row.track || row.heading !== undefined
                 ? []
                 : [
                       {
@@ -362,6 +441,7 @@ export function LikedSongsPage() {
             source={LIKED_SONGS_SOURCE}
             emptyMessage="Songs you like will appear here. Tap the heart on any song."
             extraMenuItems={extraMenuItems}
+            mainCount={mainCount}
         />
     );
 }

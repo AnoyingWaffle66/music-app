@@ -230,6 +230,23 @@ export async function appendToPlaylist(playlistId: string, trackIds: string[]): 
     return updated;
 }
 
+/**
+ * Points playlist entries and likes for `oldId` at `newId`, keeping their
+ * positions (a song's file moved, or a deleted song came back).
+ */
+export async function replaceTrackId(oldId: string, newId: string): Promise<void> {
+    if (oldId === newId) return;
+
+    const changed = await run("update playlists", () => store.replaceTrackId(oldId, newId));
+
+    if (!changed) return;
+
+    const [playlists, likes] = await Promise.all([store.listPlaylists(), store.listLikedTracks()]);
+
+    set({ playlists });
+    if (pendingLikeWrites === 0) setLikes(likes);
+}
+
 export function toggleLiked(trackId: string): Promise<void> {
     return setLiked(trackId, !get().likedIds.has(trackId));
 }

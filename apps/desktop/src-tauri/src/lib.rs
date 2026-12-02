@@ -137,6 +137,7 @@ pub fn run() {
             commands::music::scan_music_folder,
             commands::music::get_track_artwork,
             commands::track_edit::set_track_cover,
+            commands::track_delete::delete_track,
             commands::user_data::read_user_library,
             commands::user_data::write_user_library,
             online::online_search,

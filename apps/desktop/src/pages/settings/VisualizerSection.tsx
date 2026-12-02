@@ -1,3 +1,4 @@
+import { settingsSectionDomId } from "./settings-sections";
 import Slider from "rc-slider";
 
 import type { PlaybackSnapshot } from "../../playback-controller";
@@ -61,7 +62,7 @@ export function VisualizerSection() {
     const color = useVisualizerColor(controller.queue.getCurrentTrack()?.uri, settings.color);
 
     return (
-        <section className="settings-card">
+        <section className="settings-card" id={settingsSectionDomId("visualizer")}>
             <h2 className="settings-card__title">Visualizer</h2>
 
             <label className="settings-check">
