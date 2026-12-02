@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { moveEntry } from "./reorder";
+import { moveEntry } from "@music/sync";
 import type {
     LikedTrack,
     Playlist,

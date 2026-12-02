@@ -2,7 +2,7 @@ import type { UserLibraryStore } from "@music/shared-types";
 import { serverClient } from "../server/server-session";
 import { loadSettings } from "../settings";
 import { LocalJsonUserLibraryStore } from "./local-json-store";
-import { ServerUserLibraryStore } from "./server-store";
+import { ServerUserLibraryStore } from "@music/sync";
 
 /**
  * There are no accounts: on its own, a device's playlists belong to a

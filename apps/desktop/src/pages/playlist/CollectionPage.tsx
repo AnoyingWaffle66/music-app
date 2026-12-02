@@ -33,7 +33,7 @@ import { useDeletedSongsStore, type DeletedSong } from "../../stores/deleted-son
 import { getTrackMenuItems } from "../../track-actions";
 import { deleteMenuItem } from "../../track-edit-actions";
 import { restoreMenuItem, searchOnlineMenuItem } from "../../deleted-song-actions";
-import { visibleToFullIndex } from "../../user-library/reorder";
+import { visibleToFullIndex } from "@music/sync";
 import "../pages.css";
 
 /**

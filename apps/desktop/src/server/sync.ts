@@ -4,7 +4,7 @@ import { create } from "zustand";
 import type { Track } from "@music/shared-types";
 import { scanMusicFolder } from "../music-library";
 import { loadSettings } from "../settings";
-import { loadOutbox } from "../user-library/offline-outbox";
+import { loadOutbox } from "@music/sync";
 import { describeServerError, isConnected, serverClient } from "./server-session";
 
 /**
@@ -105,7 +105,7 @@ async function sync(): Promise<void> {
 
 async function sendOfflineChanges(): Promise<void> {
     const { currentUserLibraryStore, refreshCollectionsQuietly } = await import("../stores/collections-store");
-    const { ServerUserLibraryStore } = await import("../user-library/server-store");
+    const { ServerUserLibraryStore } = await import("@music/sync");
     const store = currentUserLibraryStore();
 
     if (store instanceof ServerUserLibraryStore && store.pending() > 0) {

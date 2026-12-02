@@ -1,6 +1,7 @@
 import { ApiError, type ApiClient, type Collections } from "@music/api-client";
 import type { LikedTrack, Playlist, UserLibraryStore } from "@music/shared-types";
 import { applyOp, flushOps, loadOutbox, prepareOp, saveOutbox, type OutboxOp } from "./offline-outbox";
+import { syncPlatform } from "./platform";
 
 /** How long one load's playlists and likes requests share a fetch. */
 const SHARED_LOAD_MS = 1000;
@@ -38,7 +39,7 @@ export class ServerUserLibraryStore implements UserLibraryStore {
 
     private saved(): Collections {
         try {
-            const raw = localStorage.getItem(this.cacheKey);
+            const raw = syncPlatform().storage.getItem(this.cacheKey);
             return raw ? (JSON.parse(raw) as Collections) : { playlists: [], likes: [] };
         } catch {
             return { playlists: [], likes: [] };
@@ -47,7 +48,7 @@ export class ServerUserLibraryStore implements UserLibraryStore {
 
     private save(collections: Collections): Collections {
         try {
-            localStorage.setItem(this.cacheKey, JSON.stringify(collections));
+            syncPlatform().storage.setItem(this.cacheKey, JSON.stringify(collections));
         } catch {
             // Storage full: only offline browsing is affected.
         }
@@ -81,7 +82,7 @@ export class ServerUserLibraryStore implements UserLibraryStore {
         const updated = this.save(applyOp(this.saved(), prepared));
         saveOutbox(this.serverId, [...loadOutbox(this.serverId), prepared]);
         this.loading = null;
-        window.dispatchEvent(new Event("music-outbox-changed"));
+        syncPlatform().onOutboxChanged?.();
         return updated;
     }
 
@@ -184,7 +185,7 @@ export class ServerUserLibraryStore implements UserLibraryStore {
 
     async createPlaylist(name: string, description?: string): Promise<Playlist> {
         // Chosen here, so a playlist made offline keeps its id on the server.
-        const id = crypto.randomUUID();
+        const id = syncPlatform().uuid();
 
         return this.change(
             { kind: "createPlaylist", id, name, description },

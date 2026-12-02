@@ -4,6 +4,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { ErrorBoundary } from "./components/error-boundary/ErrorBoundary";
 import { disableNativeContextMenu } from "./native-behavior";
+import { configureSync } from "@music/sync";
+
+configureSync({
+    storage: localStorage,
+    uuid: () => crypto.randomUUID(),
+    onOutboxChanged: () => window.dispatchEvent(new Event("music-outbox-changed")),
+});
 
 disableNativeContextMenu();
 

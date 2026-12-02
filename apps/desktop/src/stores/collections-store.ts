@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { LikedTrack, Playlist, UserLibraryStore } from "@music/shared-types";
-import { moveEntry } from "../user-library/reorder";
+import { moveEntry } from "@music/sync";
 import { createUserLibraryStore } from "../user-library/session";
 import { confirmDialog, notify } from "./ui-store";
 

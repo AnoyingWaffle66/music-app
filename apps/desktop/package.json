@@ -14,6 +14,7 @@
     "@music/api-client": "workspace:^",
     "@music/queue": "workspace:^",
     "@music/shared-types": "workspace:^",
+    "@music/sync": "workspace:^",
     "@tanstack/react-query": "^5.107.1",
     "@tanstack/react-virtual": "^3.14.28",
     "@tauri-apps/api": "^2.12.4",

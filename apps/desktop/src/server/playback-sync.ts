@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import type { DevicePlayback, PlaybackReport, RemoteCommand } from "@music/api-client";
 import type { Track } from "@music/shared-types";
+import { livePosition, reportPlayback } from "@music/sync";
 import { PlaybackState } from "../enums/PlaybackState";
 import type { PlaybackControllerDesktop } from "../playback-controller";
 import { hasServer } from "../settings";
@@ -15,15 +16,6 @@ import { describeServerError, serverClient } from "./server-session";
  * follows what the others play, takes their playback over ("Play here"),
  * and carries out their remote-control commands.
  */
-
-/** Waits for a burst of changes (skipping songs, seeking) to settle. */
-const REPORT_DELAY_MS = 800;
-/** Reports this often while playing, so others see the position move. */
-const HEARTBEAT_MS = 30_000;
-/** A listen counts after this long, or half the song if it's shorter. */
-const LISTEN_SECONDS = 30;
-/** Position jumps bigger than this are seeks, not listening. */
-const MAX_TICK_SECONDS = 2;
 
 function serverMode(): boolean {
     return hasServer();
@@ -49,76 +41,27 @@ function report(controller: PlaybackControllerDesktop): PlaybackReport {
 
 /** Reports playback and records listens while in server mode. */
 export function useServerPlaybackSync(controller: PlaybackControllerDesktop): void {
-    useEffect(() => {
-        let timer: ReturnType<typeof setTimeout> | null = null;
-        let lastKey = "";
-        let lastSent = 0;
-        let lastPosition = 0;
-
-        // Listening to the current song: how long, and whether it's counted.
-        let listenTrack: string | null = null;
-        let listened = 0;
-        let counted = false;
-
-        const send = () => {
-            timer = null;
-            if (!serverMode()) return;
-
-            lastSent = Date.now();
-            const state = report(controller);
-
-            void serverClient()
-                .then(client => client.reportPlayback(state))
-                .catch(() => {
-                    // Offline: the next change or heartbeat tries again.
-                });
-        };
-
-        const countListening = (trackId: string | null, playing: boolean, position: number, duration: number) => {
-            if (trackId !== listenTrack) {
-                listenTrack = trackId;
-                listened = 0;
-                counted = false;
-            } else if (playing) {
-                const tick = position - lastPosition;
-                if (tick > 0 && tick <= MAX_TICK_SECONDS) listened += tick;
-            }
-
-            lastPosition = position;
-
-            const needed = duration > 0 ? Math.min(LISTEN_SECONDS, duration / 2) : LISTEN_SECONDS;
-
-            if (!counted && trackId && listened >= needed && serverMode()) {
-                counted = true;
-                void serverClient()
-                    .then(client => client.recordPlay(trackId))
-                    .catch(() => {
-                        counted = false;
-                    });
-            }
-        };
-
-        const unsubscribe = controller.subscribe(() => {
-            const snapshot = controller.getSnapshot();
-            const trackId = controller.queue.getCurrentTrack()?.id ?? null;
-            const playing = snapshot.state === PlaybackState.PLAYING;
-            const jumped = Math.abs(snapshot.position - lastPosition) > MAX_TICK_SECONDS;
-
-            countListening(trackId, playing, snapshot.position, snapshot.duration);
-
-            // What others should hear about right away; plain progress isn't.
-            const key = `${trackId}|${playing}|${snapshot.queueVersion}`;
-            const due = key !== lastKey || jumped || (playing && Date.now() - lastSent > HEARTBEAT_MS);
-            lastKey = key;
-
-            if (due && !timer) timer = setTimeout(send, REPORT_DELAY_MS);
-        });
-
-        return () => {
-            unsubscribe();
-            if (timer) clearTimeout(timer);
-        };
-    }, [controller]);
+    useEffect(
+        () =>
+            reportPlayback(
+                {
+                    subscribe: listener => controller.subscribe(listener),
+                    report: () => report(controller),
+                    status: () => {
+                        const snapshot = controller.getSnapshot();
+                        return {
+                            trackId: controller.queue.getCurrentTrack()?.id ?? null,
+                            playing: snapshot.state === PlaybackState.PLAYING,
+                            position: snapshot.position,
+                            duration: snapshot.duration,
+                        };
+                    },
+                    queueVersion: () => controller.getSnapshot().queueVersion,
+                },
+                { enabled: serverMode, client: serverClient }
+            ),
+        [controller]
+    );
 }
 
 // ---------- Other devices ----------
@@ -171,11 +114,7 @@ export function applyPresenceEvent(payload: { deviceId: string; online: boolean 
     }));
 }
 
-/** Where a reported song is now: it keeps moving while playing. */
-export function livePosition(state: PlaybackReport, now = Date.now()): number {
-    const position = state.playing ? state.position + (now - state.positionAt) / 1000 : state.position;
-    return state.duration > 0 ? Math.min(position, state.duration) : position;
-}
+export { livePosition };
 
 export async function sendRemoteCommand(device: DevicePlayback, command: RemoteCommand): Promise<void> {
     try {

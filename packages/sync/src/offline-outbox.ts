@@ -1,5 +1,6 @@
 import { ApiError, type ApiClient, type Collections } from "@music/api-client";
 import type { LikedTrack, Playlist } from "@music/shared-types";
+import { syncPlatform } from "./platform";
 import { moveEntry } from "./reorder";
 
 /**
@@ -28,7 +29,7 @@ function now(): string {
 }
 
 function newId(): string {
-    return crypto.randomUUID();
+    return syncPlatform().uuid();
 }
 
 function playlistIn(collections: Collections, id: string): Playlist {
@@ -202,7 +203,7 @@ function key(serverId: string): string {
 
 export function loadOutbox(serverId: string): OutboxOp[] {
     try {
-        const raw = localStorage.getItem(key(serverId));
+        const raw = syncPlatform().storage.getItem(key(serverId));
         const parsed: unknown = raw ? JSON.parse(raw) : [];
         return Array.isArray(parsed) ? (parsed as OutboxOp[]) : [];
     } catch {
@@ -212,8 +213,8 @@ export function loadOutbox(serverId: string): OutboxOp[] {
 
 export function saveOutbox(serverId: string, ops: OutboxOp[]): void {
     try {
-        if (ops.length === 0) localStorage.removeItem(key(serverId));
-        else localStorage.setItem(key(serverId), JSON.stringify(ops));
+        if (ops.length === 0) syncPlatform().storage.removeItem(key(serverId));
+        else syncPlatform().storage.setItem(key(serverId), JSON.stringify(ops));
     } catch {
         // Storage full: the change stays on this device only.
     }

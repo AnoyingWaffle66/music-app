@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DownloadUpdate, Track } from "@music/shared-types";
+import { ServerEvents, type ServerEvent } from "@music/sync";
 import { hasServer } from "../settings";
 import { connectionLost, serverClient, useServerSession } from "./server-session";
 
@@ -10,27 +11,24 @@ import { connectionLost, serverClient, useServerSession } from "./server-session
  * with backoff, and catches up on everything after each (re)connect.
  */
 
-const RETRY_MIN_MS = 1000;
-const RETRY_MAX_MS = 30_000;
 /** Library events come in bursts (a scan, an album upload). */
 const LIBRARY_RELOAD_DELAY_MS = 500;
 
-interface ServerEvent {
-    type: string;
-    payload?: unknown;
-}
-
-let socket: WebSocket | null = null;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let retryDelay = RETRY_MIN_MS;
 let libraryTimer: ReturnType<typeof setTimeout> | null = null;
-let myDeviceId: string | null = null;
-/** Bumped on every (re)start, so a stale socket's events are ignored. */
-let generation = 0;
 
 function wanted(): boolean {
     return hasServer() && useServerSession.getState().url !== null;
 }
+
+const events = new ServerEvents({
+    wanted,
+    client: serverClient,
+    onEvent: handle,
+    // The SSH connection behind the tunnel may be gone: if so, reconnect it
+    // (which restarts these events); else just retry the socket.
+    transportUp: () => invoke<boolean>("ssh_connected"),
+    onTransportLost: () => connectionLost(),
+});
 
 function reloadLibrarySoon(): void {
     if (libraryTimer) clearTimeout(libraryTimer);
@@ -68,8 +66,6 @@ function catchUp(): void {
 async function handle(event: ServerEvent): Promise<void> {
     switch (event.type) {
         case "ready":
-            myDeviceId = (event.payload as { deviceId?: string })?.deviceId ?? null;
-            retryDelay = RETRY_MIN_MS;
             catchUp();
             return;
 
@@ -106,7 +102,7 @@ async function handle(event: ServerEvent): Promise<void> {
         case "collections": {
             // This device already shows its own changes.
             const by = (event.payload as { by?: string | null })?.by;
-            if (by && by === myDeviceId) return;
+            if (by && by === events.deviceId) return;
             await reloadCollections();
             return;
         }
@@ -135,7 +131,7 @@ async function handle(event: ServerEvent): Promise<void> {
 
         case "command": {
             const { applyCommandEvent } = await import("./playback-sync");
-            applyCommandEvent(event.payload as Parameters<typeof applyCommandEvent>[0], myDeviceId);
+            applyCommandEvent(event.payload as Parameters<typeof applyCommandEvent>[0], events.deviceId);
             return;
         }
 
@@ -148,7 +144,7 @@ async function handle(event: ServerEvent): Promise<void> {
         case "serverRemoved": {
             // Another device removed the server: forget it here too.
             const by = (event.payload as { by?: string })?.by;
-            if (by === myDeviceId) return;
+            if (by === events.deviceId) return;
 
             const { forgetServerData } = await import("./remove-server");
             const server = (await import("../settings")).loadSettings().server;
@@ -172,93 +168,16 @@ async function handle(event: ServerEvent): Promise<void> {
     }
 }
 
-function scheduleRetry(): void {
-    if (retryTimer || !wanted()) return;
-
-    retryTimer = setTimeout(() => {
-        retryTimer = null;
-        void connect();
-    }, retryDelay);
-
-    retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
-}
-
-async function connect(): Promise<void> {
-    if (!wanted() || socket) return;
-
-    const mine = ++generation;
-    let url: string;
-    let token: string | null;
-
-    try {
-        const client = await serverClient();
-        url = client.eventsUrl();
-        token = client.deviceToken;
-    } catch {
-        scheduleRetry();
-        return;
-    }
-
-    if (mine !== generation || !token) return;
-
-    const ws = new WebSocket(url);
-    socket = ws;
-
-    ws.onopen = () => ws.send(JSON.stringify({ token }));
-
-    ws.onmessage = message => {
-        if (mine !== generation) return;
-
-        try {
-            void handle(JSON.parse(String(message.data)) as ServerEvent).catch(error =>
-                console.error(`Server event failed: ${error}`)
-            );
-        } catch {
-            // Not JSON: ignore.
-        }
-    };
-
-    ws.onclose = () => {
-        if (socket === ws) socket = null;
-        if (mine !== generation) return;
-
-        // The SSH connection behind the tunnel may be gone: if so, reconnect
-        // it (which restarts these events); else just retry the socket.
-        void invoke<boolean>("ssh_connected").then(up => {
-            if (up) scheduleRetry();
-            else connectionLost();
-        });
-    };
-
-    // An error is followed by close, which retries.
-    ws.onerror = () => {};
-}
-
 /** Connects when the settings call for it (server mode); else disconnects. */
 export function startServerEvents(): void {
-    if (!wanted()) {
-        stopServerEvents();
-        return;
-    }
-
-    void connect();
+    events.start();
 }
 
 export function stopServerEvents(): void {
-    generation++;
-    myDeviceId = null;
-
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = null;
-    retryDelay = RETRY_MIN_MS;
-
-    const current = socket;
-    socket = null;
-    current?.close();
+    events.stop();
 }
 
 /** Reconnects from scratch (e.g. after pairing again or switching mode). */
 export function restartServerEvents(): void {
-    stopServerEvents();
-    startServerEvents();
+    events.restart();
 }

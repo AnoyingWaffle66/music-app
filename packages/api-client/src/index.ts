@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Client for the self-hosted music server's HTTP API (apps/server).
  *
  * Responses are validated, so pointing a device at something that isn't a
@@ -396,22 +396,30 @@ export class ApiClient {
         if (body !== undefined) headers["Content-Type"] = "application/json";
 
         let response: Response;
+        // Not `AbortSignal.timeout`: React Native's runtime lacks it.
+        const abort = new AbortController();
+        let timedOut = false;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            abort.abort();
+        }, timeoutMs);
 
         try {
             response = await fetch(`${this.baseUrl}${path}`, {
                 method,
                 headers,
                 body: body === undefined ? undefined : JSON.stringify(body),
-                signal: AbortSignal.timeout(timeoutMs),
+                signal: abort.signal,
             });
-        } catch (error) {
-            const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+        } catch {
             throw new ApiError(
                 "network",
                 timedOut
                     ? "The server didn't answer in time."
                     : "Couldn't reach the server. Check the address and that the server is running."
             );
+        } finally {
+            clearTimeout(timer);
         }
 
         const text = await response.text();
@@ -789,6 +797,21 @@ export class ApiClient {
     }
 
     /** The WebSocket address for live events (see apps/server/src/events.rs). */
+    /** The song's audio file (send {@link authHeaders} with it). */
+    trackFileUrl(trackId: string): string {
+        return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/file`;
+    }
+
+    /** The song's cover image (send {@link authHeaders} with it). */
+    artworkUrl(trackId: string): string {
+        return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/artwork`;
+    }
+
+    /** Headers that sign a request as this device. */
+    authHeaders(): Record<string, string> {
+        return this.token ? { Authorization: `Bearer ${this.token}` } : {};
+    }
+
     eventsUrl(): string {
         return `${this.baseUrl.replace(/^http/, "ws")}/api/events`;
     }

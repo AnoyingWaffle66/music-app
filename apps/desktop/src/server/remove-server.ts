@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import type { LikedTrack, Playlist } from "@music/shared-types";
 import { loadSettings, mergeSettings } from "../settings";
-import { clearOutbox } from "../user-library/offline-outbox";
+import { clearOutbox } from "@music/sync";
 import { describeServerError, forgetServer, isConnected, serverClient } from "./server-session";
 
 /**
