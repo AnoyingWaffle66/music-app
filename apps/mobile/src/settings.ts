@@ -1,0 +1,52 @@
+import { create } from "zustand";
+import { readJson, writeJson } from "./platform/storage";
+
+/**
+ * The server this phone joined: the user's account on a Linux machine,
+ * reached over SSH. Secrets (this phone's SSH key and its server token) are
+ * in the secure store, not here.
+ */
+export interface ServerConnection {
+    /** A Tailscale name, hostname or IP. */
+    host: string;
+    port: number;
+    /** The account on that machine. */
+    user: string;
+    /** The machine's SSH identity, remembered when joining; a change is refused. */
+    hostKey: string;
+    serverId: string;
+    serverName: string;
+    /** This phone's id on the server. */
+    deviceId: string;
+}
+
+export interface Settings {
+    server: ServerConnection | null;
+    /** Playlists (and "liked" for Liked Songs) kept on the phone to play offline. */
+    downloadedPlaylists: string[];
+    shuffle: boolean;
+    /** Start over at the end of the queue. */
+    looping: boolean;
+}
+
+const KEY = "music-settings";
+const DEFAULTS: Settings = {
+    server: null,
+    downloadedPlaylists: [],
+    shuffle: false,
+    looping: true,
+};
+
+export const useSettings = create<Settings>(() => ({
+    ...DEFAULTS,
+    ...readJson<Partial<Settings>>(KEY, {}),
+}));
+
+export function settings(): Settings {
+    return useSettings.getState();
+}
+
+export function updateSettings(change: Partial<Settings>): void {
+    useSettings.setState(change);
+    writeJson(KEY, useSettings.getState());
+}

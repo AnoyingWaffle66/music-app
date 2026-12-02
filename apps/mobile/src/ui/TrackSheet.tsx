@@ -1,0 +1,130 @@
+import { useState } from "react";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { MaterialIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { addToPlaylist, createPlaylist, removeFromPlaylist, setLiked, useCollections } from "../library/collections-store";
+import { player } from "../playback/controller";
+import { Cover } from "./Cover";
+import { promptText } from "./prompt-store";
+import { colors } from "./theme";
+import { closeTrackSheet, useTrackSheet } from "./track-sheet";
+
+/** Actions for a long-pressed song: queue, like, add to or remove from a playlist. */
+export function TrackSheet() {
+    const { track, context } = useTrackSheet();
+    const liked = useCollections(state => (track ? state.likedIds.has(track.id) : false));
+    const playlists = useCollections(state => state.playlists);
+    const [picking, setPicking] = useState(false);
+    const insets = useSafeAreaInsets();
+
+    const close = () => {
+        setPicking(false);
+        closeTrackSheet();
+    };
+
+    const act = (action: () => void) => () => {
+        action();
+        close();
+    };
+
+    return (
+        <Modal visible={track !== null} transparent animationType="slide" onRequestClose={close}>
+            <Pressable style={styles.backdrop} onPress={close} />
+            {track && (
+                <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
+                    <View style={styles.header}>
+                        <Cover trackId={track.id} size={48} />
+                        <View style={{ flex: 1 }}>
+                            <Text style={styles.title} numberOfLines={1}>
+                                {track.title}
+                            </Text>
+                            <Text style={styles.subtitle} numberOfLines={1}>
+                                {track.artist ?? "Unknown artist"}
+                            </Text>
+                        </View>
+                    </View>
+
+                    {picking ? (
+                        <ScrollView style={{ maxHeight: 360 }}>
+                            <Item
+                                icon="add"
+                                label="New playlist…"
+                                onPress={() => {
+                                    const id = track.id;
+                                    close();
+                                    promptText("New playlist", "Name", "", async name => {
+                                        const playlist = await createPlaylist(name);
+                                        if (playlist) await addToPlaylist(playlist.id, [id]);
+                                    });
+                                }}
+                            />
+                            {playlists.map(playlist => (
+                                <Item
+                                    key={playlist.id}
+                                    icon="queue-music"
+                                    label={playlist.name}
+                                    onPress={act(() => void addToPlaylist(playlist.id, [track.id]))}
+                                />
+                            ))}
+                        </ScrollView>
+                    ) : (
+                        <>
+                            <Item icon="playlist-play" label="Play next" onPress={act(() => player.enqueueNext(track))} />
+                            <Item icon="queue" label="Add to queue" onPress={act(() => player.enqueue(track))} />
+                            <Item
+                                icon={liked ? "favorite" : "favorite-border"}
+                                label={liked ? "Remove from Liked Songs" : "Add to Liked Songs"}
+                                onPress={act(() => void setLiked(track.id, !liked))}
+                            />
+                            <Item icon="playlist-add" label="Add to playlist…" onPress={() => setPicking(true)} />
+                            {context.playlistId && context.entryId && (
+                                <Item
+                                    icon="remove-circle-outline"
+                                    label="Remove from this playlist"
+                                    onPress={act(() => void removeFromPlaylist(context.playlistId!, context.entryId!))}
+                                />
+                            )}
+                        </>
+                    )}
+                </View>
+            )}
+        </Modal>
+    );
+}
+
+function Item({ icon, label, onPress }: { icon: keyof typeof MaterialIcons.glyphMap; label: string; onPress: () => void }) {
+    return (
+        <Pressable onPress={onPress} style={({ pressed }) => [styles.item, pressed && { backgroundColor: colors.raised }]}>
+            <MaterialIcons name={icon} size={22} color={colors.text} />
+            <Text style={styles.itemLabel}>{label}</Text>
+        </Pressable>
+    );
+}
+
+const styles = StyleSheet.create({
+    backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)" },
+    sheet: {
+        backgroundColor: colors.surface,
+        borderTopLeftRadius: 16,
+        borderTopRightRadius: 16,
+        paddingTop: 8,
+    },
+    header: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        padding: 16,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: colors.border,
+    },
+    title: { color: colors.text, fontSize: 16, fontWeight: "600" },
+    subtitle: { color: colors.muted, fontSize: 13, marginTop: 2 },
+    item: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 16,
+        paddingHorizontal: 20,
+        paddingVertical: 14,
+    },
+    itemLabel: { color: colors.text, fontSize: 15 },
+});
