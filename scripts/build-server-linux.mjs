@@ -72,7 +72,7 @@ function buildWithDocker() {
 let built;
 
 // cargo-zigbuild finds zig itself (also the pip "ziglang" package).
-if (works("cargo", ["zigbuild", "--version"])) {
+if (works("cargo", ["zigbuild", "--help"])) {
     built = buildWithZig();
 } else if (process.platform === "win32" && works("wsl.exe", ["--", "bash", "-lc", "'source ~/.cargo/env 2>/dev/null; command -v cargo && command -v musl-gcc'"])) {
     built = buildWithWsl();
