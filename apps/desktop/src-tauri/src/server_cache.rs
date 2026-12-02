@@ -559,6 +559,113 @@ pub async fn server_cache_clear(cache: Cache<'_>) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+/// Deletes every server song on this device, downloaded playlists too
+/// (the server is being removed).
+#[tauri::command]
+pub async fn server_cache_clear_all(cache: Cache<'_>) -> Result<(), String> {
+    let dirs = [cache.tracks_dir.clone(), cache.pinned_dir.clone(), cache.library_dir.clone()];
+    lock(&cache.local_files).clear();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        for dir in dirs {
+            let _ = fs::remove_dir_all(dir);
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyBackFile {
+    id: String,
+    /// Where it goes in the folder, e.g. `Artist/Album/01 - Song.m4a`.
+    relative_path: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyBackSummary {
+    copied: usize,
+    /// Already in the folder.
+    skipped: usize,
+    failed: usize,
+}
+
+pub const COPY_BACK_EVENT: &str = "copyback:progress";
+
+/// A relative path that stays inside the folder.
+fn safe_relative(path: &str) -> Option<PathBuf> {
+    let relative = PathBuf::from(path.replace(std::path::MAIN_SEPARATOR, "/").replace(char::from(92), "/"));
+    relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+        .then_some(relative)
+        .filter(|relative| !relative.as_os_str().is_empty())
+}
+
+/// Copies the server's songs into `folder`, keeping the server's layout
+/// (before removing the server). Songs saved on this device are copied
+/// from here; the rest are downloaded. Progress as `copyback:progress`.
+#[tauri::command]
+pub async fn server_copy_back(
+    app: AppHandle,
+    folder: String,
+    files: Vec<CopyBackFile>,
+    cache: Cache<'_>,
+) -> Result<CopyBackSummary, String> {
+    let folder = PathBuf::from(folder);
+    let total = files.len();
+    let mut summary = CopyBackSummary { copied: 0, skipped: 0, failed: 0 };
+
+    for (index, file) in files.iter().enumerate() {
+        let _ = app.emit(COPY_BACK_EVENT, PinProgress { done: index, total });
+
+        let Some(relative) = safe_relative(&file.relative_path) else {
+            summary.failed += 1;
+            continue;
+        };
+        let destination = folder.join(relative);
+
+        if destination.exists() || cache.local_file(&file.id).is_some() {
+            summary.skipped += 1;
+            continue;
+        }
+
+        let extension = destination.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let saved = [cache.pinned_path(&file.id, &extension), cache.track_path(&file.id, &extension)]
+            .into_iter()
+            .find(|path| path.is_file());
+
+        let result = match saved {
+            Some(saved) => {
+                let copy = async {
+                    if let Some(parent) = destination.parent() {
+                        tokio::fs::create_dir_all(parent).await?;
+                    }
+                    tokio::fs::copy(&saved, &destination).await.map(|_| ())
+                };
+                copy.await.map_err(|error| error.to_string())
+            }
+            None => cache.download_track(&file.id, &destination).await,
+        };
+
+        match result {
+            Ok(()) => summary.copied += 1,
+            Err(error) => {
+                summary.failed += 1;
+                eprintln!("Couldn't copy {} back: {}", file.relative_path, error);
+                if cache.active().is_err() {
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    let _ = app.emit(COPY_BACK_EVENT, PinProgress { done: total, total });
+    Ok(summary)
+}
+
 fn library_file(cache: &ServerCache, server_id: &str) -> Result<PathBuf, String> {
     if server_id.is_empty() || !server_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err("Invalid server id".into());
@@ -882,6 +989,15 @@ mod tests {
         assert!(cache.pinned_path("abc", "mp3").is_file());
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn copied_back_songs_stay_inside_the_folder() {
+        assert_eq!(safe_relative("Artist/Album/01 - Song.m4a"), Some(PathBuf::from("Artist/Album/01 - Song.m4a")));
+        assert_eq!(safe_relative(&format!("Artist{}Song.mp3", char::from(92))), Some(PathBuf::from("Artist/Song.mp3")));
+        assert_eq!(safe_relative("../escape.mp3"), None);
+        assert_eq!(safe_relative("/etc/passwd"), None);
+        assert_eq!(safe_relative(""), None);
     }
 
     #[test]

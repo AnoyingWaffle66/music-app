@@ -807,3 +807,38 @@
 .server-form__port {
     max-width: 100px;
 }
+
+.server-remove {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.server-remove__choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid #1f1f1f;
+    border-radius: 8px;
+    color: #ddd;
+    font-size: 13.5px;
+    cursor: pointer;
+}
+
+.server-remove__choice--selected {
+    border-color: #444;
+    background: #141414;
+}
+
+.server-remove__choice input {
+    margin-top: 3px;
+}
+
+.server-remove__text {
+    display: block;
+    margin-top: 2px;
+    color: #999;
+    font-size: 12.5px;
+    line-height: 1.5;
+}

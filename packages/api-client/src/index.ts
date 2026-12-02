@@ -496,6 +496,11 @@ export class ApiClient {
         return this.request("DELETE", `/api/devices/${encodeURIComponent(id)}`, null);
     }
 
+    /** Warns the other devices that this server is about to be removed. */
+    retire(): Promise<void> {
+        return this.request("POST", "/api/server/retire", null);
+    }
+
     /** A one-time code for pairing another device. */
     createPairingCode(): Promise<PairingCode> {
         return this.request("POST", "/api/pairing-codes", pairingCodeSchema);

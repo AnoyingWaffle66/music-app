@@ -145,6 +145,21 @@ async function handle(event: ServerEvent): Promise<void> {
             return;
         }
 
+        case "serverRemoved": {
+            // Another device removed the server: forget it here too.
+            const by = (event.payload as { by?: string })?.by;
+            if (by === myDeviceId) return;
+
+            const { forgetServerData } = await import("./remove-server");
+            const server = (await import("../settings")).loadSettings().server;
+            stopServerEvents();
+            if (server) await forgetServerData(server.serverId);
+
+            const { notify } = await import("../stores/ui-store");
+            notify("The server was removed from another device. This app now uses its own music folder.");
+            return;
+        }
+
         case "resync":
             catchUp();
             return;

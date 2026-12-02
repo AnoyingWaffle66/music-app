@@ -89,7 +89,14 @@ Mobile-specific audio, filesystem, notification, and background execution code b
 
 The optional self-hosted server (`music-server`). It runs the same `crates/music-core` code as the desktop's local mode, behind an HTTP API under `/api`.
 
-There are no user accounts: the server itself is the account, and every device paired with it shares the same library, playlists and history. A device pairs by sending a one-time pairing code (printed by the server at startup or by `music-server pairing-code`, or made by an already paired device) and receives a device token, which it sends as `Authorization: Bearer`. The server stores only hashes of codes and tokens. Devices can be renamed and revoked.
+There are no user accounts: the server is the user's own account on a Linux machine, and every device that uses it shares the same library, playlists and history.
+
+How the desktop app installs and reaches it (`apps/desktop/src-tauri/src/ssh/`):
+
+- **Reaching it:** the app reaches the server over SSH, usually through Tailscale. The server listens on 127.0.0.1 only, and the app talks to it through a local SSH tunnel.
+- **Installing:** the app installs the server under `~/.music-server` (program, `server.toml`, `data/`, `library/`) and runs it with `music-server service install`, which uses a systemd user unit or a detached process plus an `@reboot` crontab line.
+- **Upgrading:** the app upgrades the server when it carries a newer build.
+- **Pairing:** each device pairs automatically. It gets a one-time code with `music-server pairing-code --json` over SSH and receives a device token, which it sends as `Authorization: Bearer`. The server stores only hashes of codes and tokens.
 
 Responsibilities:
 
@@ -360,9 +367,9 @@ flowchart TB
 
 The server is optional for local playback. A desktop or mobile client can play music available on its own device without connecting to a server.
 
-On the desktop, Settings > Server chooses where the library comes from: the device's music folder, or the paired server's library.
+On the desktop there's no mode to choose: with a server, the library is the server's songs plus this device's music-folder songs the server doesn't have yet, which sync uploads. Without a server, the library is the music folder.
 
-In server mode:
+With a server:
 
 - The song list comes from `GET /api/library`. A copy is kept on the device so the library can be browsed offline.
 - Server songs get uris of the form `musicserver:<track id>.<ext>`.
@@ -372,7 +379,7 @@ In server mode:
 - Covers come from `GET /api/tracks/{id}/artwork` into the same artwork cache local covers use.
 - Cached songs keep playing without a connection.
 
-In server mode, playlists, likes and the deleted-songs list are also the server's, shared by every paired device:
+Playlists, likes and the deleted-songs list are also the server's, shared by every device:
 
 - The desktop swaps its `UserLibraryStore` for a server-backed one (`src/user-library/server-store.ts`), so the UI is unchanged.
 - That store keeps the last copy on the device for browsing offline. Changes need the server.
@@ -386,7 +393,7 @@ Track ids come from the audio itself, so the same song has the same id locally a
 
 The server rescans its library folder on start, when the folder setting changes, on request, and (unless turned off) when files in it change.
 
-In server mode, online search and matching (Deezer, MusicBrainz), previews, downloads, re-downloads and cover changes also run on the server, into its library:
+While connected, online search and matching (Deezer, MusicBrainz), previews, downloads, re-downloads and cover changes also run on the server, into its library:
 
 - Downloads are named by the server's naming template.
 - A limited number run at once.
@@ -402,7 +409,7 @@ Paired devices get live updates over a WebSocket at `/api/events`. A device auth
 
 The desktop applies these through the same code paths as its own local events (`src/server/server-events.ts`), and catches up on everything after each reconnect.
 
-In server mode the server also runs Spotify imports (`apps/server/src/spotify_import.rs`), so they finish with every device closed:
+The server also runs Spotify imports (`apps/server/src/spotify_import.rs`), so they finish with every device closed:
 
 - **Login:** a device logs in with Spotify, since that needs a browser, and hands the refresh token to the server (`POST /api/spotify/session`). The server then holds the only copy, because Spotify may change the token on refresh.
 - **Placing songs:** songs already in the library go straight into their playlists (at their Spotify position) and likes (with Spotify's date).
@@ -410,6 +417,22 @@ In server mode the server also runs Spotify imports (`apps/server/src/spotify_im
 - **Storage:** the queue, playlist links and positions are kept in the database, and imports carry on after a restart.
 
 The desktop's import store mirrors the server's queue through `spotifyImport` events. Download events carry what's being downloaded, so every device shows downloads started elsewhere.
+
+**Sync is automatic** (`apps/desktop/src/server/sync.ts`) and runs on every (re)connect:
+
+- **Offline changes:** playlist and like changes made offline are queued (`offline-outbox.ts`) and sent in order.
+- **First connection:** this device's own playlists and likes are copied once per server.
+- **Songs:** music-folder songs the server lacks, including those downloaded while offline, are uploaded.
+
+**Offline playback:** playlists marked for download keep their songs on the device, outside the cache's size limit, so they play offline.
+
+**Removing a server** asks each time:
+
+- copy everything back to the device, then delete it from the server;
+- delete it without copying;
+- or only remove this device.
+
+Other devices hear about a removal through a `serverRemoved` event and forget the server.
 
 Devices also share playback through the server (`apps/server/src/playback.rs`, `apps/desktop/src/server/playback-sync.ts`):
 
@@ -457,6 +480,7 @@ flowchart TD
 | Data | Primary Storage |
 |---|---|
 | Paired devices (token hashes) and pairing codes | Server SQLite |
+| This device's SSH key and server token | The device's OS credential store |
 | Server settings | Server SQLite |
 | Server library metadata | Server SQLite |
 | Server playlists and favorites | Server SQLite |

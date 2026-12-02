@@ -44,3 +44,18 @@ pub async fn get_track_artwork(
 pub fn legacy_track_ids(uris: Vec<String>) -> HashMap<String, String> {
     library::legacy_track_ids(uris)
 }
+
+/// A music folder for this device when it has none: `<Music>/Music Player`
+/// (created). Used to bring a server's songs back to the device.
+#[tauri::command]
+pub fn default_music_folder(app: AppHandle) -> Result<String, String> {
+    let base = app
+        .path()
+        .audio_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Music")))
+        .map_err(|error| format!("Can't find a folder for music: {}", error))?;
+    let folder = base.join("Music Player");
+
+    std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't create {}: {}", folder.display(), error))?;
+    Ok(folder.to_string_lossy().into_owned())
+}
