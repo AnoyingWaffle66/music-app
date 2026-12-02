@@ -9,6 +9,7 @@
     "dev:mobile": "pnpm --filter @music/mobile start",
     "dev:server": "cargo run -p music-server -- --config apps/server/server.dev.toml",
     "build:server-linux": "node scripts/build-server-linux.mjs",
+    "release:desktop": "pnpm build:server-linux && pnpm --filter @music/desktop tauri build",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write ."

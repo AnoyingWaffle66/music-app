@@ -29,4 +29,6 @@ Other devices join by setting up with the same login. Removing the server from t
 
 `pnpm build:server-linux` builds the Linux server program that the app bundles and uploads. It needs one of these: `cargo-zigbuild` (with zig), Rust in WSL, or Docker.
 
+`pnpm release:desktop` builds the server program and then the app's installers, which carry it, so people installing the app need nothing else. A plain `tauri build` stops if the server program hasn't been built.
+
 `pnpm dev:server` runs a server locally with `apps/server/server.dev.toml`. It keeps its data in `apps/server/dev-data/` and its music in `apps/server/dev-library/`.
