@@ -36,6 +36,21 @@ fn forget_key(target: &Target) {
     }
 }
 
+fn store_key(target: &Target, pem: &str) -> SshResult<()> {
+    key_entry(target)?
+        .set_password(pem)
+        .map_err(|error| SshError::other(format!("Couldn't save this device's key: {}", error)))
+}
+
+/// Runs a credential-store call off the async runtime. On Linux the store's
+/// blocking API drives its own runtime (zbus), which panics if started from
+/// inside a tokio worker.
+async fn off_runtime<T: Send + 'static>(job: impl FnOnce() -> SshResult<T> + Send + 'static) -> SshResult<T> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|error| SshError::other(format!("Credential store task failed: {}", error)))?
+}
+
 /// The server program this app carries, and its hash (to spot upgrades).
 fn program(app: &AppHandle) -> Option<(Vec<u8>, String)> {
     let path = app.path().resolve(PROGRAM_RESOURCE, BaseDirectory::Resource).ok()?;
@@ -92,7 +107,12 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
 
     progress(&app, "connecting");
 
-    let saved = saved_key(&target)?.map(|pem| decode_key(&pem)).transpose()?;
+    let saved = off_runtime({
+        let target = target.clone();
+        move || saved_key(&target)
+    })
+    .await?
+    .map(|pem| decode_key(&pem)).transpose()?;
     let session = connect(&target, request.host_key.clone(), saved.as_ref(), request.password.as_deref()).await?;
 
     // Signed in with the password: give this device its own key, so the
@@ -103,9 +123,12 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
             None => new_device_key(&format!("{} {}", KEY_COMMENT_PREFIX, request.device_name.trim()))?,
         };
         session.authorize_key(&authorized_line(&key)?).await?;
-        key_entry(&target)?
-            .set_password(&encode_key(&key)?)
-            .map_err(|error| SshError::other(format!("Couldn't save this device's key: {}", error)))?;
+        let pem = encode_key(&key)?;
+        off_runtime({
+            let target = target.clone();
+            move || store_key(&target, &pem)
+        })
+        .await?;
     }
 
     progress(&app, "installing");
@@ -213,7 +236,12 @@ pub async fn ssh_remove(mode: RemoveMode, state: State<'_, Arc<SshState>>) -> Re
     let target = live.session.target.clone();
     let result = match mode {
         RemoveMode::Wipe => live.session.wipe().await,
-        RemoveMode::Leave => match saved_key(&target)?.map(|pem| decode_key(&pem)).transpose()? {
+        RemoveMode::Leave => match off_runtime({
+            let target = target.clone();
+            move || saved_key(&target)
+        })
+        .await?
+        .map(|pem| decode_key(&pem)).transpose()? {
             Some(key) => live.session.revoke_key(&authorized_line(&key)?).await,
             None => Ok(()),
         },
@@ -221,8 +249,11 @@ pub async fn ssh_remove(mode: RemoveMode, state: State<'_, Arc<SshState>>) -> Re
 
     live.session.close().await;
     result?;
-    forget_key(&target);
-    Ok(())
+    off_runtime(move || {
+        forget_key(&target);
+        Ok(())
+    })
+    .await
 }
 
 /// Forgets this device's key for a server without contacting it (it's gone).
