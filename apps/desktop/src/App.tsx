@@ -2,6 +2,7 @@
 
 import { BottomBar } from "./components/bottom-bar/BottomBar";
 import { DialogHost } from "./components/dialogs/DialogHost";
+import { ErrorBoundary } from "./components/error-boundary/ErrorBoundary";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { DownloadsPage } from "./pages/downloads/DownloadsPage";
 import { PlayerPage } from "./pages/player/PlayerPage";
@@ -34,6 +35,17 @@ import { setUpDeletedSongs } from "./deleted-song-actions";
 import "./App.css";
 
 function MainView() {
+    const page = useNavigationStore(state => state.page);
+
+    // Keyed by page so going to another page clears an error.
+    return (
+        <ErrorBoundary resetKey={page}>
+            <PageView />
+        </ErrorBoundary>
+    );
+}
+
+function PageView() {
     const page = useNavigationStore(state => state.page);
 
     switch (page.name) {

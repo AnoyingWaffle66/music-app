@@ -427,6 +427,7 @@ pub fn server_prefetch(uris: Vec<String>, cache: Cache<'_>) {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CacheUsage {
     bytes: u64,
     files: usize,
