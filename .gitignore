@@ -25,3 +25,4 @@ apps/server/server.toml
 apps/server/dev-data/
 apps/server/dev-library/
 apps/desktop/src-tauri/resources/server/music-server-*
+apps/desktop/src-tauri/gen/schemas/linux-schema.json
