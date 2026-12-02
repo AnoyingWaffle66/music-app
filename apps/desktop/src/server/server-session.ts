@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
+import { promptDialog } from "../stores/ui-store";
 
 /**
  * The connection to the user's server: their account on a Linux machine,
@@ -70,6 +71,8 @@ const STEP_LABELS: Record<string, string> = {
     installing: "Installing the server…",
     starting: "Starting the server…",
     pairing: "Pairing this device…",
+    choosingLibrary: "Choosing the music folder…",
+    movingLibrary: "Moving the music folder…",
 };
 
 export function stepLabel(step: string): string {
@@ -78,10 +81,12 @@ export function stepLabel(step: string): string {
 
 /** Matches `SshError` in src-tauri/src/ssh/mod.rs. */
 interface SshError {
-    kind: "unreachable" | "hostKeyChanged" | "authFailed" | "unsupported" | "other";
+    kind: "unreachable" | "hostKeyChanged" | "authFailed" | "needsLibraryDir" | "unsupported" | "other";
     message: string;
     /** authFailed while setting up: this device's key. */
     publicKey?: string | null;
+    /** needsLibraryDir: the folder to offer. */
+    suggested?: string;
 }
 
 function isSshError(error: unknown): error is SshError {
@@ -153,6 +158,7 @@ async function sshConnect(request: {
     hostKey: string | null;
     wantPairingCode: boolean;
     deviceName: string;
+    libraryDir?: string;
 }, onStep: (step: string) => void): Promise<ConnectResult> {
     const stop = await listen<string>("ssh:progress", event => onStep(event.payload));
 
@@ -296,21 +302,64 @@ export function connectionLost(message = "Lost the connection to the server."): 
     void connectServer();
 }
 
+/** The music folder typed last while setting up, offered again after a failed try. */
+let lastLibraryDir: string | null = null;
+
+/** A folder path on the server: absolute, or under the home folder. */
+export function isServerFolderPath(path: string): boolean {
+    return path.startsWith("/") || path === "~" || path.startsWith("~/");
+}
+
+/** Asks where a new server keeps the music. Null if cancelled. */
+function askLibraryDir(suggested: string): Promise<string | null> {
+    return promptDialog({
+        title: "Music folder on the server",
+        message:
+            "Where should the server keep your music? Any folder on the server works, for example a mounted drive like /mnt/music. " +
+            "It's created if it doesn't exist, and your account on the server must be able to write to it.",
+        initialValue: lastLibraryDir ?? suggested,
+        placeholder: suggested,
+        maxLength: 4096,
+        isValid: isServerFolderPath,
+        confirmLabel: "Set up server",
+    });
+}
+
 /**
  * Sets up a server from the form: connects over SSH with the password (it
  * may be empty; it's used once and never stored), installs and starts the
  * server program, pairs this device, and switches the library to the
- * server's. A second device does the same and joins the existing server.
+ * server's. A new install first asks where the music goes; a second device
+ * joins the existing server without asking.
  */
 export async function setUpServer(host: string, user: string, password: string, port = 22): Promise<boolean> {
     set({ setup: { phase: "working", step: "connecting" } });
 
     try {
         const deviceName = await defaultDeviceName();
-        const result = await sshConnect(
-            { host: host.trim(), port, user: user.trim(), password, hostKey: null, wantPairingCode: true, deviceName },
-            step => set({ setup: { phase: "working", step } })
-        );
+        const onStep = (step: string) => set({ setup: { phase: "working", step } });
+        const request = { host: host.trim(), port, user: user.trim(), password, hostKey: null, wantPairingCode: true, deviceName };
+
+        let result: ConnectResult;
+        try {
+            result = await sshConnect(request, onStep);
+        } catch (error) {
+            if (!(isSshError(error) && error.kind === "needsLibraryDir")) throw error;
+
+            // Not installed yet: nothing has changed on the server so far.
+            onStep("choosingLibrary");
+            const libraryDir = await askLibraryDir(error.suggested ?? "~/Music");
+            if (libraryDir === null) {
+                set({ setup: { phase: "idle" } });
+                return false;
+            }
+
+            lastLibraryDir = libraryDir;
+            onStep("connecting");
+            result = await sshConnect({ ...request, libraryDir }, onStep);
+        }
+
+        lastLibraryDir = null;
 
         if (!result.pairingCode) throw new Error("The server didn't give a pairing code.");
 
@@ -481,6 +530,49 @@ export async function rescanServerLibrary(): Promise<void> {
         void waitForScan();
     } catch (error) {
         handleError(error, "rescan the server's library");
+    }
+}
+
+/**
+ * Moves the server's music folder (asking where). Songs in the old folder
+ * stay there; the server restarts and shows what's in the new one.
+ */
+export async function changeServerLibraryDir(): Promise<boolean> {
+    const current = get().library?.libraryPath ?? get().info?.libraryPath ?? "";
+
+    const path = await promptDialog({
+        title: "Change the music folder",
+        message:
+            "The server will use the music in this folder, for example a mounted drive like /mnt/music. " +
+            `Songs already in ${current || "the current folder"} stay there and aren't moved: move them yourself to keep them. ` +
+            "The folder is created if it doesn't exist, and your account on the server must be able to write to it.",
+        initialValue: current,
+        maxLength: 4096,
+        isValid: path => isServerFolderPath(path) && path !== current,
+        confirmLabel: "Change folder",
+    });
+    if (path === null) return false;
+
+    set({ status: { kind: "connecting", step: "movingLibrary" } });
+
+    try {
+        await invoke<string>("ssh_set_library_dir", { path });
+        set({ status: { kind: "online" }, error: null });
+        restartEvents();
+        await refreshServer();
+        await reloadLibrary();
+        return true;
+    } catch (error) {
+        // Still connected unless the SSH session went away.
+        const connected = await invoke<boolean>("ssh_connected").catch(() => false);
+        if (connected) {
+            set({ status: { kind: "online" }, error: `Couldn't change the music folder: ${describeServerError(error)}` });
+            restartEvents();
+        } else {
+            set({ status: { kind: "online" } });
+            connectionLost(describeServerError(error));
+        }
+        return false;
     }
 }
 

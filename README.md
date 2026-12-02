@@ -20,6 +20,7 @@ In the app, Settings > Server sets up a server from nothing. You need:
 The app does the rest:
 
 - It installs the server program under `~/.music-server` on your account and runs it in the background.
+- It asks which folder on the server holds the music (`~/Music` by default, or e.g. a mounted drive at `/mnt/music`). You can change it later in Settings → Server.
 - It reaches the server through SSH only, so there are no ports to open.
 - It gives each device its own key, so the password is used once and never stored.
 - If the server only accepts SSH keys (no passwords), it signs in with your own key: one in `~/.ssh` without a passphrase, or one loaded in your SSH agent (`ssh-add`). Otherwise it shows this device's key and a command to add it. Run that command on a computer that can already log in, then set up again.

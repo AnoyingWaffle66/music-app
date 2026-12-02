@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { ServerDevice } from "@music/api-client";
 import { pluralize } from "../../format";
 import {
+    changeServerLibraryDir,
     connectServer,
     loadCacheUsage,
     refreshServer,
@@ -66,8 +67,8 @@ function SetupForm() {
             <p className="settings-card__text">
                 Your server is a Linux computer (Intel/AMD) you can log in to over SSH, for example
                 through Tailscale. Enter that login: the app installs and runs everything it needs
-                there, under your account, with nothing to open or configure. If the server is
-                already set up from another device, the same login joins this device to it.
+                there, under your account, and asks which folder to keep the music in. If the server
+                is already set up from another device, the same login joins this device to it.
             </p>
 
             {!canInstall && (
@@ -351,11 +352,31 @@ function Storage() {
     const info = useServerSession(state => state.info);
     const library = useServerSession(state => state.library);
     const cache = useServerSession(state => state.cacheUsage);
+    const online = useServerSession(state => state.status.kind === "online");
+    const libraryPath = library?.libraryPath ?? info?.libraryPath ?? null;
 
     return (
         <div className="server-group">
             <h3 className="settings-card__subtitle">Storage</h3>
             <dl className="server-info">
+                {libraryPath && (
+                    <>
+                        <dt>Music folder</dt>
+                        <dd className="server-info__folder">
+                            <code>{libraryPath}</code>
+                            {online && (
+                                <button
+                                    className="button button--secondary"
+                                    onClick={() =>
+                                        void changeServerLibraryDir().then(ok => ok && notify("Music folder changed"))
+                                    }
+                                >
+                                    Change…
+                                </button>
+                            )}
+                        </dd>
+                    </>
+                )}
                 {library && (
                     <>
                         <dt>On the server</dt>

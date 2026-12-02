@@ -1,13 +1,15 @@
 //! Installing and running the server program on the user's account, over
-//! an SSH session. Everything lives in `~/.music-server`:
+//! an SSH session. The server lives in `~/.music-server`; the music lives
+//! in a folder the user picks while setting up (`~/Music` by default), so
+//! it can be on another disk:
 //!
 //! ```text
 //! ~/.music-server/
 //!   bin/music-server         the program (uploaded by the app)
 //!   bin/music-server.blake3  its hash, to tell when an upgrade is due
-//!   server.toml              listens on 127.0.0.1 only (reached through SSH)
+//!   server.toml              listens on 127.0.0.1 only (reached through SSH);
+//!                            library_dir names the music folder
 //!   data/                    database, yt-dlp, artwork, trash
-//!   library/                 the music
 //! ```
 //!
 //! Values reach shell commands through stdin, never inside the command
@@ -22,6 +24,8 @@ use super::{Session, SshError, SshResult, KEY_COMMENT_PREFIX};
 const DIR: &str = "\"$HOME/.music-server\"";
 const PROGRAM: &str = "\"$HOME/.music-server/bin/music-server\"";
 const CONFIG: &str = "\"$HOME/.music-server/server.toml\"";
+/// The music folder offered while setting up, under the account's home.
+const DEFAULT_LIBRARY: &str = "Music";
 const PORTS: std::ops::Range<u16> = 40_000..60_000;
 
 /// What's on the server already.
@@ -41,18 +45,103 @@ pub fn port_from_config(config: &str) -> Option<u16> {
         .and_then(|port| port.trim().trim_matches('"').parse().ok())
 }
 
-pub fn config_text(port: u16, name: &str) -> String {
+/// `value` as a TOML basic string. Control characters are refused earlier
+/// (see `check_library_input`).
+fn toml_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn library_line(library_dir: &str) -> String {
+    format!("library_dir = {}", toml_string(library_dir))
+}
+
+pub fn config_text(port: u16, name: &str, library_dir: &str) -> String {
     let name = name.replace(['"', '\\', '\n'], " ");
     format!(
         "# Written by the music app, which installed this server over SSH.\n\
          # It listens only on this machine; devices reach it through SSH.\n\
          listen = \"127.0.0.1:{}\"\n\
          data_dir = \"data\"\n\
-         library_dir = \"library\"\n\
+         {}\n\
          name = \"{}\"\n",
         port,
+        library_line(library_dir),
         name.trim()
     )
+}
+
+/// `config` with its `library_dir` set to `library_dir` (added if missing).
+pub fn with_library_dir(config: &str, library_dir: &str) -> String {
+    let line = library_line(library_dir);
+    let mut found = false;
+    let mut lines: Vec<String> = config
+        .lines()
+        .map(|existing| {
+            let key = existing.trim_start();
+            if !found && key.starts_with("library_dir") && key["library_dir".len()..].trim_start().starts_with('=') {
+                found = true;
+                line.clone()
+            } else {
+                existing.to_string()
+            }
+        })
+        .collect();
+
+    if !found {
+        // Before any [table], so it stays a top-level key.
+        let at = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
+        lines.insert(at, line);
+    }
+
+    lines.join("\n") + "\n"
+}
+
+/// Refuses what can't be a folder path before anything runs on the server.
+fn check_library_input(path: &str) -> SshResult<&str> {
+    let path = path.trim();
+
+    if path.is_empty() {
+        return Err(SshError::other("Enter the folder for the music."));
+    }
+    if path.chars().any(char::is_control) {
+        return Err(SshError::other("The folder's path can't contain line breaks or control characters."));
+    }
+
+    Ok(path)
+}
+
+/// Whether `a` and `b` (absolute, resolved) are the same folder or one is
+/// inside the other.
+fn overlaps(a: &str, b: &str) -> bool {
+    let inside = |inner: &str, outer: &str| {
+        let outer = outer.trim_end_matches('/');
+        inner == outer || inner.starts_with(&format!("{}/", outer)) || outer.is_empty()
+    };
+    inside(a, b) || inside(b, a)
+}
+
+/// Checks the library folder (read from stdin, `~` expanded) on the server,
+/// creating it. Exits 3 if it isn't absolute, 4 if it can't be created, 5 if
+/// it isn't writable; else prints the path, its resolved form and the
+/// resolved home folder, one per line.
+const PREPARE_LIBRARY: &str = r#"IFS= read -r dir
+case "$dir" in
+  "~") dir="$HOME" ;;
+  "~/"*) dir="$HOME/${dir#"~/"}" ;;
+esac
+case "$dir" in /*) ;; *) exit 3 ;; esac
+mkdir -p -- "$dir" 2>/dev/null || exit 4
+[ -d "$dir" ] && [ -w "$dir" ] || exit 5
+printf '%s
+' "$dir"
+(cd -- "$dir" && pwd -P)
+(cd -- "$HOME" && pwd -P)"#;
+
+/// A library folder the server can use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LibraryDir {
+    /// As written to `server.toml`: absolute, `~` expanded, links kept.
+    pub path: String,
 }
 
 /// Ports something listens on, from `/proc/net/tcp{,6}`.
@@ -143,16 +232,37 @@ impl Session {
     /// Installs, upgrades or just starts the server, so it runs the
     /// program this app carries. Returns the port it listens on and what
     /// happened.
-    pub async fn ensure_server(&self, program: Option<(&[u8], &str)>) -> SshResult<Ready> {
+    ///
+    /// A new install puts the music in `library_dir`. Without one, `ask`
+    /// makes it stop (before changing anything) with
+    /// [`SshError::NeedsLibraryDir`], so the user can choose; otherwise it
+    /// uses the suggested folder.
+    pub async fn ensure_server(&self, program: Option<(&[u8], &str)>, library_dir: Option<&str>, ask: bool) -> SshResult<Ready> {
         self.check_platform().await?;
 
         match self.installed().await? {
             None => {
                 let (bytes, hash) = program.ok_or_else(|| SshError::other(MISSING_PROGRAM))?;
+
+                let library = match library_dir {
+                    Some(dir) => self.prepare_library(dir).await?,
+                    None if ask => {
+                        return Err(SshError::NeedsLibraryDir {
+                            message: "Choose where the server keeps the music.".into(),
+                            suggested: self.suggested_library().await?,
+                        })
+                    }
+                    None => self.prepare_library(&format!("~/{}", DEFAULT_LIBRARY)).await?,
+                };
+
                 let port = self.free_port().await?;
                 let name = self.run("hostname", None).await.unwrap_or_else(|_| "Music server".into());
 
-                self.run(&format!("mkdir -p {} && cat > {}", DIR, CONFIG), Some(config_text(port, &name).as_bytes())).await?;
+                self.run(
+                    &format!("mkdir -p {} && cat > {}", DIR, CONFIG),
+                    Some(config_text(port, &name, &library.path).as_bytes()),
+                )
+                .await?;
                 self.upload_program(bytes, hash).await?;
                 self.service("install").await?;
 
@@ -172,6 +282,83 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// The folder offered for the music: `~/Music`, spelled out.
+    async fn suggested_library(&self) -> SshResult<String> {
+        let home = self.run("printf '%s' \"$HOME\"", None).await?;
+        Ok(format!("{}/{}", home.trim_end_matches('/'), DEFAULT_LIBRARY))
+    }
+
+    /// Makes sure `dir` can hold the music: an absolute path (or `~/…`),
+    /// created if missing, writable by this account, and apart from the
+    /// server's own data.
+    pub async fn prepare_library(&self, dir: &str) -> SshResult<LibraryDir> {
+        let dir = check_library_input(dir)?;
+        let output = self.exec(PREPARE_LIBRARY, Some(format!("{}\n", dir).as_bytes())).await?;
+        let user = &self.target.user;
+
+        match output.status {
+            Some(0) => {}
+            Some(3) => {
+                return Err(SshError::other(format!(
+                    "\"{}\" isn't a full path. Start it with / (or ~/ for your home folder).",
+                    dir
+                )))
+            }
+            Some(4) => {
+                return Err(SshError::other(format!(
+                    "Your account ({user}) can't create {dir} on the server. Create it there and let {user} write to it, \
+                     for example: sudo mkdir -p {dir} && sudo chown {user} {dir}"
+                )))
+            }
+            Some(5) => {
+                return Err(SshError::other(format!(
+                    "Your account ({user}) can't write to {dir} on the server. Let it, for example: sudo chown {user} {dir}"
+                )))
+            }
+            _ => {
+                return Err(SshError::other(format!(
+                    "Couldn't check the folder {} on the server: {}",
+                    dir,
+                    output.error_text()
+                )))
+            }
+        }
+
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        let mut lines = text.lines();
+        let (Some(path), Some(resolved), Some(home)) = (lines.next(), lines.next(), lines.next()) else {
+            return Err(SshError::other("The server gave an unexpected answer about the folder."));
+        };
+
+        let data = format!("{}/.music-server/data", home.trim_end_matches('/'));
+        if overlaps(resolved, &data) {
+            return Err(SshError::other(format!(
+                "{} can't hold the music: it's the server's data folder ({}), or inside it or around it.",
+                dir, data
+            )));
+        }
+
+        Ok(LibraryDir { path: path.to_string() })
+    }
+
+    /// Moves the music to `dir` (what's in the old folder stays there) and
+    /// restarts the server, which then scans the new folder.
+    pub async fn set_library_dir(&self, dir: &str) -> SshResult<LibraryDir> {
+        let library = self.prepare_library(dir).await?;
+        let config = self.run(&format!("cat {}", CONFIG), None).await?;
+        let updated = with_library_dir(&config, &library.path);
+
+        self.run(
+            "cat > \"$HOME/.music-server/server.toml.part\" \
+             && mv -f \"$HOME/.music-server/server.toml.part\" \"$HOME/.music-server/server.toml\"",
+            Some(updated.as_bytes()),
+        )
+        .await?;
+        self.service("install").await?;
+
+        Ok(library)
     }
 
     /// A one-time code for this device to pair with.
@@ -246,12 +433,47 @@ mod tests {
 
     #[test]
     fn config_round_trips_its_port() {
-        let config = config_text(41234, "box \"one\"");
+        let config = config_text(41234, "box \"one\"", "/mnt/my \"music\"\\x");
         assert_eq!(port_from_config(&config), Some(41234));
         assert!(config.contains("listen = \"127.0.0.1:41234\""));
-        assert!(config.contains("library_dir = \"library\""));
+        assert!(config.contains(r#"library_dir = "/mnt/my \"music\"\\x""#), "{}", config);
         assert!(config.contains("name = \"box  one\""), "quotes become spaces, ends trimmed");
         assert_eq!(port_from_config("data_dir = \"x\""), None);
+    }
+
+    #[test]
+    fn library_dir_is_replaced_or_added() {
+        let config = config_text(41234, "box", "library");
+        let moved = with_library_dir(&config, "/mnt/music");
+        assert!(moved.contains("library_dir = \"/mnt/music\"\n"));
+        assert!(!moved.contains("\"library\""));
+        assert_eq!(port_from_config(&moved), Some(41234));
+
+        let added = with_library_dir("listen = \"127.0.0.1:1\"\n[spotify]\nx = 1\n", "/mnt/music");
+        assert_eq!(added, "listen = \"127.0.0.1:1\"\nlibrary_dir = \"/mnt/music\"\n[spotify]\nx = 1\n");
+
+        let tricky = with_library_dir("library_dir_old = \"a\"\n", "/m");
+        assert!(tricky.contains("library_dir_old = \"a\""), "only the exact key is replaced");
+        assert!(tricky.contains("library_dir = \"/m\""));
+    }
+
+    #[test]
+    fn library_must_stay_apart_from_the_data_folder() {
+        let data = "/home/u/.music-server/data";
+        assert!(overlaps("/home/u/.music-server/data", data));
+        assert!(overlaps("/home/u/.music-server/data/x", data));
+        assert!(overlaps("/home/u", data), "containing it is refused too");
+        assert!(overlaps("/", data));
+        assert!(!overlaps("/home/u/.music-server/library", data));
+        assert!(!overlaps("/home/u/.music-server/data2", data));
+        assert!(!overlaps("/mnt/music", data));
+    }
+
+    #[test]
+    fn library_input_is_checked() {
+        assert!(check_library_input("  ").is_err());
+        assert!(check_library_input("/a\nb").is_err());
+        assert_eq!(check_library_input(" /mnt/music ").unwrap(), "/mnt/music");
     }
 
     #[test]

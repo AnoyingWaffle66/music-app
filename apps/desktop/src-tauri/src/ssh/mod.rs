@@ -53,6 +53,9 @@ pub enum SshError {
         #[serde(rename = "publicKey")]
         public_key: Option<String>,
     },
+    /// Setting up a new server: the user chooses where the music goes
+    /// (`suggested` is the default), then connects again with it.
+    NeedsLibraryDir { message: String, suggested: String },
     /// The server isn't something the app can set up (e.g. not Linux x86_64).
     Unsupported { message: String },
     Other { message: String },

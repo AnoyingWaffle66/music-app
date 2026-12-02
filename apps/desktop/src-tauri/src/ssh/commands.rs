@@ -73,6 +73,10 @@ pub struct ConnectRequest {
     want_pairing_code: bool,
     /// Labels this device's key on the server.
     device_name: String,
+    /// Where a new install keeps the music. Setting up without it stops
+    /// with `NeedsLibraryDir` if the server isn't installed yet.
+    #[serde(default)]
+    library_dir: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -166,7 +170,13 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
     progress(&app, "installing");
 
     let program = program(&app);
-    let ready = session.ensure_server(program.as_ref().map(|(bytes, hash)| (bytes.as_slice(), hash.as_str()))).await?;
+    let ready = session
+        .ensure_server(
+            program.as_ref().map(|(bytes, hash)| (bytes.as_slice(), hash.as_str())),
+            request.library_dir.as_deref(),
+            setting_up,
+        )
+        .await?;
 
     progress(&app, "starting");
 
@@ -228,6 +238,19 @@ async fn wait_until_up(url: &str) -> SshResult<()> {
 
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// Moves the server's music folder to `path` and restarts the server, which
+/// scans it. Songs in the old folder stay there. Returns the folder as saved.
+#[tauri::command]
+pub async fn ssh_set_library_dir(path: String, state: State<'_, Arc<SshState>>) -> Result<String, SshError> {
+    let current = state.current.lock().await;
+    let live = current.as_ref().ok_or_else(|| SshError::other("Not connected to the server."))?;
+
+    let library = live.session.set_library_dir(&path).await?;
+    wait_until_up(&live.url()).await?;
+
+    Ok(library.path)
 }
 
 /// Whether the connection (and so the tunnel) is up.

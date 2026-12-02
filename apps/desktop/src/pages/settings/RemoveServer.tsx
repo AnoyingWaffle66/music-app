@@ -3,27 +3,50 @@ import { removeServer, resetRemoval, useRemovalStore, type RemoveChoice } from "
 import { useServerSession } from "../../server/server-session";
 import { confirmDialog, notify } from "../../stores/ui-store";
 
-const CHOICES: { value: RemoveChoice; title: string; text: string }[] = [
-    {
-        value: "copyBack",
-        title: "Copy everything back, then remove it from the server",
-        text: "Songs are copied into this device's music folder, and playlists, likes and deleted songs into this app. Then the server program, its data and all the music are deleted from the server.",
-    },
-    {
-        value: "wipe",
-        title: "Remove it from the server",
-        text: "The server program, its data and all the music are deleted from the server. Only what's already in this device's music folder stays.",
-    },
-    {
-        value: "leave",
-        title: "Just disconnect this device",
-        text: "The server keeps running, with everything on it, for your other devices. This device stops using it.",
-    },
-];
+/**
+ * What "remove" deletes: the server's own folder (`~/.music-server`), and
+ * the music only when its folder is inside that one. A music folder chosen
+ * elsewhere (`~/Music`, a mounted drive) is left alone.
+ */
+function deletedText(musicFolder: string | null): string {
+    return musicFolder
+        ? `The server program and its data are deleted from the server. The music in ${musicFolder} stays there.`
+        : "The server program, its data and all the music are deleted from the server.";
+}
+
+function choices(musicFolder: string | null): { value: RemoveChoice; title: string; text: string }[] {
+    return [
+        {
+            value: "copyBack",
+            title: "Copy everything back, then remove it from the server",
+            text: `Songs are copied into this device's music folder, and playlists, likes and deleted songs into this app. Then: ${deletedText(musicFolder)}`,
+        },
+        {
+            value: "wipe",
+            title: "Remove it from the server",
+            text: `${deletedText(musicFolder)} Only what's already in this device's music folder stays.`,
+        },
+        {
+            value: "leave",
+            title: "Just disconnect this device",
+            text: "The server keeps running, with everything on it, for your other devices. This device stops using it.",
+        },
+    ];
+}
+
+/** The music folder if it survives removing the server (outside the server's folder), else null. */
+function keptMusicFolder(libraryPath: string | null | undefined, dataDir: string | null | undefined): string | null {
+    if (!libraryPath || !dataDir) return null;
+    const serverDir = dataDir.replace(/\/+$/, "").replace(/\/[^/]+$/, "");
+    return libraryPath === serverDir || libraryPath.startsWith(`${serverDir}/`) ? null : libraryPath;
+}
 
 /** "Remove server…": what happens to what's on it is asked each time. */
 export function RemoveServerButton() {
     const serverName = useServerSession(state => state.connection?.serverName ?? "the server");
+    const musicFolder = useServerSession(state =>
+        keptMusicFolder(state.library?.libraryPath ?? state.info?.libraryPath, state.info?.boot.dataDir)
+    );
     const removal = useRemovalStore();
     const [open, setOpen] = useState(false);
     const [choice, setChoice] = useState<RemoveChoice>("copyBack");
@@ -36,8 +59,8 @@ export function RemoveServerButton() {
                 title: `Delete everything on ${serverName}?`,
                 message:
                     choice === "copyBack"
-                        ? "Once it's all copied to this device, the music and data on the server are deleted, for every device. This can't be undone."
-                        : "The music and data on the server are deleted, for every device, without copying them here first. This can't be undone.",
+                        ? `Once it's all copied to this device, ${musicFolder ? "the server's data is" : "the music and data on the server are"} deleted, for every device. This can't be undone.`
+                        : `${musicFolder ? "The server's data is" : "The music and data on the server are"} deleted, for every device, without copying ${musicFolder ? "it" : "them"} here first.${musicFolder ? ` The music in ${musicFolder} stays.` : ""} This can't be undone.`,
                 confirmLabel: "Delete from the server",
                 destructive: true,
             });
@@ -67,7 +90,7 @@ export function RemoveServerButton() {
             <h3 className="settings-card__subtitle">Remove the server from this device</h3>
 
             <div className="server-remove" role="radiogroup" aria-label="What happens to what's on the server">
-                {CHOICES.map(option => (
+                {choices(musicFolder).map(option => (
                     <label
                         key={option.value}
                         className={`server-remove__choice ${choice === option.value ? "server-remove__choice--selected" : ""}`}

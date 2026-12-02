@@ -193,6 +193,7 @@ pub fn run() {
             ssh::commands::ssh_remove,
             ssh::commands::ssh_forget,
             ssh::commands::ssh_can_install,
+            ssh::commands::ssh_set_library_dir,
             load_file,
             play_file,
             pause_file,

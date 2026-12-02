@@ -94,7 +94,7 @@ There are no user accounts: the server is the user's own account on a Linux mach
 How the desktop app installs and reaches it (`apps/desktop/src-tauri/src/ssh/`):
 
 - **Reaching it:** the app reaches the server over SSH, usually through Tailscale. The server listens on 127.0.0.1 only, and the app talks to it through a local SSH tunnel.
-- **Installing:** the app installs the server under `~/.music-server` (program, `server.toml`, `data/`, `library/`) and runs it with `music-server service install`, which uses a systemd user unit or a detached process plus an `@reboot` crontab line.
+- **Installing:** the app installs the server under `~/.music-server` (program, `server.toml`, `data/`) and runs it with `music-server service install`, which uses a systemd user unit or a detached process plus an `@reboot` crontab line. Before a new install it asks where the music goes (`library_dir`, `~/Music` by default; any folder the account can write to, such as `/mnt/music`). A device joining an existing server isn't asked. Settings → Server → Storage can move it later: the app rewrites `library_dir` and restarts the server, which scans the new folder. Removing the server deletes `~/.music-server` only, so a music folder outside it stays.
 - **Upgrading:** the app upgrades the server when it carries a newer build.
 - **Pairing:** each device pairs automatically. It gets a one-time code with `music-server pairing-code --json` over SSH and receives a device token, which it sends as `Authorization: Bearer`. The server stores only hashes of codes and tokens.
 
