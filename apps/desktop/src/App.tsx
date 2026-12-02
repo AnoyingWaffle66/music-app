@@ -23,6 +23,9 @@ import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
 import { useServerPrefetch } from "./use-server-prefetch";
+import { refreshCollectionsQuietly } from "./stores/collections-store";
+import { refreshDeletedSongs } from "./stores/deleted-songs-store";
+import { loadSettings } from "./settings";
 import { setUpTrackEditing } from "./track-edit-actions";
 import { setUpDeletedSongs } from "./deleted-song-actions";
 
@@ -84,6 +87,17 @@ function App() {
     useKeyboardShortcuts(controller, actions);
     useMediaSession(controller, actions);
     useServerPrefetch(controller);
+    // Other devices change the server's playlists; catch up on return.
+    useEffect(() => {
+        const onFocus = () => {
+            if (loadSettings().libraryMode !== "server") return;
+            void refreshCollectionsQuietly();
+            void refreshDeletedSongs();
+        };
+
+        window.addEventListener("focus", onFocus);
+        return () => window.removeEventListener("focus", onFocus);
+    }, []);
     const idle = useIdleMode(controller);
 
     return (

@@ -1,6 +1,7 @@
 //! The HTTP API, under `/api`. Everything except `health` and `pair` needs a
 //! paired device's token (see `auth.rs`).
 
+mod collections;
 mod devices;
 mod files;
 mod info;
@@ -49,6 +50,21 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/tracks/{id}/file", get(library::file))
         .route("/api/tracks/{id}/artwork", get(library::artwork))
+        .route("/api/tracks/{id}", delete(collections::delete_track))
+        .route("/api/collections", get(collections::all))
+        .route("/api/playlists", get(collections::playlists).post(collections::create))
+        .route("/api/playlists/import", post(collections::import))
+        .route("/api/playlists/{id}", patch(collections::rename).delete(collections::delete))
+        .route("/api/playlists/{id}/entries", post(collections::add_tracks))
+        .route("/api/playlists/{id}/entries/{entry_id}", delete(collections::remove_entry))
+        .route("/api/playlists/{id}/entries/{entry_id}/position", put(collections::move_entry))
+        .route("/api/likes", get(collections::likes))
+        .route("/api/likes/import", post(collections::import_likes))
+        .route("/api/likes/{track_id}", put(collections::like).delete(collections::unlike))
+        .route("/api/track-ids/replace", post(collections::replace_track_ids))
+        .route("/api/deleted-songs", get(collections::deleted))
+        .route("/api/deleted-songs/{id}", delete(collections::forget))
+        .route("/api/deleted-songs/{id}/restore", post(collections::restore))
         .layer(cors)
         .with_state(state)
 }
@@ -362,6 +378,93 @@ mod tests {
 
         let (_, body) = call(&app, Method::GET, "/api/info", Some(&token), None).await;
         assert_eq!(body["trackCount"], 2);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn playlists_likes_and_deleted_songs_over_http() {
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Desktop").await;
+        let t = Some(token.as_str());
+
+        let root = std::env::temp_dir().join(format!("trash-test-{}", uuid::Uuid::new_v4()));
+        let trash = root.join("trash");
+        std::fs::create_dir_all(root.join("lib").join("Artist").join("Album")).unwrap();
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::write(root.join("lib").join("Artist").join("Album").join("Song.wav"), wav(5)).unwrap();
+
+        let (status, _) = call(&app, Method::PATCH, "/api/settings", t, Some(json!({
+            "libraryPath": root.join("lib").to_string_lossy(),
+            "watchLibrary": false,
+            "trashPath": trash.to_string_lossy(),
+        }))).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let mut id = String::new();
+        for _ in 0..100 {
+            let listing = call(&app, Method::GET, "/api/library", t, None).await.1;
+            if let Some(found) = listing["tracks"][0]["id"].as_str() { id = found.to_string(); break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!id.is_empty());
+
+        // Playlists and likes.
+        let (status, playlist) = call(&app, Method::POST, "/api/playlists", t, Some(json!({ "name": "Mix" }))).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let pid = playlist["id"].as_str().unwrap().to_string();
+        let (_, playlist) = call(&app, Method::POST, &format!("/api/playlists/{}/entries", pid), t,
+            Some(json!({ "trackIds": [id, "other"] }))).await;
+        let first = playlist["entries"][0]["entryId"].as_str().unwrap().to_string();
+        let (_, playlist) = call(&app, Method::PUT, &format!("/api/playlists/{}/entries/{}/position", pid, first), t,
+            Some(json!({ "toIndex": 1 }))).await;
+        assert_eq!(playlist["entries"][1]["trackId"], id.as_str());
+        let (_, likes) = call(&app, Method::PUT, &format!("/api/likes/{}", id), t, None).await;
+        assert_eq!(likes[0]["trackId"], id.as_str());
+        let (_, all) = call(&app, Method::GET, "/api/collections", t, None).await;
+        assert_eq!(all["playlists"].as_array().unwrap().len(), 1);
+        assert_eq!(all["likes"].as_array().unwrap().len(), 1);
+        let (status, _) = call(&app, Method::POST, "/api/playlists/nope/entries", t, Some(json!({ "trackIds": ["a"] }))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Deleting moves the file to the trash, removes empty folders, and
+        // lists the song; playlists and likes keep it.
+        let (status, deleted) = call(&app, Method::DELETE, &format!("/api/tracks/{}", id), t, None).await;
+        assert_eq!(status, StatusCode::OK, "{}", deleted);
+        assert_eq!(deleted["inTrash"], true);
+        assert!(deleted["deletedAt"].as_str().unwrap().ends_with('Z'));
+        assert!(trash.join(&id).join("Song.wav").is_file());
+        assert!(!root.join("lib").join("Artist").exists(), "empty album/artist folders are removed");
+        let (_, listing) = call(&app, Method::GET, "/api/library", t, None).await;
+        assert!(listing["tracks"].as_array().unwrap().is_empty());
+        let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
+        assert_eq!(list[0]["id"], id.as_str());
+        let (_, all) = call(&app, Method::GET, "/api/collections", t, None).await;
+        assert_eq!(all["likes"].as_array().unwrap().len(), 1);
+
+        // Restoring puts it back where it was.
+        let (status, track) = call(&app, Method::POST, &format!("/api/deleted-songs/{}/restore", id), t, None).await;
+        assert_eq!(status, StatusCode::OK, "{}", track);
+        assert_eq!(track["uri"], "Artist/Album/Song.wav");
+        assert!(root.join("lib").join("Artist").join("Album").join("Song.wav").is_file());
+        let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
+        assert!(list.as_array().unwrap().is_empty());
+
+        // Purging after the retention period keeps the song on the list.
+        call(&app, Method::DELETE, &format!("/api/tracks/{}", id), t, None).await;
+        state.db.with(|db| db.execute("UPDATE deleted_songs SET deleted_at_ms = 0", [])).unwrap();
+        assert_eq!(crate::trash::purge(&state).unwrap(), 1);
+        assert!(!trash.join(&id).exists());
+        let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
+        assert_eq!(list[0]["inTrash"], false);
+        let (status, _) = call(&app, Method::POST, &format!("/api/deleted-songs/{}/restore", id), t, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Forgetting takes it off the list.
+        let (status, _) = call(&app, Method::DELETE, &format!("/api/deleted-songs/{}", id), t, None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
+        assert!(list.as_array().unwrap().is_empty());
 
         std::fs::remove_dir_all(root).unwrap();
     }

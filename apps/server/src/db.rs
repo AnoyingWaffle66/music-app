@@ -32,6 +32,41 @@ const MIGRATIONS: &[&str] = &["
         key   TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
+", "
+    -- Playlists, likes and deleted songs, shared by every paired device.
+    -- Timestamps are ISO 8601 strings, as the apps use them.
+    CREATE TABLE playlists (
+        id          TEXT PRIMARY KEY,
+        name        TEXT NOT NULL,
+        description TEXT,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL
+    );
+
+    CREATE TABLE playlist_entries (
+        entry_id    TEXT PRIMARY KEY,
+        playlist_id TEXT NOT NULL REFERENCES playlists (id) ON DELETE CASCADE,
+        position    INTEGER NOT NULL,
+        track_id    TEXT NOT NULL,
+        added_at    TEXT NOT NULL
+    );
+    CREATE INDEX playlist_entries_order ON playlist_entries (playlist_id, position);
+    CREATE INDEX playlist_entries_track ON playlist_entries (track_id);
+
+    CREATE TABLE likes (
+        track_id TEXT PRIMARY KEY,
+        liked_at TEXT NOT NULL
+    );
+
+    CREATE TABLE deleted_songs (
+        track_id      TEXT PRIMARY KEY,
+        -- The song as it was listed, as JSON.
+        track         TEXT NOT NULL,
+        deleted_at    TEXT NOT NULL,
+        deleted_at_ms INTEGER NOT NULL,
+        -- The file in the trash; NULL once purged.
+        trash_path    TEXT
+    );
 "];
 
 /// How long `last_seen_at` may lag, so every request doesn't write.
@@ -63,7 +98,7 @@ impl Db {
 
         // WAL lets `music-server pairing-code` write while the server runs.
         connection
-            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;")
+            .execute_batch("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;")
             .map_err(|error| error.to_string())?;
 
         Self::migrated(connection)
@@ -71,7 +106,9 @@ impl Db {
 
     #[cfg(test)]
     pub fn open_in_memory() -> Self {
-        Self::migrated(Connection::open_in_memory().unwrap()).unwrap()
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        Self::migrated(connection).unwrap()
     }
 
     fn migrated(mut connection: Connection) -> Result<Self, String> {
@@ -99,9 +136,22 @@ impl Db {
         Ok(Self(Mutex::new(connection)))
     }
 
-    fn with<T>(&self, query: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> ApiResult<T> {
+    pub(crate) fn with<T>(&self, query: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> ApiResult<T> {
         let connection = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         Ok(query(&connection)?)
+    }
+
+    /// Runs `work` in a transaction, committed only if it succeeds. `work`
+    /// may fail with an [`crate::error::ApiError`] (e.g. not found).
+    pub(crate) fn transaction<T>(
+        &self,
+        work: impl FnOnce(&rusqlite::Transaction) -> ApiResult<T>,
+    ) -> ApiResult<T> {
+        let mut connection = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let transaction = connection.transaction()?;
+        let result = work(&transaction)?;
+        transaction.commit()?;
+        Ok(result)
     }
 
     // ---------- Meta ----------

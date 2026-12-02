@@ -44,7 +44,14 @@ interface ServerSessionState {
     library: LibraryStatus | null;
     cacheUsage: { bytes: number; files: number } | null;
     upload: UploadState;
+    copyCollections: CopyCollectionsState;
 }
+
+export type CopyCollectionsState =
+    | { phase: "idle" }
+    | { phase: "copying" }
+    | { phase: "done"; imported: number; skipped: number; likes: number }
+    | { phase: "error"; message: string };
 
 export interface UploadFile {
     path: string;
@@ -89,6 +96,7 @@ export const useServerSession = create<ServerSessionState>(() => ({
     library: null,
     cacheUsage: null,
     upload: { phase: "idle" },
+    copyCollections: { phase: "idle" },
 }));
 
 const set = useServerSession.setState;
@@ -200,13 +208,20 @@ function forgetLocally(): void {
     });
 
     void syncActiveServer();
-    if (wasServerMode) void reloadLibrary();
+    if (wasServerMode) void applyLibraryMode();
 
     if (connection) {
         void deleteToken(connection.serverId).catch(error =>
             console.error(`Failed to remove server token: ${error}`)
         );
     }
+}
+
+/** Loads the songs, playlists and likes for the current library mode. */
+async function applyLibraryMode(): Promise<void> {
+    const { switchCollectionsToCurrentMode } = await import("../stores/collections-store");
+
+    await Promise.all([reloadLibrary(), switchCollectionsToCurrentMode()]);
 }
 
 async function reloadLibrary(): Promise<void> {
@@ -243,7 +258,7 @@ export async function setLibraryMode(mode: LibraryMode): Promise<void> {
 
     mergeSettings({ libraryMode: mode });
     set({ libraryMode: mode });
-    await reloadLibrary();
+    await applyLibraryMode();
 }
 
 /** Marks the device revoked when the server rejects its token. */
@@ -521,4 +536,54 @@ export function cancelUpload(): void {
 
 export function resetUpload(): void {
     set({ upload: { phase: "idle" } });
+}
+
+// ---------- Copying this device's playlists and likes ----------
+
+/** Playlists per request, and likes per request: keeps each under the server's size limit. */
+const PLAYLISTS_PER_REQUEST = 20;
+const LIKES_PER_REQUEST = 5000;
+
+/**
+ * Copies this device's own playlists and likes to the server. Playlists
+ * keep their ids, so copying twice doesn't duplicate them; likes keep their
+ * dates. Songs are matched by their audio, so entries point at the same
+ * songs on the server (songs the server lacks show as unavailable until
+ * they're uploaded).
+ */
+export async function copyCollectionsToServer(): Promise<void> {
+    set({ copyCollections: { phase: "copying" } });
+
+    try {
+        const { createLocalUserLibraryStore } = await import("../user-library/session");
+        const local = createLocalUserLibraryStore();
+        const [playlists, likes] = await Promise.all([local.listPlaylists(), local.listLikedTracks()]);
+        const client = await serverClient();
+
+        let imported = 0;
+        let skipped = 0;
+
+        for (let i = 0; i < playlists.length; i += PLAYLISTS_PER_REQUEST) {
+            const result = await client.importPlaylists(playlists.slice(i, i + PLAYLISTS_PER_REQUEST));
+            imported += result.imported;
+            skipped += result.skipped;
+        }
+
+        for (let i = 0; i < likes.length; i += LIKES_PER_REQUEST) {
+            await client.importLikes(likes.slice(i, i + LIKES_PER_REQUEST));
+        }
+
+        set({ copyCollections: { phase: "done", imported, skipped, likes: likes.length } });
+
+        if (get().libraryMode === "server") {
+            const { refreshCollectionsQuietly } = await import("../stores/collections-store");
+            await refreshCollectionsQuietly();
+        }
+    } catch (error) {
+        set({ copyCollections: { phase: "error", message: describeServerError(error) } });
+    }
+}
+
+export function resetCopyCollections(): void {
+    set({ copyCollections: { phase: "idle" } });
 }

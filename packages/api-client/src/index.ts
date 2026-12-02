@@ -4,7 +4,7 @@
  * Responses are validated, so pointing a device at something that isn't a
  * music server fails with a clear error instead of odd behaviour later.
  */
-import type { Track } from "@music/shared-types";
+import type { LikedTrack, Playlist, Track } from "@music/shared-types";
 import { z } from "zod";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -116,6 +116,41 @@ export const libraryListingSchema = z.object({
     tracks: z.array(trackSchema),
 });
 export type LibraryListing = z.infer<typeof libraryListingSchema>;
+
+const playlistSchema = z
+    .object({
+        id: z.string(),
+        ownerId: z.string(),
+        name: z.string(),
+        description: z.string().optional(),
+        createdAt: z.string(),
+        updatedAt: z.string(),
+        entries: z.array(z.object({ entryId: z.string(), trackId: z.string(), addedAt: z.string() })),
+    })
+    .transform(playlist => playlist as Playlist);
+
+const likedTrackSchema = z.object({ trackId: z.string(), likedAt: z.string() });
+const likesSchema = z.array(likedTrackSchema).transform(likes => likes as LikedTrack[]);
+
+export const collectionsSchema = z.object({
+    playlists: z.array(playlistSchema),
+    likes: likesSchema,
+});
+export type Collections = z.infer<typeof collectionsSchema>;
+
+/** A song deleted from the server's library, as it was listed. */
+const deletedSongSchema = z
+    .looseObject({
+        id: z.string(),
+        title: z.string(),
+        uri: z.string(),
+        sourceId: z.string(),
+        deletedAt: z.string(),
+        /** Its file is still in the server's trash, so it can be restored. */
+        inTrash: z.boolean(),
+    })
+    .transform(song => song as unknown as ServerDeletedSong);
+export type ServerDeletedSong = Track & { deletedAt: string; inTrash: boolean };
 
 const errorBodySchema = z.object({
     error: z.object({
@@ -378,6 +413,102 @@ export class ApiClient {
     /** Starts a rescan of the server's library; poll the status for the end. */
     scanLibrary(): Promise<LibraryStatus> {
         return this.request("POST", "/api/library/scan", libraryStatusSchema);
+    }
+
+    // ---------- Playlists and likes ----------
+
+    /** Playlists and likes in one request. */
+    collections(): Promise<Collections> {
+        return this.request("GET", "/api/collections", collectionsSchema);
+    }
+
+    playlists(): Promise<Playlist[]> {
+        return this.request("GET", "/api/playlists", z.array(playlistSchema));
+    }
+
+    createPlaylist(name: string, description?: string): Promise<Playlist> {
+        return this.request("POST", "/api/playlists", playlistSchema, { name, description });
+    }
+
+    renamePlaylist(id: string, name: string): Promise<Playlist> {
+        return this.request("PATCH", `/api/playlists/${encodeURIComponent(id)}`, playlistSchema, { name });
+    }
+
+    deletePlaylist(id: string): Promise<void> {
+        return this.request("DELETE", `/api/playlists/${encodeURIComponent(id)}`, null);
+    }
+
+    addTracks(id: string, trackIds: string[]): Promise<Playlist> {
+        return this.request("POST", `/api/playlists/${encodeURIComponent(id)}/entries`, playlistSchema, { trackIds });
+    }
+
+    removeEntry(id: string, entryId: string): Promise<Playlist> {
+        return this.request(
+            "DELETE",
+            `/api/playlists/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}`,
+            playlistSchema
+        );
+    }
+
+    moveEntry(id: string, entryId: string, toIndex: number): Promise<Playlist> {
+        return this.request(
+            "PUT",
+            `/api/playlists/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/position`,
+            playlistSchema,
+            { toIndex }
+        );
+    }
+
+    /** Adds playlists keeping their ids; ones the server has are skipped. */
+    importPlaylists(playlists: Playlist[]): Promise<{ imported: number; skipped: number }> {
+        return this.request(
+            "POST",
+            "/api/playlists/import",
+            z.object({ imported: z.number(), skipped: z.number() }),
+            { playlists }
+        );
+    }
+
+    likes(): Promise<LikedTrack[]> {
+        return this.request("GET", "/api/likes", likesSchema);
+    }
+
+    setLiked(trackId: string, liked: boolean): Promise<LikedTrack[]> {
+        return this.request(liked ? "PUT" : "DELETE", `/api/likes/${encodeURIComponent(trackId)}`, likesSchema);
+    }
+
+    /** Likes many songs keeping their dates; liked ones stay as they are. */
+    importLikes(likes: LikedTrack[]): Promise<LikedTrack[]> {
+        return this.request("POST", "/api/likes/import", likesSchema, { likes });
+    }
+
+    /** Points playlist entries and likes at new track ids (old → new). */
+    async replaceTrackIds(changes: ReadonlyMap<string, string>): Promise<boolean> {
+        const result = await this.request("POST", "/api/track-ids/replace", z.object({ changed: z.boolean() }), {
+            changes: Object.fromEntries(changes),
+        });
+        return result.changed;
+    }
+
+    // ---------- Deleting songs ----------
+
+    /** Moves a song to the server's trash; returns it as deleted. */
+    deleteTrack(id: string): Promise<ServerDeletedSong> {
+        return this.request("DELETE", `/api/tracks/${encodeURIComponent(id)}`, deletedSongSchema);
+    }
+
+    deletedSongs(): Promise<ServerDeletedSong[]> {
+        return this.request("GET", "/api/deleted-songs", z.array(deletedSongSchema));
+    }
+
+    /** Takes a song off the deleted list and empties it from the trash. */
+    forgetDeletedSong(id: string): Promise<void> {
+        return this.request("DELETE", `/api/deleted-songs/${encodeURIComponent(id)}`, null);
+    }
+
+    /** Puts a deleted song back from the trash; returns it as listed. */
+    restoreDeletedSong(id: string): Promise<Track> {
+        return this.request("POST", `/api/deleted-songs/${encodeURIComponent(id)}/restore`, trackSchema);
     }
 
     /** Subfolders of `path` on the server; omit it for the roots (drives). */

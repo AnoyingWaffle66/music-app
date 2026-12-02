@@ -10,6 +10,8 @@ import type { PlaybackControllerDesktop } from "./playback-controller";
 import { replaceTrackId } from "./stores/collections-store";
 import { useDeletedSongsStore } from "./stores/deleted-songs-store";
 import { isServerTrack, useLibraryStore } from "./stores/library-store";
+import { describeServerError, serverClient, useServerSession } from "./server/server-session";
+import { fromServerDeletedSong } from "./stores/deleted-songs-store";
 import { confirmDialog, notify, promptDialog } from "./stores/ui-store";
 
 /** Matches `REDOWNLOAD_EVENT` in src-tauri/src/online/redownload.rs. */
@@ -330,6 +332,8 @@ const deleting = new Set<string>();
  * so it can be downloaded again into the same place.
  */
 export async function deleteTrack(track: Track): Promise<void> {
+    if (isServerTrack(track)) return deleteServerTrack(track);
+
     const musicFolder = useLibraryStore.getState().musicFolder;
 
     if (!musicFolder || deleting.has(track.id)) return;
@@ -387,11 +391,48 @@ export async function deleteTrack(track: Track): Promise<void> {
     }
 }
 
+/**
+ * Asks, then moves a server song to the server's trash and takes it out of
+ * the library and the queue, on every device. Playlists and Liked keep it
+ * under "Deleted songs", where it can be restored while it's in the trash.
+ */
+async function deleteServerTrack(track: Track): Promise<void> {
+    if (deleting.has(track.id)) return;
+
+    const days = useServerSession.getState().settings?.trashRetentionDays;
+    const confirmed = await confirmDialog({
+        title: `Delete “${track.title}” from the server?`,
+        message: `It's removed for every device and moved to the server's trash${
+            days ? `, where it's kept for ${days} days` : ""
+        }. Playlists and Liked list it under “Deleted songs”, where you can restore it.`,
+        confirmLabel: "Delete",
+        destructive: true,
+    });
+
+    if (!confirmed || deleting.has(track.id)) return;
+
+    deleting.add(track.id);
+
+    try {
+        const song = await removeFile(track.id, async () => (await serverClient()).deleteTrack(track.id));
+
+        useDeletedSongsStore.getState().addFromServer(fromServerDeletedSong(song));
+        useLibraryStore.getState().removeTracks([track.id]);
+        notify(`Deleted “${track.title}”`);
+    } catch (error) {
+        notify(`Couldn't delete “${track.title}”: ${describeServerError(error)}`);
+    } finally {
+        deleting.delete(track.id);
+    }
+}
+
 /** "Delete from library…", for songs in the library. */
 export function deleteMenuItem(track: Track): ContextMenuItem {
     return {
         label: "Delete from library…",
         onSelect: () => void deleteTrack(track),
-        disabled: !useLibraryStore.getState().musicFolder || isRedownloading(track.id) || isServerTrack(track),
+        disabled: isServerTrack(track)
+            ? useLibraryStore.getState().offline
+            : !useLibraryStore.getState().musicFolder || isRedownloading(track.id),
     };
 }

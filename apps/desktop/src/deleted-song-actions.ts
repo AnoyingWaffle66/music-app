@@ -7,8 +7,9 @@ import { describeOnlineError } from "./online/online-api";
 import { onDownloadDone, useDownloadStore, type DownloadJob } from "./online/download-store";
 import { useSearchStore } from "./pages/songs/search-store";
 import { replaceTrackId } from "./stores/collections-store";
+import { describeServerError, serverClient } from "./server/server-session";
 import { useDeletedSongsStore, type DeletedSong } from "./stores/deleted-songs-store";
-import { useLibraryStore } from "./stores/library-store";
+import { serverTrackUri, useLibraryStore } from "./stores/library-store";
 import { navigate, notify } from "./stores/ui-store";
 
 interface RestoreState {
@@ -106,8 +107,41 @@ export async function restoreDeletedSong(song: DeletedSong): Promise<void> {
     await useDownloadStore.getState().start(match);
 }
 
-/** "Download again", for deleted songs. */
+/** Puts a song deleted on the server back from the server's trash. */
+async function restoreFromServerTrash(song: DeletedSong): Promise<void> {
+    if (isBusy(song.id)) return;
+    setRestoring(song.id, null);
+
+    try {
+        const track = await (await serverClient()).restoreDeletedSong(song.id);
+
+        // Same audio, same id: playlists and likes already point at it.
+        useLibraryStore.getState().addTracks([{ ...track, uri: serverTrackUri(track.id, track.uri) }]);
+        useDeletedSongsStore.setState(state => {
+            const songs = state.songs.filter(s => s.id !== song.id);
+            return { songs, byId: new Map(songs.map(s => [s.id, s])) };
+        });
+        notify(`Restored “${song.title}”`);
+    } catch (error) {
+        notify(`Couldn't restore “${song.title}”: ${describeServerError(error)}`);
+    } finally {
+        setRestoring(song.id, undefined);
+    }
+}
+
+/**
+ * "Restore" for a song still in the server's trash, else "Download again".
+ * Downloading to the server isn't available yet, so that one says why.
+ */
 export function restoreMenuItem(song: DeletedSong): ContextMenuItem {
+    if (song.inTrash) {
+        return {
+            label: "Restore from the server's trash",
+            onSelect: () => void restoreFromServerTrash(song),
+            disabled: isBusy(song.id),
+        };
+    }
+
     return {
         label: "Download again",
         onSelect: () => void restoreDeletedSong(song),

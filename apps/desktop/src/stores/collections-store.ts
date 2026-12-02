@@ -70,6 +70,34 @@ export async function loadCollections(userStore: UserLibraryStore = store): Prom
 }
 
 /**
+ * Switches to the store for the current library mode (this device's, or the
+ * server's) and loads it. Call after the mode or pairing changes.
+ */
+export function switchCollectionsToCurrentMode(): Promise<void> {
+    return loadCollections(createUserLibraryStore());
+}
+
+/**
+ * Reloads from the store without showing a loading state, to pick up
+ * changes made on other devices. Skipped while a like is being saved, so
+ * an older answer can't undo it.
+ */
+export async function refreshCollectionsQuietly(): Promise<void> {
+    if (get().status !== "ready" || pendingLikeWrites > 0) return;
+
+    try {
+        const [playlists, likes] = await Promise.all([store.listPlaylists(), store.listLikedTracks()]);
+
+        if (pendingLikeWrites > 0) return;
+
+        set({ playlists });
+        setLikes(likes);
+    } catch (error) {
+        console.warn(`Couldn't refresh playlists: ${error}`);
+    }
+}
+
+/**
  * Runs a store operation, reporting failures as a toast. After a failure the
  * state is reloaded from the store so the UI matches what was actually saved.
  */

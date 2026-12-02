@@ -223,6 +223,13 @@ impl Library {
         }
     }
 
+    /// Takes a song out of the library (its file was moved away).
+    pub fn remove(&self, id: &str) {
+        let mut snapshot = self.write();
+        snapshot.tracks.retain(|track| track.id != id);
+        snapshot.paths.remove(id);
+    }
+
     /// Adds a file just placed in the library (an upload) without a full
     /// rescan. Returns its track with a relative uri.
     pub fn add_file(&self, path: &Path) -> Option<Track> {

@@ -11,6 +11,8 @@ import { pluralize } from "../../format";
 import {
     cancelUpload,
     clearCache,
+    copyCollectionsToServer,
+    resetCopyCollections,
     findSongsToUpload,
     listServerFolders,
     loadCacheUsage,
@@ -594,10 +596,10 @@ function LibraryModeChoice() {
                 {mode === "server"
                     ? offline
                         ? "The server can't be reached. Showing its songs as of the last connection; only songs saved on this device play."
-                        : "Songs stream from the server and are saved on this device as they play. Playlists and likes stay on this device for now. Downloading, deleting and editing songs isn't available in this mode yet."
+                        : "Songs, playlists and likes are the server's, shared by every device paired with it. Songs are saved on this device as they play. Downloading and editing songs isn't available in this mode yet."
                     : noServerLibrary
                       ? "Choose the server's library folder below to play from the server."
-                      : "Songs play from the music folder above. Your playlists keep working when you switch: songs are matched by their audio."}
+                      : "Songs, playlists and likes are this device's own. Switching shows the server's instead; copy this device's to the server below to keep them."}
             </p>
         </div>
     );
@@ -786,16 +788,63 @@ function ServerFolderBrowser({
     );
 }
 
+function CopyCollections() {
+    const copy = useServerSession(state => state.copyCollections);
+
+    return (
+        <>
+            <p className="settings-card__text">
+                Copies this device's playlists and liked songs to the server, so every device shares
+                them. Playlists already copied aren't added twice.
+            </p>
+            {copy.phase === "copying" ? (
+                <span className="settings-row__status">
+                    <span className="spinner" aria-hidden="true" />
+                    Copying playlists and likes…
+                </span>
+            ) : copy.phase === "done" ? (
+                <div className="settings-row">
+                    <span className="settings-row__value">
+                        Copied {pluralize(copy.imported, "playlist")}
+                        {copy.skipped > 0 && ` (${copy.skipped} already there)`} and{" "}
+                        {pluralize(copy.likes, "liked song")}.
+                    </span>
+                    <button className="button button--secondary" onClick={resetCopyCollections}>
+                        Done
+                    </button>
+                </div>
+            ) : (
+                <div className="settings-row">
+                    <button className="button button--secondary" onClick={() => void copyCollectionsToServer()}>
+                        Copy playlists and likes
+                    </button>
+                    {copy.phase === "error" && <span className="page__error">{copy.message}</span>}
+                </div>
+            )}
+        </>
+    );
+}
+
 function UploadSongs() {
-    const upload = useServerSession(state => state.upload);
     const settings = useServerSession(state => state.settings);
     const musicFolder = useLibraryStore(state => state.musicFolder) ?? loadSettings().musicFolder;
 
-    if (!musicFolder || !settings?.libraryPath) return null;
+    if (!settings?.libraryPath) return null;
 
     return (
         <div className="server-group">
-            <h3 className="settings-card__subtitle">Copy this device's songs to the server</h3>
+            <h3 className="settings-card__subtitle">Copy this device's music to the server</h3>
+            {musicFolder && <UploadSongFiles musicFolder={musicFolder} />}
+            <CopyCollections />
+        </div>
+    );
+}
+
+function UploadSongFiles({ musicFolder }: { musicFolder: string }) {
+    const upload = useServerSession(state => state.upload);
+
+    return (
+        <>
             <p className="settings-card__text">
                 Sends the songs in <code>{musicFolder}</code> that the server doesn't have yet, keeping
                 their folders. Songs the server already has are skipped, wherever they are.
@@ -886,7 +935,7 @@ function UploadSongs() {
                     </button>
                 </div>
             )}
-        </div>
+        </>
     );
 }
 

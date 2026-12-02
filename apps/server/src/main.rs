@@ -6,12 +6,14 @@
 //!                                          Print a code to pair a device.
 
 mod auth;
+mod collections;
 mod config;
 mod db;
 mod error;
 mod library;
 mod routes;
 mod settings;
+mod trash;
 
 use std::{
     path::PathBuf,
@@ -66,6 +68,52 @@ pub fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// `ms` (Unix) as ISO 8601 in UTC, exactly like JavaScript's
+/// `toISOString()` (e.g. 2026-12-01T09:30:00.000Z), which the apps compare
+/// as text.
+pub fn iso_time(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let in_day = ms.rem_euclid(86_400_000);
+
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        year,
+        month,
+        day,
+        in_day / 3_600_000,
+        in_day / 60_000 % 60,
+        in_day / 1000 % 60,
+        in_day % 1000
+    )
+}
+
+pub fn iso_now() -> String {
+    iso_time(now_ms())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn iso_times_match_javascript() {
+        assert_eq!(super::iso_time(0), "1970-01-01T00:00:00.000Z");
+        // new Date(1796174817281).toISOString()
+        assert_eq!(super::iso_time(1_796_174_817_281), "2026-12-02T01:26:57.281Z");
+        assert_eq!(super::iso_time(951_782_400_000), "2000-02-29T00:00:00.000Z");
+        assert_eq!(super::iso_time(-1), "1969-12-31T23:59:59.999Z");
+    }
 }
 
 enum Command {
@@ -142,6 +190,7 @@ async fn serve(state: AppState) -> Result<(), String> {
         None => println!("  Library: not set yet (choose it in the app: Settings > Server)"),
     }
     state.apply_library_settings(&settings);
+    trash::spawn_purger(state.clone());
 
     let paired = state.db.device_count().map_err(|error| format!("{:?}", error))?;
 

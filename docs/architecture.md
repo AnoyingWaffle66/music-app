@@ -372,7 +372,17 @@ In server mode:
 - Covers come from `GET /api/tracks/{id}/artwork` into the same artwork cache local covers use.
 - Cached songs keep playing without a connection.
 
-Track ids come from the audio itself, so the same song has the same id locally and on the server. Playlists and likes therefore keep working when switching between modes. Local songs can be uploaded to the server (`PUT /api/library/files`); audio the server already has is skipped.
+In server mode, playlists, likes and the deleted-songs list are also the server's, shared by every paired device:
+
+- The desktop swaps its `UserLibraryStore` for a server-backed one (`src/user-library/server-store.ts`), so the UI is unchanged.
+- That store keeps the last copy on the device for browsing offline. Changes need the server.
+- Devices pick up each other's changes when their window regains focus.
+
+A device's own playlists and likes can be copied to the server. Playlists keep their ids, so copying twice doesn't duplicate them.
+
+Deleting a server song moves its file to the server's trash folder. Files are kept there for the retention period and can be restored until then; the song stays on the deleted list until a device forgets it.
+
+Track ids come from the audio itself, so the same song has the same id locally and on the server. Copied playlists and likes therefore point at the right server songs. Local songs can be uploaded to the server (`PUT /api/library/files`); audio the server already has is skipped.
 
 The server rescans its library folder on start, when the folder setting changes, on request, and (unless turned off) when files in it change.
 
