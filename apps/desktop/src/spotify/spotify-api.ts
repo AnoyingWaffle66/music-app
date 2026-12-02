@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { onlineMatch as matchOnline } from "../online/online-api";
 import type {
     OnlineTrack,
     SpotifyError,
@@ -40,12 +41,7 @@ export function spotifyTracks(source: SpotifyTrackSource): Promise<SpotifyTrack[
 
 /** The online track (Deezer or MusicBrainz) for a Spotify track, or null. Rejects with an `OnlineError`. */
 export function onlineMatch(track: SpotifyTrack): Promise<OnlineTrack | null> {
-    return invoke<OnlineTrack | null>("online_match", {
-        title: track.title,
-        artist: track.artists[0] ?? "",
-        isrc: track.isrc,
-        lengthMs: track.durationMs || null,
-    });
+    return matchOnline(track.title, track.artists[0] ?? "", track.isrc ?? null, track.durationMs || null);
 }
 
 function isSpotifyError(value: unknown): value is SpotifyError {

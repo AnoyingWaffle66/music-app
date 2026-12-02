@@ -89,6 +89,8 @@ struct Job {
 pub struct DownloadManager {
     jobs: StdMutex<HashMap<String, Job>>,
     slots: Arc<Semaphore>,
+    /// How many downloads may run at once (the permits `slots` was given).
+    limit: std::sync::atomic::AtomicUsize,
     /// Serializes choosing a free file name and moving the file there, so two
     /// jobs can't both claim "01 - Title.m4a".
     placement: Mutex<()>,
@@ -103,6 +105,9 @@ pub struct PipelineContext<'a> {
     pub placement: &'a Mutex<()>,
     pub job_dir: PathBuf,
     pub music_folder: PathBuf,
+    /// Where in `music_folder` the song goes (see [`render_destination`]);
+    /// None for `{albumArtist}/{album}/{track:02} - {title}`.
+    pub naming_template: Option<String>,
 }
 
 impl DownloadManager {
@@ -113,6 +118,7 @@ impl DownloadManager {
         Self {
             jobs: StdMutex::new(HashMap::new()),
             slots: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
+            limit: std::sync::atomic::AtomicUsize::new(MAX_CONCURRENT_DOWNLOADS),
             placement: Mutex::new(()),
             temp_root,
         }
@@ -153,6 +159,29 @@ impl DownloadManager {
                 true
             }
             None => false,
+        }
+    }
+
+    /// Lets `limit` downloads run at once. Lowering it waits for running
+    /// downloads to finish rather than stopping them. Call within a Tokio
+    /// runtime.
+    pub fn set_max_concurrent(&self, limit: usize) {
+        use std::sync::atomic::Ordering;
+
+        let limit = limit.max(1);
+        let previous = self.limit.swap(limit, Ordering::SeqCst);
+
+        if limit > previous {
+            self.slots.add_permits(limit - previous);
+        } else if limit < previous {
+            let slots = self.slots.clone();
+            let surplus = (previous - limit) as u32;
+
+            tokio::spawn(async move {
+                if let Ok(permits) = slots.acquire_many_owned(surplus).await {
+                    permits.forget();
+                }
+            });
         }
     }
 
@@ -284,7 +313,7 @@ pub async fn run_pipeline(
 
     let destination = {
         let _placing = context.placement.lock().await;
-        let destination = free_destination(&context.music_folder, track);
+        let destination = free_destination(&context.music_folder, track, context.naming_template.as_deref());
         move_file(&audio, &destination).await?;
         destination
     };
@@ -524,22 +553,96 @@ fn write_tags(path: &Path, track: &OnlineTrack, details: &RecordingDetails, cove
 
 /// `<music folder>/<album artist>/<album>/<NN> - <title>.m4a`, with a " (2)"
 /// style suffix if that name is taken.
-fn free_destination(music_folder: &Path, track: &OnlineTrack) -> PathBuf {
+pub const DEFAULT_NAMING_TEMPLATE: &str = "{albumArtist}/{album}/{track:02} - {title}";
+
+/// The value of one `{placeholder}`; empty when the song doesn't have it.
+fn template_value(track: &OnlineTrack, name: &str, width: Option<usize>) -> String {
     let release = track.release.as_ref();
-    let artist = release
-        .and_then(|release| release.album_artist.as_deref())
-        .unwrap_or(&track.artist_credit);
+    let number = |n: Option<u32>| match (n, width) {
+        (Some(n), Some(width)) => format!("{:0width$}", n, width = width),
+        (Some(n), None) => n.to_string(),
+        (None, _) => String::new(),
+    };
 
-    let mut folder = music_folder.join(sanitize_component(artist));
+    match name {
+        "albumArtist" => release
+            .and_then(|r| r.album_artist.clone())
+            .unwrap_or_else(|| track.artist_credit.clone()),
+        "artist" => track.artist_credit.clone(),
+        "album" => release.map(|r| r.title.clone()).unwrap_or_default(),
+        "title" => track.title.clone(),
+        "track" => number(release.and_then(|r| r.track_number)),
+        "disc" => number(release.and_then(|r| r.disc_number)),
+        "year" => release
+            .and_then(|r| r.date.as_deref())
+            .and_then(|date| date.get(..4))
+            .unwrap_or_default()
+            .to_string(),
+        _ => String::new(),
+    }
+}
 
-    if let Some(release) = release {
-        folder = folder.join(sanitize_component(&release.title));
+/// Where `track` goes, relative to the library and without the extension,
+/// from a naming template like `{albumArtist}/{album}/{track:02} - {title}`.
+/// Values are made safe as file names. A missing value takes the text
+/// around it along (`{track:02} - {title}` without a number is the title
+/// alone), and a folder level that ends up empty is skipped.
+pub fn render_destination(template: &str, track: &OnlineTrack) -> PathBuf {
+    let mut path = PathBuf::new();
+    let segments: Vec<&str> = template.split(['/', '\\']).filter(|s| !s.trim().is_empty()).collect();
+
+    for (index, segment) in segments.iter().enumerate() {
+        let mut rendered = String::new();
+        let mut rest = *segment;
+
+        while let Some(start) = rest.find('{') {
+            rendered.push_str(&rest[..start]);
+            let Some(end) = rest[start..].find('}').map(|end| start + end) else {
+                rendered.push_str(&rest[start..]);
+                rest = "";
+                break;
+            };
+
+            let placeholder = &rest[start + 1..end];
+            let (name, width) = match placeholder.split_once(':') {
+                Some((name, width)) => (name, width.parse::<usize>().ok()),
+                None => (placeholder, None),
+            };
+
+            // Slashes in a value must not create folders.
+            rendered.push_str(&template_value(track, name, width).replace(['/', '\\'], "_"));
+            rest = &rest[end + 1..];
+        }
+        rendered.push_str(rest);
+
+        // Separators left dangling by an empty value.
+        let trimmed = rendered.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '.' | ','));
+        let is_file = index == segments.len() - 1;
+
+        if trimmed.is_empty() {
+            if is_file {
+                path.push(sanitize_component(&track.title));
+            }
+            continue;
+        }
+
+        path.push(sanitize_component(trimmed));
     }
 
-    let mut stem = match release.and_then(|release| release.track_number) {
-        Some(number) => format!("{:02} - {}", number, track.title),
-        None => track.title.clone(),
-    };
+    if path.as_os_str().is_empty() {
+        path.push(sanitize_component(&track.title));
+    }
+
+    path
+}
+
+fn free_destination(music_folder: &Path, track: &OnlineTrack, template: Option<&str>) -> PathBuf {
+    let relative = render_destination(template.unwrap_or(DEFAULT_NAMING_TEMPLATE), track);
+    let folder = music_folder.join(relative.parent().unwrap_or(Path::new("")));
+    let mut stem = relative
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| sanitize_component(&track.title));
 
     // Keeps explicit/clean versions of one song apart by name. Deezer flags
     // most tracks explicit without a clean twin, so only MusicBrainz's
@@ -547,11 +650,10 @@ fn free_destination(music_folder: &Path, track: &OnlineTrack) -> PathBuf {
     let disambiguation = track.disambiguation.as_ref().filter(|_| track.source == OnlineSource::Musicbrainz);
     if let Some(disambiguation) = disambiguation {
         if VERSION_QUALIFIERS.contains(&normalize(disambiguation).as_str()) {
-            stem = format!("{} ({})", stem, disambiguation);
+            stem = sanitize_component(&format!("{} ({})", stem, disambiguation));
         }
     }
 
-    let stem = sanitize_component(&stem);
     let mut candidate = folder.join(format!("{}.m4a", stem));
     let mut n = 2;
 
@@ -641,6 +743,40 @@ async fn move_file(from: &Path, to: &Path) -> Result<(), OnlineError> {
 mod tests {
     use super::*;
 
+    use crate::online::track::OnlineRelease;
+
+    fn templated(track_number: Option<u32>, album: Option<&str>) -> OnlineTrack {
+        let mut track: OnlineTrack = serde_json::from_value(serde_json::json!({
+            "recordingId": "x", "source": "deezer", "title": "Song: Live?", "artistCredit": "A/B",
+            "artists": [], "lengthMs": null, "disambiguation": null, "isrcs": [], "release": null,
+            "previewUrl": null, "explicit": false
+        })).unwrap_or_else(|_| panic!("OnlineTrack shape changed; update this test"));
+        track.release = album.map(|title| OnlineRelease {
+            id: "r".into(),
+            title: title.into(),
+            release_group_id: None,
+            date: Some("2001-05-03".into()),
+            track_number,
+            track_count: None,
+            disc_number: Some(2),
+            album_artist: None,
+            primary_type: None,
+        });
+        track
+    }
+
+    #[test]
+    fn naming_templates_render_safe_paths() {
+        let full = templated(Some(7), Some("Best Of"));
+        assert_eq!(render_destination(DEFAULT_NAMING_TEMPLATE, &full), PathBuf::from("A_B").join("Best Of").join("07 - Song_ Live_"));
+        assert_eq!(render_destination("{year}/{disc}-{track:03} {title}", &full), PathBuf::from("2001").join("2-007 Song_ Live_"));
+
+        // Missing values drop out with the text around them.
+        let bare = templated(None, None);
+        assert_eq!(render_destination(DEFAULT_NAMING_TEMPLATE, &bare), PathBuf::from("A_B").join("Song_ Live_"));
+        assert_eq!(render_destination("{album}/{track}", &bare), PathBuf::from("Song_ Live_"));
+    }
+
     #[test]
     fn parses_progress_lines() {
         assert_eq!(parse_progress("PROGRESS 50 100 NA"), Some(0.5));
@@ -678,7 +814,7 @@ mod tests {
             preview_url: None,
         };
 
-        let name = |d| free_destination(&root, &track(d)).strip_prefix(&root).unwrap().to_path_buf();
+        let name = |d| free_destination(&root, &track(d), None).strip_prefix(&root).unwrap().to_path_buf();
 
         assert_eq!(name(Some("clean")), PathBuf::from("Sabrina Carpenter/Short n’ Sweet/07 - Espresso (clean).m4a"));
         assert_eq!(name(Some("You’re so special")), PathBuf::from("Sabrina Carpenter/Short n’ Sweet/07 - Espresso.m4a"));
@@ -727,7 +863,7 @@ mod tests {
             let tools = Tools::new(bin).unwrap();
             let placement = Mutex::new(());
 
-            let results = musicbrainz.search("radiohead creep").await.unwrap();
+            let results = musicbrainz.search("radiohead creep", "test").await.unwrap();
             let track = &results[0];
             println!("top result: {:#?}", track);
             assert_eq!(track.title, "Creep");
@@ -740,6 +876,7 @@ mod tests {
                 placement: &placement,
                 job_dir: job_dir.clone(),
                 music_folder: root.join("music"),
+                naming_template: None,
             };
 
             let emit = |state: DownloadState| match state {
@@ -779,7 +916,7 @@ mod tests {
             let tools = Tools::new(bin).unwrap();
             let placement = Mutex::new(());
 
-            let track = deezer.search("radiohead creep").await.unwrap().remove(0);
+            let track = deezer.search("radiohead creep", "test").await.unwrap().remove(0);
             assert_eq!(track.source, OnlineSource::Deezer);
 
             let context = PipelineContext {
@@ -789,6 +926,7 @@ mod tests {
                 placement: &placement,
                 job_dir: root.join("work/job"),
                 music_folder: root.join("music"),
+                naming_template: None,
             };
 
             let result = match run_pipeline(context, &track, None, &mut Cancel::never(), &|_| {}).await.unwrap() {
@@ -829,6 +967,7 @@ mod tests {
                 placement: &placement,
                 job_dir: root.join("work/job"),
                 music_folder: root.join("music"),
+                naming_template: None,
             };
 
             // A song that doesn't exist can't match confidently.
@@ -857,7 +996,7 @@ mod tests {
             }
 
             // A chosen source skips matching entirely.
-            let creep = musicbrainz.search("radiohead creep").await.unwrap().remove(0);
+            let creep = musicbrainz.search("radiohead creep", "test").await.unwrap().remove(0);
             let matched = StdMutex::new(false);
             let emit = |state: DownloadState| {
                 if matches!(state, DownloadState::Matching) {
@@ -885,7 +1024,7 @@ mod tests {
         crate::online::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
             let tools = Tools::new(bin).unwrap().ensure().await.unwrap();
-            let results = musicbrainz.search("yoasobi idol").await.unwrap();
+            let results = musicbrainz.search("yoasobi idol", "test").await.unwrap();
 
             for track in results.iter().take(2) {
                 println!("\n{} by {} ({:?} ms)", track.title, track.artist_credit, track.length_ms);
@@ -913,7 +1052,7 @@ mod tests {
             let tools = Tools::new(bin).unwrap();
             let placement = Mutex::new(());
 
-            let results = musicbrainz.search("led zeppelin stairway to heaven").await.unwrap();
+            let results = musicbrainz.search("led zeppelin stairway to heaven", "test").await.unwrap();
             let (sender, receiver) = watch::channel(false);
 
             let job_dir = root.join("work/job");
@@ -924,6 +1063,7 @@ mod tests {
                 placement: &placement,
                 job_dir: job_dir.clone(),
                 music_folder: root.join("music"),
+                naming_template: None,
             };
 
             let emit = move |state: DownloadState| {

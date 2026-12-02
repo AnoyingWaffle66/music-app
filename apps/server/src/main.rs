@@ -10,7 +10,9 @@ mod collections;
 mod config;
 mod db;
 mod error;
+mod events;
 mod library;
+mod online;
 mod routes;
 mod settings;
 mod trash;
@@ -24,12 +26,19 @@ use std::{
 
 use config::Config;
 use db::Db;
+use events::Events;
 use library::Library;
+use music_core::online::OnlineService;
 
 pub struct AppState {
     pub config: Config,
     pub db: Db,
     pub library: Arc<Library>,
+    pub online: Arc<OnlineService>,
+    pub events: Events,
+    /// The latest progress of recent download jobs, for devices that
+    /// connect midway: job id → (update, when).
+    pub downloads: Mutex<std::collections::HashMap<String, (serde_json::Value, i64)>>,
     pub server_id: String,
     /// Unix ms.
     pub started_at: i64,
@@ -41,8 +50,33 @@ impl AppState {
     /// Points the library at the library folder setting. Call within a
     /// Tokio runtime, at startup and whenever the settings change.
     pub fn apply_library_settings(&self, settings: &settings::ServerSettings) {
-        self.library
-            .configure(settings.library_path.as_ref().map(PathBuf::from), settings.watch_library);
+        let library = settings.library_path.as_ref().map(PathBuf::from);
+        // Saved before the check existed: refuse it rather than scan the
+        // server's own files.
+        let conflict = library.as_deref().and_then(|library| {
+            settings::folder_conflict(
+                library,
+                &self.config.data_dir,
+                &settings::trash_dir(settings, &self.config.data_dir),
+            )
+        });
+
+        match conflict {
+            Some(conflict) => {
+                eprintln!("Not using the library folder: {}", conflict);
+                self.library.configure(None, false);
+                self.library.set_problem(Some(conflict));
+            }
+            None => {
+                self.library.set_problem(None);
+                self.library.configure(library, settings.watch_library);
+            }
+        }
+        self.online.configure(
+            Some(settings.naming_template.clone()),
+            settings.max_concurrent_downloads as usize,
+            settings.yt_dlp_auto_update,
+        );
     }
 }
 
@@ -51,11 +85,25 @@ impl AppState {
         let server_id = db.server_id().map_err(|error| format!("{:?}", error))?;
 
         let library = Library::new(config.data_dir.join("library-index.json"));
+        let online = OnlineService::new(config.data_dir.join("bin"), config.data_dir.join("downloads"))?;
+        let events = Events::new();
+
+        // Weak: the library owns this callback.
+        let weak = Arc::downgrade(&library);
+        let library_events = events.clone();
+        library.set_on_change(move || {
+            if let Some(library) = weak.upgrade() {
+                library_events.publish("library", serde_json::to_value(library.status()).unwrap_or_default());
+            }
+        });
 
         Ok(Self {
             config,
             db,
             library,
+            online: Arc::new(online),
+            events,
+            downloads: Mutex::new(std::collections::HashMap::new()),
             server_id,
             started_at: now_ms(),
             pairing_failures: Mutex::new(Vec::new()),

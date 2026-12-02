@@ -332,3 +332,10 @@
     flex: 1;
     min-width: 0;
 }
+
+.online-results__destination {
+    margin: 0 0 8px;
+    color: #888;
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+}

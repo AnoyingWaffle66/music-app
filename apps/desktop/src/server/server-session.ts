@@ -13,8 +13,9 @@ import {
     type ServerSettings,
     type ServerSettingsPatch,
 } from "@music/api-client";
-import type { Track } from "@music/shared-types";
+import type { DownloaderStatus, Track } from "@music/shared-types";
 import { scanMusicFolder } from "../music-library";
+import { notify } from "../stores/ui-store";
 import { loadSettings, mergeSettings, type LibraryMode, type ServerConnection } from "../settings";
 
 const BYTES_PER_GB = 1024 ** 3;
@@ -43,6 +44,8 @@ interface ServerSessionState {
     settings: ServerSettings | null;
     library: LibraryStatus | null;
     cacheUsage: { bytes: number; files: number } | null;
+    /** yt-dlp and friends on the server, once loaded. */
+    tools: DownloaderStatus | null;
     upload: UploadState;
     copyCollections: CopyCollectionsState;
 }
@@ -95,6 +98,7 @@ export const useServerSession = create<ServerSessionState>(() => ({
     settings: null,
     library: null,
     cacheUsage: null,
+    tools: null,
     upload: { phase: "idle" },
     copyCollections: { phase: "idle" },
 }));
@@ -184,6 +188,7 @@ export async function pairWithServer(address: string, code: string, deviceName: 
     set({ connection, status: { kind: "unknown" }, info: null, devices: null, pairingCode: null, error: null });
 
     await syncActiveServer();
+    restartEvents();
     void refreshServer();
 }
 
@@ -209,6 +214,7 @@ function forgetLocally(): void {
 
     void syncActiveServer();
     if (wasServerMode) void applyLibraryMode();
+    restartEvents();
 
     if (connection) {
         void deleteToken(connection.serverId).catch(error =>
@@ -258,7 +264,18 @@ export async function setLibraryMode(mode: LibraryMode): Promise<void> {
 
     mergeSettings({ libraryMode: mode });
     set({ libraryMode: mode });
+    restartEvents();
     await applyLibraryMode();
+}
+
+/** The server no longer accepts this device (it was removed elsewhere). */
+export function markRevoked(): void {
+    set({ status: { kind: "revoked" }, info: null, devices: null, pairingCode: null, error: null });
+}
+
+/** Reconnects live updates to match the current mode and pairing. */
+function restartEvents(): void {
+    void import("./server-events").then(events => events.restartServerEvents());
 }
 
 /** Marks the device revoked when the server rejects its token. */
@@ -586,4 +603,23 @@ export async function copyCollectionsToServer(): Promise<void> {
 
 export function resetCopyCollections(): void {
     set({ copyCollections: { phase: "idle" } });
+}
+
+// ---------- yt-dlp on the server ----------
+
+export async function loadTools(): Promise<void> {
+    try {
+        set({ tools: await (await serverClient()).tools() });
+    } catch (error) {
+        handleError(error, "check yt-dlp on the server");
+    }
+}
+
+export async function updateTools(): Promise<void> {
+    try {
+        set({ tools: await (await serverClient()).updateTools(), error: null });
+        notify("yt-dlp is up to date");
+    } catch (error) {
+        handleError(error, "update yt-dlp on the server");
+    }
 }

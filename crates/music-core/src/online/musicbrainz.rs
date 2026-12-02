@@ -7,7 +7,6 @@
 //! of spending the shared request budget on results nobody will see.
 
 use std::{
-    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -161,7 +160,7 @@ pub struct MusicBrainz {
     /// When the last request was sent. Held across the wait so requests are
     /// strictly serialized.
     last_request: Mutex<Option<Instant>>,
-    search_generation: AtomicU64,
+    searches: super::SearchGenerations,
 }
 
 impl MusicBrainz {
@@ -175,7 +174,7 @@ impl MusicBrainz {
         Ok(Self {
             http,
             last_request: Mutex::new(None),
-            search_generation: AtomicU64::new(0),
+            searches: super::SearchGenerations::default(),
         })
     }
 
@@ -258,8 +257,8 @@ impl MusicBrainz {
 
     /// Searches recordings and returns them ranked best-first. A search that
     /// is overtaken by a newer one fails with `OnlineError::Superseded`.
-    pub async fn search(&self, query: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
-        let generation = self.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    pub async fn search(&self, query: &str, scope: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
+        let generation = self.searches.start(scope);
 
         let Some(lucene) = build_query(query) else {
             return Ok(Vec::new());
@@ -270,7 +269,7 @@ impl MusicBrainz {
             .get_json(
                 "recording",
                 &[("query", lucene.as_str()), ("limit", limit.as_str())],
-                || self.search_generation.load(Ordering::SeqCst) == generation,
+                || self.searches.is_current(scope, generation),
             )
             .await?;
 
@@ -827,7 +826,7 @@ mod tests {
             "AC/DC thunderstruck",
             "yoasobi アイドル",
         ] {
-            let results = musicbrainz.search(query).await.unwrap();
+            let results = musicbrainz.search(query, "test").await.unwrap();
             println!("\n{query} ({} results)", results.len());
 
             for track in results.iter().take(3) {

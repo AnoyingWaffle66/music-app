@@ -4,7 +4,7 @@
  * Responses are validated, so pointing a device at something that isn't a
  * music server fails with a clear error instead of odd behaviour later.
  */
-import type { LikedTrack, Playlist, Track } from "@music/shared-types";
+import type { DownloaderStatus, LikedTrack, OnlineError, OnlineTrack, Playlist, Track } from "@music/shared-types";
 import { z } from "zod";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -157,6 +157,8 @@ const errorBodySchema = z.object({
         kind: z.string(),
         message: z.string(),
         field: z.string().optional(),
+        /** For kind "online": the search/download error, as the apps' own. */
+        online: z.object({ kind: z.string(), message: z.string().optional() }).optional(),
     }),
 });
 
@@ -172,6 +174,8 @@ export type ApiErrorKind =
     | "rateLimited"
     | "notFound"
     | "invalid"
+    /** Search, matching or downloading failed; see `ApiError.online`. */
+    | "online"
     | "internal";
 
 export class ApiError extends Error {
@@ -179,13 +183,16 @@ export class ApiError extends Error {
     /** The request field a validation error is about. */
     readonly field: string | undefined;
     readonly status: number | undefined;
+    /** For kind "online": the error as the apps' search/download code knows it. */
+    readonly online: OnlineError | undefined;
 
-    constructor(kind: ApiErrorKind, message: string, field?: string, status?: number) {
+    constructor(kind: ApiErrorKind, message: string, field?: string, status?: number, online?: OnlineError) {
         super(message);
         this.name = "ApiError";
         this.kind = kind;
         this.field = field;
         this.status = status;
+        this.online = online;
     }
 }
 
@@ -195,6 +202,7 @@ const KNOWN_KINDS = new Set<string>([
     "rateLimited",
     "notFound",
     "invalid",
+    "online",
     "internal",
 ]);
 
@@ -322,12 +330,13 @@ export class ApiClient {
             const parsed = errorBodySchema.safeParse(json);
 
             if (parsed.success) {
-                const { kind, message, field } = parsed.data.error;
+                const { kind, message, field, online } = parsed.data.error;
                 throw new ApiError(
                     KNOWN_KINDS.has(kind) ? (kind as ApiErrorKind) : "internal",
                     message,
                     field,
-                    response.status
+                    response.status,
+                    online ? ({ message, ...online } as OnlineError) : undefined
                 );
             }
 
@@ -509,6 +518,92 @@ export class ApiClient {
     /** Puts a deleted song back from the trash; returns it as listed. */
     restoreDeletedSong(id: string): Promise<Track> {
         return this.request("POST", `/api/deleted-songs/${encodeURIComponent(id)}/restore`, trackSchema);
+    }
+
+    // ---------- Online search and downloads ----------
+
+    /** Ranked results; a newer search from this device supersedes it. */
+    onlineSearch(query: string): Promise<OnlineTrack[]> {
+        return this.request(
+            "GET",
+            `/api/online/search?q=${encodeURIComponent(query)}`,
+            z.array(z.looseObject({ recordingId: z.string() })).transform(t => t as unknown as OnlineTrack[])
+        );
+    }
+
+    onlineMatch(title: string, artist: string, isrc: string | null, lengthMs: number | null): Promise<OnlineTrack | null> {
+        return this.request(
+            "POST",
+            "/api/online/match",
+            z.looseObject({ recordingId: z.string() }).nullable().transform(t => t as unknown as OnlineTrack | null),
+            { title, artist, isrc, lengthMs }
+        );
+    }
+
+    async onlinePreviewUrl(recordingId: string): Promise<string | null> {
+        const result = await this.request(
+            "GET",
+            `/api/online/preview?recordingId=${encodeURIComponent(recordingId)}`,
+            z.object({ url: z.string().nullable() })
+        );
+        return result.url;
+    }
+
+    tools(): Promise<DownloaderStatus> {
+        return this.request("GET", "/api/online/tools", z.looseObject({}).transform(s => s as unknown as DownloaderStatus));
+    }
+
+    /** Installs or updates yt-dlp on the server now. */
+    updateTools(): Promise<DownloaderStatus> {
+        return this.request(
+            "POST",
+            "/api/online/tools/update",
+            z.looseObject({}).transform(s => s as unknown as DownloaderStatus)
+        );
+    }
+
+    /** Downloads into the server's library; progress comes as `download` events. */
+    async startDownload(track: OnlineTrack, sourceUrl: string | null): Promise<string> {
+        const result = await this.request("POST", "/api/downloads", z.object({ jobId: z.string() }), {
+            track,
+            sourceUrl,
+        });
+        return result.jobId;
+    }
+
+    async cancelDownload(jobId: string): Promise<boolean> {
+        try {
+            await this.request("DELETE", `/api/downloads/${encodeURIComponent(jobId)}`, null);
+            return true;
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404) return false;
+            throw error;
+        }
+    }
+
+    /** Replaces a song's audio from a YouTube link (`redownload` events, then `redownloadDone`). */
+    redownload(trackId: string, url: string): Promise<void> {
+        return this.request("POST", `/api/tracks/${encodeURIComponent(trackId)}/redownload`, null, { url });
+    }
+
+    async cancelRedownload(trackId: string): Promise<boolean> {
+        try {
+            await this.request("DELETE", `/api/tracks/${encodeURIComponent(trackId)}/redownload`, null);
+            return true;
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404) return false;
+            throw error;
+        }
+    }
+
+    /** The WebSocket address for live events (see apps/server/src/events.rs). */
+    eventsUrl(): string {
+        return `${this.baseUrl.replace(/^http/, "ws")}/api/events`;
+    }
+
+    /** The device token, for authenticating the events connection. */
+    get deviceToken(): string | null {
+        return this.token;
     }
 
     /** Subfolders of `path` on the server; omit it for the roots (drives). */

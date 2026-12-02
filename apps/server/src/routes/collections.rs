@@ -20,6 +20,21 @@ use crate::{
 
 type AppStateRef = State<Arc<AppState>>;
 
+/// Tells other devices playlists or likes changed (`by`: who changed them).
+fn changed<T>(state: &AppState, by: &str, result: ApiResult<T>) -> ApiResult<T> {
+    if result.is_ok() {
+        state.events.publish("collections", serde_json::json!({ "by": by }));
+    }
+    result
+}
+
+fn deleted_changed<T>(state: &AppState, result: ApiResult<T>) -> ApiResult<T> {
+    if result.is_ok() {
+        state.events.publish("deletedSongs", serde_json::json!({}));
+    }
+    result
+}
+
 /// Runs blocking work (database and file moves) off the async workers.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> ApiResult<T> + Send + 'static) -> ApiResult<T> {
     tokio::task::spawn_blocking(work)
@@ -51,10 +66,10 @@ pub struct NewPlaylist {
     description: Option<String>,
 }
 
-pub async fn create(_d: CurrentDevice, State(state): AppStateRef, Json(body): Json<NewPlaylist>) -> ApiResult<(StatusCode, Json<Playlist>)> {
-    blocking(move || collections::create_playlist(&state.db, &body.name, body.description))
-        .await
-        .map(|playlist| (StatusCode::CREATED, Json(playlist)))
+pub async fn create(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Json(body): Json<NewPlaylist>) -> ApiResult<(StatusCode, Json<Playlist>)> {
+    let db = state.clone();
+    let result = blocking(move || collections::create_playlist(&db.db, &body.name, body.description)).await;
+    changed(&state, &d.id, result).map(|playlist| (StatusCode::CREATED, Json(playlist)))
 }
 
 #[derive(Deserialize)]
@@ -62,12 +77,14 @@ pub struct Rename {
     name: String,
 }
 
-pub async fn rename(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>, Json(body): Json<Rename>) -> ApiResult<Json<Playlist>> {
-    blocking(move || collections::rename_playlist(&state.db, &id, &body.name).map(Json)).await
+pub async fn rename(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Path(id): Path<String>, Json(body): Json<Rename>) -> ApiResult<Json<Playlist>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::rename_playlist(&db.db, &id, &body.name).map(Json)).await)
 }
 
-pub async fn delete(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    blocking(move || collections::delete_playlist(&state.db, &id)).await.map(|_| StatusCode::NO_CONTENT)
+pub async fn delete(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Path(id): Path<String>) -> ApiResult<StatusCode> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::delete_playlist(&db.db, &id)).await).map(|_| StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize)]
@@ -76,16 +93,18 @@ pub struct AddTracks {
     track_ids: Vec<String>,
 }
 
-pub async fn add_tracks(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>, Json(body): Json<AddTracks>) -> ApiResult<Json<Playlist>> {
-    blocking(move || collections::add_tracks(&state.db, &id, &body.track_ids).map(Json)).await
+pub async fn add_tracks(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Path(id): Path<String>, Json(body): Json<AddTracks>) -> ApiResult<Json<Playlist>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::add_tracks(&db.db, &id, &body.track_ids).map(Json)).await)
 }
 
 pub async fn remove_entry(
-    _d: CurrentDevice,
+    CurrentDevice(d): CurrentDevice,
     State(state): AppStateRef,
     Path((id, entry_id)): Path<(String, String)>,
 ) -> ApiResult<Json<Playlist>> {
-    blocking(move || collections::remove_entry(&state.db, &id, &entry_id).map(Json)).await
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::remove_entry(&db.db, &id, &entry_id).map(Json)).await)
 }
 
 #[derive(Deserialize)]
@@ -95,12 +114,13 @@ pub struct MoveEntry {
 }
 
 pub async fn move_entry(
-    _d: CurrentDevice,
+    CurrentDevice(d): CurrentDevice,
     State(state): AppStateRef,
     Path((id, entry_id)): Path<(String, String)>,
     Json(body): Json<MoveEntry>,
 ) -> ApiResult<Json<Playlist>> {
-    blocking(move || collections::move_entry(&state.db, &id, &entry_id, body.to_index).map(Json)).await
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::move_entry(&db.db, &id, &entry_id, body.to_index).map(Json)).await)
 }
 
 #[derive(Deserialize)]
@@ -109,20 +129,23 @@ pub struct ImportPlaylists {
 }
 
 /// Adds a device's playlists, keeping ids; ones the server has are skipped.
-pub async fn import(_d: CurrentDevice, State(state): AppStateRef, Json(body): Json<ImportPlaylists>) -> ApiResult<Json<ImportResult>> {
-    blocking(move || collections::import_playlists(&state.db, body.playlists).map(Json)).await
+pub async fn import(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Json(body): Json<ImportPlaylists>) -> ApiResult<Json<ImportResult>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::import_playlists(&db.db, body.playlists).map(Json)).await)
 }
 
 pub async fn likes(_d: CurrentDevice, State(state): AppStateRef) -> ApiResult<Json<Vec<LikedTrack>>> {
     blocking(move || collections::likes(&state.db).map(Json)).await
 }
 
-pub async fn like(_d: CurrentDevice, State(state): AppStateRef, Path(track_id): Path<String>) -> ApiResult<Json<Vec<LikedTrack>>> {
-    blocking(move || collections::set_liked(&state.db, &track_id, true).map(Json)).await
+pub async fn like(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Path(track_id): Path<String>) -> ApiResult<Json<Vec<LikedTrack>>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::set_liked(&db.db, &track_id, true).map(Json)).await)
 }
 
-pub async fn unlike(_d: CurrentDevice, State(state): AppStateRef, Path(track_id): Path<String>) -> ApiResult<Json<Vec<LikedTrack>>> {
-    blocking(move || collections::set_liked(&state.db, &track_id, false).map(Json)).await
+pub async fn unlike(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Path(track_id): Path<String>) -> ApiResult<Json<Vec<LikedTrack>>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::set_liked(&db.db, &track_id, false).map(Json)).await)
 }
 
 #[derive(Deserialize)]
@@ -130,8 +153,9 @@ pub struct ImportLikes {
     likes: Vec<LikedTrack>,
 }
 
-pub async fn import_likes(_d: CurrentDevice, State(state): AppStateRef, Json(body): Json<ImportLikes>) -> ApiResult<Json<Vec<LikedTrack>>> {
-    blocking(move || collections::like_tracks(&state.db, body.likes).map(Json)).await
+pub async fn import_likes(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Json(body): Json<ImportLikes>) -> ApiResult<Json<Vec<LikedTrack>>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::like_tracks(&db.db, body.likes).map(Json)).await)
 }
 
 #[derive(Deserialize)]
@@ -145,15 +169,17 @@ pub struct Changed {
     changed: bool,
 }
 
-pub async fn replace_track_ids(_d: CurrentDevice, State(state): AppStateRef, Json(body): Json<ReplaceIds>) -> ApiResult<Json<Changed>> {
-    blocking(move || collections::replace_track_ids(&state.db, &body.changes).map(|changed| Json(Changed { changed }))).await
+pub async fn replace_track_ids(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Json(body): Json<ReplaceIds>) -> ApiResult<Json<Changed>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::replace_track_ids(&db.db, &body.changes).map(|changed| Json(Changed { changed }))).await)
 }
 
 // ---------- Deleted songs ----------
 
 /// Moves the song to the server's trash and lists it as deleted.
 pub async fn delete_track(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    blocking(move || trash::delete_song(&state, &id).map(Json)).await
+    let work = state.clone();
+    deleted_changed(&state, blocking(move || trash::delete_song(&work, &id).map(Json)).await)
 }
 
 pub async fn deleted(_d: CurrentDevice, State(state): AppStateRef) -> ApiResult<Json<Vec<Value>>> {
@@ -161,9 +187,11 @@ pub async fn deleted(_d: CurrentDevice, State(state): AppStateRef) -> ApiResult<
 }
 
 pub async fn forget(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>) -> ApiResult<StatusCode> {
-    blocking(move || trash::forget(&state, &id)).await.map(|_| StatusCode::NO_CONTENT)
+    let work = state.clone();
+    deleted_changed(&state, blocking(move || trash::forget(&work, &id)).await).map(|_| StatusCode::NO_CONTENT)
 }
 
 pub async fn restore(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>) -> ApiResult<Json<Track>> {
-    blocking(move || trash::restore(&state, &id).map(Json)).await
+    let work = state.clone();
+    deleted_changed(&state, blocking(move || trash::restore(&work, &id).map(Json)).await)
 }

@@ -547,6 +547,79 @@ pub fn server_upload_cancel(cache: Cache<'_>) {
     cache.upload_cancelled.store(true, Ordering::SeqCst);
 }
 
+impl ServerCache {
+    /// Drops the cached cover of server song `id`, so the next lookup
+    /// fetches the new one.
+    fn forget_artwork(&self, id: &str) {
+        let base = self.artwork_dir.join(format!("server-{}", id));
+
+        for extension in ARTWORK_EXTENSIONS {
+            let _ = fs::remove_file(base.with_extension(extension));
+        }
+
+        lock(&self.no_artwork).remove(id);
+    }
+}
+
+/// A song's cover changed on the server (here or on another device).
+#[tauri::command]
+pub fn server_artwork_forget(track_id: String, cache: Cache<'_>) {
+    cache.forget_artwork(&track_id);
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CoverSource {
+    File { path: String },
+    Url { url: String },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerCoverResult {
+    /// As the server lists it (uri relative to its library).
+    track: serde_json::Value,
+    /// The new cover in the artwork cache.
+    artwork_path: Option<String>,
+}
+
+/// Sets a server song's cover from a local image (sent to the server) or a
+/// link (fetched by the server), then caches the new cover here.
+#[tauri::command]
+pub async fn server_set_cover(track_id: String, source: CoverSource, cache: Cache<'_>) -> Result<ServerCoverResult, String> {
+    let active = cache.active()?;
+    let url = format!("{}/api/tracks/{}/cover", active.url, track_id);
+    let request = cache.http.put(url).bearer_auth(&active.token);
+
+    let request = match source {
+        CoverSource::File { path } => {
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|error| format!("Couldn't read the image: {}", error))?;
+
+            if bytes.len() > music_core::cover::MAX_COVER_BYTES {
+                return Err("That image is too large.".into());
+            }
+
+            request.body(bytes)
+        }
+        CoverSource::Url { url } => request.json(&serde_json::json!({ "url": url })),
+    };
+
+    let response = request.send().await.map_err(|_| "Couldn't reach the server.".to_string())?;
+    let status = response.status();
+    let body: serde_json::Value = response.json().await.unwrap_or_default();
+
+    if !status.is_success() {
+        return Err(body["error"]["message"].as_str().map(String::from).unwrap_or_else(|| describe_status(status, "cover")));
+    }
+
+    cache.forget_artwork(&track_id);
+    let artwork_path = cache.artwork(&track_id).await?;
+
+    Ok(ServerCoverResult { track: body, artwork_path })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,6 +11,8 @@ import { pluralize } from "../../format";
 import {
     cancelUpload,
     clearCache,
+    loadTools,
+    updateTools,
     copyCollectionsToServer,
     resetCopyCollections,
     findSongsToUpload,
@@ -361,6 +363,8 @@ function PairedServer() {
             {status.kind === "online" && (
                 <>
                     <ServerLibrary />
+                    <ServerDownloads />
+                    <ServerTrash />
                     <UploadSongs />
                 </>
             )}
@@ -596,7 +600,7 @@ function LibraryModeChoice() {
                 {mode === "server"
                     ? offline
                         ? "The server can't be reached. Showing its songs as of the last connection; only songs saved on this device play."
-                        : "Songs, playlists and likes are the server's, shared by every device paired with it. Songs are saved on this device as they play. Downloading and editing songs isn't available in this mode yet."
+                        : "Songs, playlists and likes are the server's, shared by every device paired with it, and downloads go into its library. Songs are saved on this device as they play."
                     : noServerLibrary
                       ? "Choose the server's library folder below to play from the server."
                       : "Songs, playlists and likes are this device's own. Switching shows the server's instead; copy this device's to the server below to keep them."}
@@ -628,7 +632,23 @@ function ServerLibrary() {
         const error = await updateServerSettings({ libraryPath: value.trim() || null });
         setSaving(false);
         setFieldError(error?.message ?? null);
-        if (!error) notify(value.trim() ? "Library folder saved; the server is scanning it" : "Library folder cleared");
+
+        if (error) return;
+
+        notify(value.trim() ? "Library folder saved; the server is scanning it" : "Library folder cleared");
+
+        // Setting the server's library doesn't change where this device plays
+        // and downloads from; offer to, so it isn't missed.
+        if (value.trim() && useServerSession.getState().libraryMode === "local") {
+            const confirmed = await confirmDialog({
+                title: "Use the server's library on this device?",
+                message:
+                    "This device still plays from, and downloads into, its own music folder. Switch it to the server's library? You can switch back any time under “Play music from”.",
+                confirmLabel: "Use the server's library",
+            });
+
+            if (confirmed) await setLibraryMode("server");
+        }
     };
 
     return (
@@ -707,7 +727,7 @@ function ServerLibrary() {
                     </button>
                 </div>
             )}
-            {library?.error && <p className="page__error">The last scan failed: {library.error}</p>}
+            {library?.error && <p className="page__error">{library.error}</p>}
 
             <label className="settings-check">
                 <input
@@ -936,6 +956,214 @@ function UploadSongFiles({ musicFolder }: { musicFolder: string }) {
                 </div>
             )}
         </>
+    );
+}
+
+/* ---------- Downloads and trash ---------- */
+
+/** What a naming template makes of an example song, for the hint. */
+function exampleName(template: string): string {
+    const values: Record<string, string> = {
+        albumArtist: "Queen",
+        artist: "Queen",
+        album: "A Night at the Opera",
+        title: "Bohemian Rhapsody",
+        year: "1975",
+    };
+
+    return template.replace(/\{(\w+)(?::0(\d))?\}/g, (_, name: string, width?: string) => {
+        if (name === "track") return width ? "11".padStart(Number(width), "0") : "11";
+        if (name === "disc") return width ? "1".padStart(Number(width), "0") : "1";
+        return values[name] ?? `{${name}}`;
+    });
+}
+
+const CONCURRENCY_OPTIONS = Array.from({ length: 8 }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
+
+function ServerDownloads() {
+    const settings = useServerSession(state => state.settings);
+    const tools = useServerSession(state => state.tools);
+    const [template, setTemplate] = useState(settings?.namingTemplate ?? "");
+    const [templateError, setTemplateError] = useState<string | null>(null);
+    const [updating, setUpdating] = useState(false);
+
+    useEffect(() => setTemplate(settings?.namingTemplate ?? ""), [settings?.namingTemplate]);
+    useEffect(() => {
+        void loadTools();
+    }, []);
+
+    if (!settings) return null;
+
+    const changed = template.trim() !== settings.namingTemplate;
+
+    return (
+        <div className="server-group">
+            <h3 className="settings-card__subtitle">Downloads</h3>
+            <p className="settings-card__text">
+                Songs downloaded on any device are saved in the server's library, named like this:
+            </p>
+            <form
+                className="settings-row"
+                onSubmit={event => {
+                    event.preventDefault();
+                    if (!changed) return;
+                    void updateServerSettings({ namingTemplate: template.trim() }).then(error => {
+                        setTemplateError(error?.message ?? null);
+                        if (!error) notify("Naming saved");
+                    });
+                }}
+            >
+                <input
+                    className="text-input settings-row__input"
+                    value={template}
+                    spellCheck={false}
+                    aria-label="Download naming template"
+                    onChange={event => {
+                        setTemplate(event.target.value);
+                        setTemplateError(null);
+                    }}
+                />
+                {changed && (
+                    <button type="submit" className="button button--primary">
+                        Save
+                    </button>
+                )}
+            </form>
+            {templateError ? (
+                <p className="page__error">{templateError}</p>
+            ) : (
+                <p className="settings-card__text settings-card__text--muted">
+                    e.g. <code>{exampleName(template)}.m4a</code>. Use {"{albumArtist}"}, {"{artist}"},{" "}
+                    {"{album}"}, {"{title}"}, {"{track:02}"}, {"{disc}"} and {"{year}"}; / makes folders.
+                </p>
+            )}
+
+            <div className="server-field">
+                <span className="server-field__label">At a time</span>
+                <Segmented
+                    label="Downloads at a time"
+                    options={CONCURRENCY_OPTIONS}
+                    value={settings.maxConcurrentDownloads}
+                    onChange={value => void updateServerSettings({ maxConcurrentDownloads: value })}
+                />
+            </div>
+
+            <div className="settings-row">
+                <span className="settings-row__value">
+                    {tools === null
+                        ? "…"
+                        : tools.ytdlpInstalled
+                          ? `yt-dlp ${tools.ytdlpVersion ?? ""} on the server`
+                          : "yt-dlp is installed on the server with the first download"}
+                    {tools && !tools.jsRuntime && " · no JavaScript runtime (deno or node) on the server; some videos may fail"}
+                </span>
+                <button
+                    className="button button--secondary"
+                    disabled={updating}
+                    onClick={() => {
+                        setUpdating(true);
+                        void updateTools().finally(() => setUpdating(false));
+                    }}
+                >
+                    {updating ? "Updating…" : tools?.ytdlpInstalled ? "Update now" : "Install now"}
+                </button>
+            </div>
+            <label className="settings-check">
+                <input
+                    type="checkbox"
+                    checked={settings.ytDlpAutoUpdate}
+                    onChange={event => void updateServerSettings({ ytDlpAutoUpdate: event.target.checked })}
+                />
+                Keep yt-dlp up to date automatically (YouTube changes often break older versions)
+            </label>
+        </div>
+    );
+}
+
+const RETENTION_OPTIONS = [7, 30, 90, 365].map(days => ({ value: days, label: `${days} days` }));
+
+function ServerTrash() {
+    const settings = useServerSession(state => state.settings);
+    const info = useServerSession(state => state.info);
+    const [path, setPath] = useState(settings?.trashPath ?? "");
+    const [browsing, setBrowsing] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => setPath(settings?.trashPath ?? ""), [settings?.trashPath]);
+
+    if (!settings) return null;
+
+    const changed = path.trim() !== (settings.trashPath ?? "");
+    const save = (value: string) =>
+        void updateServerSettings({ trashPath: value.trim() || null }).then(failure => {
+            setError(failure?.message ?? null);
+            if (!failure) notify("Trash folder saved");
+        });
+    const retention = RETENTION_OPTIONS.some(option => option.value === settings.trashRetentionDays)
+        ? RETENTION_OPTIONS
+        : [...RETENTION_OPTIONS, { value: settings.trashRetentionDays, label: `${settings.trashRetentionDays} days` }];
+
+    return (
+        <div className="server-group">
+            <h3 className="settings-card__subtitle">Deleted songs</h3>
+            <p className="settings-card__text">
+                Songs deleted from the server's library go to its trash folder, where they can be restored
+                until they're removed for good.
+            </p>
+            <form
+                className="settings-row"
+                onSubmit={event => {
+                    event.preventDefault();
+                    if (changed) save(path);
+                }}
+            >
+                <input
+                    className="text-input settings-row__input"
+                    value={path}
+                    placeholder={info?.defaultTrashPath ?? "Default: in the server's data folder"}
+                    spellCheck={false}
+                    aria-label="Server trash folder"
+                    onChange={event => {
+                        setPath(event.target.value);
+                        setError(null);
+                    }}
+                />
+                <button
+                    type="button"
+                    className="button button--secondary page__icon-button"
+                    onClick={() => setBrowsing(open => !open)}
+                >
+                    <FolderIcon />
+                    Browse…
+                </button>
+                {changed && (
+                    <button type="submit" className="button button--primary">
+                        Save
+                    </button>
+                )}
+            </form>
+            {error && <p className="page__error">{error}</p>}
+            {browsing && (
+                <ServerFolderBrowser
+                    start={path.trim() || settings.trashPath || settings.libraryPath}
+                    onPick={picked => {
+                        setBrowsing(false);
+                        setPath(picked);
+                        save(picked);
+                    }}
+                    onClose={() => setBrowsing(false)}
+                />
+            )}
+            <div className="server-field">
+                <span className="server-field__label">Keep for</span>
+                <Segmented
+                    label="Keep deleted songs for"
+                    options={retention}
+                    value={settings.trashRetentionDays}
+                    onChange={value => void updateServerSettings({ trashRetentionDays: value })}
+                />
+            </div>
+        </div>
     );
 }
 

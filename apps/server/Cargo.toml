@@ -13,7 +13,7 @@ uuid.workspace = true
 
 music-core.workspace = true
 
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 # cors for the apps' webviews; fs serves song files with Range support.
 tower-http = { version = "0.6", features = ["cors", "fs"] }
 # Rescans the library when its files change.
@@ -30,3 +30,5 @@ getrandom = "0.3"
 fs4 = "0.12"
 
 [dev-dependencies]
+tokio-tungstenite = "0.26"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }

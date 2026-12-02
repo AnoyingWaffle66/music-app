@@ -176,6 +176,8 @@ pub fn run() {
             server_cache::server_library_load,
             server_cache::server_upload,
             server_cache::server_upload_cancel,
+            server_cache::server_artwork_forget,
+            server_cache::server_set_cover,
             load_file,
             play_file,
             pause_file,

@@ -30,6 +30,9 @@ interface LibraryState {
      * (empty when there's no library yet).
      */
     refresh: () => Promise<Track[]>;
+    /** Server mode: reloads the server's songs without a loading state
+     *  (another device changed them). Does nothing in local mode. */
+    refreshQuietly: () => Promise<void>;
     /**
      * Adds or replaces tracks (e.g. a finished download) without rescanning,
      * keeping the title order.
@@ -194,6 +197,20 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         }
 
         return get().scan(folder);
+    },
+
+    refreshQuietly: async () => {
+        if (get().source !== "server" || get().status === "scanning") return;
+
+        try {
+            const { tracks, offline } = await loadServerTracks();
+
+            if (get().source !== "server") return;
+
+            set({ tracks, byId: new Map(tracks.map(track => [track.id, track])), offline, error: null });
+        } catch (error) {
+            console.warn(`Couldn't refresh the server's songs: ${error}`);
+        }
     },
 
     addTracks: added => {

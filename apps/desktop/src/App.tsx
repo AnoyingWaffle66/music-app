@@ -26,6 +26,7 @@ import { useServerPrefetch } from "./use-server-prefetch";
 import { refreshCollectionsQuietly } from "./stores/collections-store";
 import { refreshDeletedSongs } from "./stores/deleted-songs-store";
 import { loadSettings } from "./settings";
+import { startServerEvents, stopServerEvents } from "./server/server-events";
 import { setUpTrackEditing } from "./track-edit-actions";
 import { setUpDeletedSongs } from "./deleted-song-actions";
 
@@ -87,6 +88,12 @@ function App() {
     useKeyboardShortcuts(controller, actions);
     useMediaSession(controller, actions);
     useServerPrefetch(controller);
+    // Live updates from the server, once the library is loaded.
+    useEffect(() => {
+        if (!initialized) return;
+        startServerEvents();
+        return stopServerEvents;
+    }, [initialized]);
     // Other devices change the server's playlists; catch up on return.
     useEffect(() => {
         const onFocus = () => {

@@ -21,7 +21,7 @@ use std::{
 use serde::Serialize;
 use tokio::sync::watch;
 
-pub use download::{DownloadState, DownloadUpdate};
+pub use download::{render_destination, DownloadState, DownloadUpdate, DEFAULT_NAMING_TEMPLATE};
 pub use track::OnlineTrack;
 pub use tools::ToolsStatus;
 
@@ -143,6 +143,27 @@ pub(crate) fn last_error_line(stderr: &[u8]) -> String {
         .unwrap_or_else(|| "yt-dlp failed".to_string())
 }
 
+/// Which searches are current, per caller. A search that a newer one from
+/// the same caller overtakes gives up (`Superseded`), so typing doesn't
+/// queue stale requests; searches from different callers (devices sharing
+/// a server) don't cancel each other.
+#[derive(Default)]
+pub(crate) struct SearchGenerations(std::sync::Mutex<std::collections::HashMap<String, u64>>);
+
+impl SearchGenerations {
+    pub fn start(&self, scope: &str) -> u64 {
+        let mut generations = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let generation = generations.entry(scope.to_string()).or_insert(0);
+        *generation += 1;
+        *generation
+    }
+
+    pub fn is_current(&self, scope: &str, generation: u64) -> bool {
+        let generations = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        generations.get(scope) == Some(&generation)
+    }
+}
+
 /// Runs `future` to completion on a fresh runtime, for tests.
 #[cfg(test)]
 pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -161,6 +182,8 @@ pub struct OnlineService {
     tools: Tools,
     downloads: DownloadManager,
     redownloads: Redownloads,
+    /// See [`render_destination`]; None for the default layout.
+    naming_template: std::sync::RwLock<Option<String>>,
 }
 
 impl OnlineService {
@@ -173,21 +196,37 @@ impl OnlineService {
             tools: Tools::new(tools_dir).map_err(|error| error.to_string())?,
             downloads: DownloadManager::new(downloads_dir),
             redownloads: Redownloads::new(),
+            naming_template: std::sync::RwLock::new(None),
         })
+    }
+
+    /// Applies download settings: where songs go in the library (None: the
+    /// default layout), how many download at once, and whether yt-dlp
+    /// updates itself. Call within a Tokio runtime.
+    pub fn configure(&self, naming_template: Option<String>, max_concurrent: usize, auto_update: bool) {
+        *self.naming_template.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = naming_template;
+        self.downloads.set_max_concurrent(max_concurrent);
+        self.tools.set_auto_update(auto_update);
+    }
+
+    /// Updates (or installs) yt-dlp now.
+    pub async fn update_tools(&self) -> Result<ToolsStatus, OnlineError> {
+        self.tools.update_now().await
     }
 
     /// Ranked results, best first: from Deezer, or from MusicBrainz when
     /// Deezer fails or finds nothing (MusicBrainz's query tolerates typos).
-    /// Fails with `superseded` when a newer search started meanwhile.
-    pub async fn search(&self, query: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
-        match self.deezer.search(query).await {
+    /// Fails with `superseded` when a newer search from the same `scope`
+    /// (one per device) started meanwhile.
+    pub async fn search(&self, query: &str, scope: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
+        match self.deezer.search(query, scope).await {
             Ok(results) if !results.is_empty() => return Ok(results),
             Ok(_) => {}
             Err(OnlineError::Superseded) => return Err(OnlineError::Superseded),
             Err(error) => eprintln!("Deezer search failed, using MusicBrainz: {}", error),
         }
 
-        self.musicbrainz.search(query).await
+        self.musicbrainz.search(query, scope).await
     }
 
     /// The online track for a song known by title/artist/ISRC (used when
@@ -281,6 +320,11 @@ impl OnlineService {
                             placement: service.downloads.placement(),
                             job_dir: service.downloads.job_dir(&id),
                             music_folder,
+                            naming_template: service
+                                .naming_template
+                                .read()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .clone(),
                         };
 
                         run_pipeline(context, &track, source_url.as_deref(), &mut cancel.clone(), &emit).await
@@ -408,5 +452,22 @@ impl OnlineService {
 
         // Still downloading: signal it; `redownload_prepare` cleans up.
         self.redownloads.cancel(track_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searches_only_supersede_their_own_scope() {
+        let searches = SearchGenerations::default();
+        let a1 = searches.start("a");
+        let b1 = searches.start("b");
+        let a2 = searches.start("a");
+
+        assert!(!searches.is_current("a", a1));
+        assert!(searches.is_current("a", a2));
+        assert!(searches.is_current("b", b1));
     }
 }

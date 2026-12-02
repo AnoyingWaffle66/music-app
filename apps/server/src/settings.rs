@@ -93,8 +93,48 @@ pub fn load(db: &Db) -> ApiResult<ServerSettings> {
     }
 }
 
+/// `path` made absolute and canonical where it exists, for comparing.
+fn comparable(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn overlap(a: &Path, b: &Path) -> bool {
+    let (a, b) = (comparable(a), comparable(b));
+    a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// Why `library` can't be the music library, if it can't: it mustn't
+/// overlap the server's data folder (database, temporary downloads, the
+/// default trash), whose files a scan would pick up, nor the trash, whose
+/// deleted songs would come back.
+pub fn folder_conflict(library: &Path, data_dir: &Path, trash: &Path) -> Option<String> {
+    if overlap(library, data_dir) {
+        return Some(format!(
+            "The library can't be the server's data folder ({}), or be inside it or contain it: it holds the database and unfinished downloads. Choose a separate folder for your music.",
+            data_dir.display()
+        ));
+    }
+
+    if overlap(library, trash) {
+        return Some(format!(
+            "The library and the trash folder ({}) can't be inside each other: deleted songs would come back. Choose separate folders.",
+            trash.display()
+        ));
+    }
+
+    None
+}
+
+/// The trash folder these settings use.
+pub fn trash_dir(settings: &ServerSettings, data_dir: &Path) -> PathBuf {
+    settings.trash_path.as_ref().map(PathBuf::from).unwrap_or_else(|| data_dir.join("trash"))
+}
+
 /// Validates `patch` against the current settings and saves the result.
-pub fn update(db: &Db, patch: SettingsPatch) -> ApiResult<ServerSettings> {
+/// `data_dir` is the server's data folder, which the library must stay out of.
+pub fn update(db: &Db, patch: SettingsPatch, data_dir: &Path) -> ApiResult<ServerSettings> {
+    let changes_folders = patch.library_path.is_some() || patch.trash_path.is_some();
+    let patch_changed_library = patch.library_path.is_some();
     let mut settings = load(db)?;
 
     if let Some(path) = patch.library_path {
@@ -153,6 +193,16 @@ pub fn update(db: &Db, patch: SettingsPatch) -> ApiResult<ServerSettings> {
                 ))
             }
         };
+    }
+
+    if changes_folders {
+        if let Some(library) = &settings.library_path {
+            if let Some(conflict) = folder_conflict(Path::new(library), data_dir, &trash_dir(&settings, data_dir)) {
+                // Blame whichever folder this request changed.
+                let field = if patch_changed_library { "libraryPath" } else { "trashPath" };
+                return Err(ApiError::invalid(field, conflict));
+            }
+        }
     }
 
     let json = serde_json::to_string(&settings).map_err(|error| ApiError::Internal(error.to_string()))?;
@@ -287,11 +337,11 @@ mod tests {
         assert_eq!(load(&db).unwrap(), ServerSettings::default());
 
         let too_many: SettingsPatch = serde_json::from_str(r#"{"maxConcurrentDownloads": 9}"#).unwrap();
-        assert!(update(&db, too_many).is_err());
+        assert!(update(&db, too_many, Path::new("/server-data")).is_err());
 
         let missing: SettingsPatch =
             serde_json::from_str(r#"{"libraryPath": "/definitely/not/here"}"#).unwrap();
-        assert!(update(&db, missing).is_err());
+        assert!(update(&db, missing, Path::new("/server-data")).is_err());
 
         let dir = std::env::temp_dir().to_string_lossy().into_owned();
         let patch: SettingsPatch = serde_json::from_value(serde_json::json!({
@@ -300,17 +350,44 @@ mod tests {
             "spotifyClientId": "0123456789abcdef0123456789abcdef",
         }))
         .unwrap();
-        let saved = update(&db, patch).unwrap();
+        let saved = update(&db, patch, Path::new("/server-data")).unwrap();
         assert_eq!(saved.library_path.as_deref(), Some(dir.as_str()));
         assert_eq!(load(&db).unwrap(), saved);
 
         // null clears; a missing key keeps.
         let clear: SettingsPatch = serde_json::from_str(r#"{"spotifyClientId": null}"#).unwrap();
-        let cleared = update(&db, clear).unwrap();
+        let cleared = update(&db, clear, Path::new("/server-data")).unwrap();
         assert_eq!(cleared.spotify_client_id, None);
         assert_eq!(cleared.library_path.as_deref(), Some(dir.as_str()));
 
         let unknown = serde_json::from_str::<SettingsPatch>(r#"{"nope": 1}"#);
         assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn library_stays_out_of_the_data_folder_and_trash() {
+        let root = std::env::temp_dir().join(format!("folders-{}", uuid::Uuid::new_v4()));
+        let data = root.join("data");
+        let music = root.join("music");
+        for dir in [&data, &data.join("songs"), &music, &music.join("trash")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+
+        let db = Db::open_in_memory();
+        let set = |patch: serde_json::Value| update(&db, serde_json::from_value(patch).unwrap(), &data);
+
+        // The data folder itself, inside it, or containing it.
+        for bad in [&data, &data.join("songs"), &root] {
+            let error = set(serde_json::json!({ "libraryPath": bad.to_string_lossy() })).unwrap_err();
+            assert!(matches!(error, ApiError::Invalid { field: Some("libraryPath"), .. }), "{}", bad.display());
+        }
+
+        set(serde_json::json!({ "libraryPath": music.to_string_lossy() })).unwrap();
+
+        // A trash inside the library is refused, and blamed on the trash.
+        let error = set(serde_json::json!({ "trashPath": music.join("trash").to_string_lossy() })).unwrap_err();
+        assert!(matches!(error, ApiError::Invalid { field: Some("trashPath"), .. }));
+
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

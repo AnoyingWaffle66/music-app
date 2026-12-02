@@ -19,6 +19,9 @@ pub enum ApiError {
     /// A request value that doesn't pass validation. `field` names it, so
     /// the client can show the message next to the right input.
     Invalid { field: Option<&'static str>, message: String },
+    /// Search, matching or downloading failed (sent as the apps' own
+    /// online error, `{ kind, message }`, under `online`).
+    Online(music_core::online::OnlineError),
     Internal(String),
 }
 
@@ -52,6 +55,10 @@ impl IntoResponse for ApiError {
             Self::RateLimited(message) => (StatusCode::TOO_MANY_REQUESTS, "rateLimited", message, None),
             Self::NotFound(message) => (StatusCode::NOT_FOUND, "notFound", message, None),
             Self::Invalid { field, message } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid", message, field),
+            Self::Online(error) => {
+                let body = json!({ "error": { "kind": "online", "message": error.to_string(), "online": error } });
+                return (StatusCode::BAD_GATEWAY, Json(body)).into_response();
+            }
             Self::Internal(message) => {
                 eprintln!("Internal error: {}", message);
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal", message, None)

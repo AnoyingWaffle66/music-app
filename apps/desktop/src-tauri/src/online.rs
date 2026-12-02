@@ -26,7 +26,7 @@ pub fn create_service(app: &AppHandle) -> Result<OnlineService, String> {
 
 #[tauri::command]
 pub async fn online_search(query: String, online: Online<'_>) -> Result<Vec<OnlineTrack>, OnlineError> {
-    online.search(&query).await
+    online.search(&query, "local").await
 }
 
 #[tauri::command]

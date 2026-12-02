@@ -8,7 +8,6 @@
 //! in search results and are fetched when a track is downloaded.
 
 use std::{
-    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -162,7 +161,7 @@ pub struct CompletedTrack {
 pub struct Deezer {
     http: reqwest::Client,
     last_request: Mutex<Option<Instant>>,
-    search_generation: AtomicU64,
+    searches: super::SearchGenerations,
 }
 
 impl Deezer {
@@ -176,7 +175,7 @@ impl Deezer {
         Ok(Self {
             http,
             last_request: Mutex::new(None),
-            search_generation: AtomicU64::new(0),
+            searches: super::SearchGenerations::default(),
         })
     }
 
@@ -255,8 +254,8 @@ impl Deezer {
 
     /// Tracks matching `query`, best first. A search that is overtaken by a
     /// newer one fails with `OnlineError::Superseded`.
-    pub async fn search(&self, query: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
-        let generation = self.search_generation.fetch_add(1, Ordering::SeqCst) + 1;
+    pub async fn search(&self, query: &str, scope: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
+        let generation = self.searches.start(scope);
         let trimmed = query.split_whitespace().collect::<Vec<_>>().join(" ");
 
         if trimmed.chars().count() < MIN_QUERY_CHARS {
@@ -266,7 +265,7 @@ impl Deezer {
         let q: String = trimmed.chars().take(MAX_QUERY_CHARS).collect();
         let response: SearchResponse = self
             .get_json("search", &[("q", q.as_str()), ("limit", SEARCH_LIMIT)], || {
-                self.search_generation.load(Ordering::SeqCst) == generation
+                self.searches.is_current(scope, generation)
             })
             .await?
             .unwrap_or(SearchResponse { data: Vec::new() });
@@ -631,7 +630,7 @@ mod tests {
         let deezer = Deezer::new().unwrap();
 
         for query in ["radiohead creep", "florence and the machine dog days", "AC/DC thunderstruck", "yoasobi アイドル"] {
-            let results = deezer.search(query).await.unwrap();
+            let results = deezer.search(query, "test").await.unwrap();
             println!("\n{query} ({} results)", results.len());
 
             for track in results.iter().take(3) {

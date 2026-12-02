@@ -3,13 +3,13 @@ import { create } from "zustand";
 import type { OnlineTrack, Track } from "@music/shared-types";
 import type { ContextMenuItem } from "./components/context-menu/ContextMenu";
 import { findMatchInLibrary } from "./online/library-match";
-import { describeOnlineError } from "./online/online-api";
+import { describeOnlineError, onlineMatch } from "./online/online-api";
 import { onDownloadDone, useDownloadStore, type DownloadJob } from "./online/download-store";
 import { useSearchStore } from "./pages/songs/search-store";
 import { replaceTrackId } from "./stores/collections-store";
 import { describeServerError, serverClient } from "./server/server-session";
 import { useDeletedSongsStore, type DeletedSong } from "./stores/deleted-songs-store";
-import { serverTrackUri, useLibraryStore } from "./stores/library-store";
+import { isServerLibrary, serverTrackUri, useLibraryStore } from "./stores/library-store";
 import { navigate, notify } from "./stores/ui-store";
 
 interface RestoreState {
@@ -74,7 +74,7 @@ function searchOnline(song: DeletedSong) {
 export async function restoreDeletedSong(song: DeletedSong): Promise<void> {
     if (isBusy(song.id)) return;
 
-    if (!useLibraryStore.getState().musicFolder) {
+    if (!useLibraryStore.getState().musicFolder && !isServerLibrary()) {
         notify("Choose a music folder first");
         return;
     }
@@ -84,12 +84,12 @@ export async function restoreDeletedSong(song: DeletedSong): Promise<void> {
     let match: OnlineTrack | null;
 
     try {
-        match = await invoke<OnlineTrack | null>("online_match", {
-            title: song.title,
-            artist: song.artist ?? "",
-            isrc: song.isrc ?? null,
-            lengthMs: song.duration ? Math.round(song.duration * 1000) : null,
-        });
+        match = await onlineMatch(
+            song.title,
+            song.artist ?? "",
+            song.isrc ?? null,
+            song.duration ? Math.round(song.duration * 1000) : null
+        );
     } catch (error) {
         setRestoring(song.id, undefined);
         notify(`Couldn't look up “${song.title}”: ${describeOnlineError(error)}`);

@@ -78,6 +78,8 @@ pub struct Tools {
     bin_dir: PathBuf,
     http: reqwest::Client,
     ready: Mutex<Option<ToolPaths>>,
+    /// Update yt-dlp (at most daily) before downloading.
+    auto_update: std::sync::atomic::AtomicBool,
 }
 
 impl Tools {
@@ -91,7 +93,30 @@ impl Tools {
             bin_dir,
             http,
             ready: Mutex::new(None),
+            auto_update: std::sync::atomic::AtomicBool::new(true),
         })
+    }
+
+    pub fn set_auto_update(&self, enabled: bool) {
+        self.auto_update.store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Installs yt-dlp, or updates it now whatever the schedule.
+    pub async fn update_now(&self) -> Result<ToolsStatus, OnlineError> {
+        {
+            let _ready = self.ready.lock().await;
+            let ytdlp = self.ytdlp_path();
+
+            if ytdlp.is_file() {
+                self.update(&ytdlp)
+                    .await
+                    .map_err(|error| OnlineError::Tools(format!("Couldn't update yt-dlp: {}", error)))?;
+                self.mark_updated();
+            }
+        }
+
+        self.ensure().await?;
+        Ok(self.status().await)
     }
 
     fn ytdlp_path(&self) -> PathBuf {
@@ -125,7 +150,7 @@ impl Tools {
         if !ytdlp.is_file() {
             self.install(&ytdlp).await?;
             self.mark_updated();
-        } else if self.update_due() {
+        } else if self.auto_update.load(std::sync::atomic::Ordering::Relaxed) && self.update_due() {
             // A failed update leaves the working binary in place.
             if let Err(error) = self.update(&ytdlp).await {
                 eprintln!("yt-dlp update failed: {}", error);

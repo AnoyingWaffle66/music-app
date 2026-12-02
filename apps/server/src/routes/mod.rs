@@ -6,6 +6,7 @@ mod devices;
 mod files;
 mod info;
 mod library;
+mod online;
 mod pairing;
 mod settings;
 
@@ -65,6 +66,19 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/deleted-songs", get(collections::deleted))
         .route("/api/deleted-songs/{id}", delete(collections::forget))
         .route("/api/deleted-songs/{id}/restore", post(collections::restore))
+        .route("/api/events", get(crate::events::connect))
+        .route("/api/online/search", get(online::search))
+        .route("/api/online/match", post(online::find_match))
+        .route("/api/online/preview", get(online::preview))
+        .route("/api/online/tools", get(online::tools))
+        .route("/api/online/tools/update", post(online::update_tools))
+        .route("/api/downloads", get(online::downloads).post(online::start_download))
+        .route("/api/downloads/{job_id}", delete(online::cancel_download))
+        .route("/api/tracks/{id}/redownload", post(online::redownload).delete(online::cancel_redownload))
+        .route(
+            "/api/tracks/{id}/cover",
+            put(online::set_cover).layer(DefaultBodyLimit::max(online::MAX_COVER_BYTES + 1024)),
+        )
         .layer(cors)
         .with_state(state)
 }
@@ -85,7 +99,8 @@ mod tests {
     fn app() -> (Router, Arc<AppState>) {
         let config = Config {
             listen: crate::config::DEFAULT_LISTEN.parse().unwrap(),
-            data_dir: std::env::temp_dir(),
+            // Its own folder: libraries elsewhere in the temp dir mustn't be inside it.
+            data_dir: std::env::temp_dir().join(format!("server-data-{}", uuid::Uuid::new_v4())),
             name: "Test server".into(),
             behind_proxy: false,
             config_path: None,
@@ -151,6 +166,36 @@ mod tests {
 
         // Browsers don't let "*" cover Authorization; it must be named.
         assert!(allowed.split(',').any(|h| h.trim() == "authorization"), "{}", allowed);
+    }
+
+    #[tokio::test]
+    async fn a_saved_library_inside_the_data_folder_is_refused_at_start() {
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Desktop").await;
+
+        // Saved by a server from before the check: the data folder itself.
+        std::fs::create_dir_all(&state.config.data_dir).unwrap();
+        let saved = json!({ "libraryPath": state.config.data_dir.to_string_lossy() });
+        state.db.set_setting("server", &saved.to_string()).unwrap();
+
+        state.apply_library_settings(&crate::settings::load(&state.db).unwrap());
+
+        let (_, status) = call(&app, Method::GET, "/api/library/status", Some(&token), None).await;
+        assert!(status["error"].as_str().unwrap().contains("data folder"), "{}", status);
+        assert_eq!(status["libraryPath"], Value::Null, "not scanned");
+        assert!(state.library.root().is_none());
+
+        // Choosing a proper folder clears the problem.
+        let music = std::env::temp_dir().join(format!("music-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&music).unwrap();
+        let (status_code, _) = call(&app, Method::PATCH, "/api/settings", Some(&token),
+            Some(json!({ "libraryPath": music.to_string_lossy(), "watchLibrary": false }))).await;
+        assert_eq!(status_code, StatusCode::OK);
+        let (_, status) = call(&app, Method::GET, "/api/library/status", Some(&token), None).await;
+        assert_eq!(status["error"], Value::Null);
+
+        std::fs::remove_dir_all(music).unwrap();
+        let _ = std::fs::remove_dir_all(&state.config.data_dir);
     }
 
     #[tokio::test]
@@ -465,6 +510,109 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
         assert!(list.as_array().unwrap().is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A 1×1 PNG.
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+        0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+        0x42, 0x60, 0x82,
+    ];
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn live_events_reach_devices_and_covers_keep_ids() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+        let (app, state) = app();
+        let (device_id, token) = pair(&app, &state, "Desktop").await;
+        let t = Some(token.as_str());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = app.clone();
+        tokio::spawn(async move { axum::serve(listener, server).await });
+        let url = format!("ws://{}/api/events", address);
+
+        // A wrong token is refused.
+        let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        socket.send(WsMessage::Text(json!({ "token": "nope" }).to_string().into())).await.unwrap();
+        let reply = socket.next().await.unwrap().unwrap();
+        assert!(reply.to_text().unwrap().contains("unauthorized"));
+
+        let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        socket.send(WsMessage::Text(json!({ "token": token }).to_string().into())).await.unwrap();
+        let ready: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert_eq!(ready["type"], "ready");
+
+        type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+        async fn next_event(socket: &mut Socket) -> Value {
+            loop {
+                let message = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+                    .await
+                    .expect("an event")
+                    .unwrap()
+                    .unwrap();
+                if let WsMessage::Text(text) = message {
+                    return serde_json::from_str::<Value>(&text).unwrap();
+                }
+            }
+        }
+
+        // A playlist change reaches the device, saying who made it.
+        call(&app, Method::POST, "/api/playlists", t, Some(json!({ "name": "Live" }))).await;
+        let event = next_event(&mut socket).await;
+        assert_eq!(event["type"], "collections");
+        assert_eq!(event["payload"]["by"], device_id.as_str());
+
+        // A cover change keeps the song's id and is announced.
+        let root = std::env::temp_dir().join(format!("cover-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Song.wav"), wav(9)).unwrap();
+        call(&app, Method::PATCH, "/api/settings", t,
+            Some(json!({ "libraryPath": root.to_string_lossy(), "watchLibrary": false }))).await;
+
+        let event = loop {
+            let event = next_event(&mut socket).await;
+            if event["type"] == "library" && event["payload"]["trackCount"] == 1 { break event; }
+        };
+        assert_eq!(event["payload"]["scanning"], false);
+        let id = call(&app, Method::GET, "/api/library", t, None).await.1["tracks"][0]["id"].as_str().unwrap().to_string();
+
+        let request = Request::put(format!("/api/tracks/{}/cover", id))
+            .header(header::AUTHORIZATION, format!("Bearer {}", token))
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from(PNG.to_vec())).unwrap();
+        let (status, _, body) = raw(&app, request).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let track: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(track["id"], id.as_str(), "a cover change keeps the id");
+
+        let event = loop {
+            let event = next_event(&mut socket).await;
+            if event["type"] == "cover" { break event; }
+        };
+        assert_eq!(event["payload"]["trackId"], id.as_str());
+
+        let artwork = Request::get(format!("/api/tracks/{}/artwork", id))
+            .header(header::AUTHORIZATION, format!("Bearer {}", token))
+            .body(Body::empty()).unwrap();
+        let (status, headers, bytes) = raw(&app, artwork).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+        assert_eq!(bytes, PNG, "the new cover is served");
+
+        // Not an image: refused with the reason.
+        let request = Request::put(format!("/api/tracks/{}/cover", id))
+            .header(header::AUTHORIZATION, format!("Bearer {}", token))
+            .body(Body::from(b"GIF89a".to_vec())).unwrap();
+        let (status, _, _) = raw(&app, request).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -9,7 +9,7 @@ import { describeOnlineError, YOUTUBE_LINK } from "./online/online-api";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import { replaceTrackId } from "./stores/collections-store";
 import { useDeletedSongsStore } from "./stores/deleted-songs-store";
-import { isServerTrack, useLibraryStore } from "./stores/library-store";
+import { isServerTrack, serverTrackUri, useLibraryStore } from "./stores/library-store";
 import { describeServerError, serverClient, useServerSession } from "./server/server-session";
 import { fromServerDeletedSong } from "./stores/deleted-songs-store";
 import { confirmDialog, notify, promptDialog } from "./stores/ui-store";
@@ -77,22 +77,64 @@ interface RedownloadUpdate {
     trackId: string;
     state: string;
     progress?: number | null;
+    error?: { kind: string; message?: string };
+}
+
+/** Re-download progress, from this app or (server songs) the server. */
+export function applyRedownloadUpdate(payload: RedownloadUpdate): void {
+    if (payload.state === "downloading") {
+        updateJob(payload.trackId, {
+            phase: "downloading",
+            progress: payload.progress ?? null,
+        });
+    } else if (payload.state === "preparing") {
+        updateJob(payload.trackId, { phase: "preparing", progress: null });
+    } else if (payload.state === "tagging") {
+        updateJob(payload.trackId, { phase: "replacing", progress: 1 });
+    } else if (payload.state === "failed" || payload.state === "cancelled") {
+        serverRedownloads.get(payload.trackId)?.reject(payload);
+    }
+}
+
+/** Server re-downloads waiting for their result, by old track id. */
+const serverRedownloads = new Map<
+    string,
+    { resolve: (track: Track) => void; reject: (update: RedownloadUpdate) => void }
+>();
+
+/**
+ * A song's audio was replaced on the server (by this device or another):
+ * swap it in everywhere, keeping the player's place if it's playing.
+ */
+export async function applyServerRedownloadDone(oldId: string, listed: Track): Promise<void> {
+    const track = { ...listed, uri: serverTrackUri(listed.id, listed.uri) };
+    const waiting = serverRedownloads.get(oldId);
+
+    if (waiting) {
+        waiting.resolve(track);
+        return;
+    }
+
+    // Another device's re-download.
+    await replaceFile(oldId, async () => ({ track }));
+    const library = useLibraryStore.getState();
+    library.removeTracks([oldId]);
+    library.addTracks([track]);
+}
+
+/** A server song's cover changed (on another device). */
+export async function applyServerCoverChange(trackId: string): Promise<void> {
+    await invoke("server_artwork_forget", { trackId });
+
+    const track = useLibraryStore.getState().byId.get(trackId);
+    if (track) invalidateTrackArtwork(track.uri);
 }
 
 /** Wires up the player and re-download progress. Returns a cleanup. */
 export function setUpTrackEditing(playback: PlaybackControllerDesktop): () => void {
     controller = playback;
 
-    const unlisten = listen<RedownloadUpdate>(REDOWNLOAD_EVENT, ({ payload }) => {
-        if (payload.state === "downloading") {
-            updateJob(payload.trackId, {
-                phase: "downloading",
-                progress: payload.progress ?? null,
-            });
-        } else if (payload.state === "preparing") {
-            updateJob(payload.trackId, { phase: "preparing", progress: null });
-        }
-    });
+    const unlisten = listen<RedownloadUpdate>(REDOWNLOAD_EVENT, ({ payload }) => applyRedownloadUpdate(payload));
 
     return () => {
         if (controller === playback) controller = null;
@@ -109,11 +151,31 @@ interface CoverResult {
     artworkPath: string | null;
 }
 
+interface ServerCoverResult {
+    track: Track;
+    artworkPath: string | null;
+}
+
+async function changeServerCover(track: Track, source: CoverSource): Promise<void> {
+    try {
+        const result = await invoke<ServerCoverResult>("server_set_cover", { trackId: track.id, source });
+        const updated = { ...result.track, uri: serverTrackUri(result.track.id, result.track.uri) };
+
+        useLibraryStore.getState().addTracks([updated]);
+        invalidateTrackArtwork(updated.uri, result.artworkPath ? convertFileSrc(result.artworkPath) : null);
+        notify("Cover updated");
+    } catch (error) {
+        notify(`Couldn't change the cover: ${error}`);
+    }
+}
+
 async function changeCover(track: Track, source: CoverSource): Promise<void> {
     if (isRedownloading(track.id)) {
         notify("Wait for the re-download to finish first");
         return;
     }
+
+    if (isServerTrack(track)) return changeServerCover(track, source);
 
     try {
         // A cover lives in the tags, outside the audio the id comes from, so
@@ -168,8 +230,8 @@ export async function changeCoverFromUrl(track: Track): Promise<void> {
 
 /** "Change cover" entries, shared by every song menu. */
 export function coverMenuItems(track: Track): ContextMenuItem[] {
-    // Server songs are edited on the server (not available yet).
-    const busy = isRedownloading(track.id) || isServerTrack(track);
+    // Server songs need the server.
+    const busy = isRedownloading(track.id) || (isServerTrack(track) && useLibraryStore.getState().offline);
 
     return [
         {
@@ -198,8 +260,9 @@ function isM4a(track: Track): boolean {
 
 export async function redownloadTrack(track: Track): Promise<void> {
     const musicFolder = useLibraryStore.getState().musicFolder;
+    const onServer = isServerTrack(track);
 
-    if (!musicFolder || isRedownloading(track.id)) return;
+    if ((!musicFolder && !onServer) || isRedownloading(track.id)) return;
 
     const url = await promptDialog({
         title: `Re-download “${track.title}”`,
@@ -233,6 +296,8 @@ export async function redownloadTrack(track: Track): Promise<void> {
             [track.id]: { trackId: track.id, title: track.title, phase: "preparing", progress: null },
         },
     }));
+
+    if (onServer) return redownloadOnServer(track, url);
 
     try {
         await invoke("redownload_prepare", { trackId: track.id, path: track.uri, url, musicFolder });
@@ -279,7 +344,48 @@ export async function redownloadTrack(track: Track): Promise<void> {
     }
 }
 
-export function cancelRedownload(track: Pick<Track, "id">): void {
+/**
+ * Runs a re-download on the server and waits for its result (by event),
+ * then swaps the new audio in. Playback continues meanwhile.
+ */
+async function redownloadOnServer(track: Track, url: string): Promise<void> {
+    const result = new Promise<Track>((resolve, reject) => serverRedownloads.set(track.id, { resolve, reject }));
+
+    try {
+        await (await serverClient()).redownload(track.id, url);
+        const replaced = await result;
+
+        updateJob(track.id, { phase: "replacing", progress: 1 });
+        await replaceFile(track.id, async () => ({ track: replaced }));
+
+        const library = useLibraryStore.getState();
+        library.removeTracks([track.id]);
+        library.addTracks([replaced]);
+        // The server moved playlists and likes; it says so with a
+        // `collections` event, which reloads them.
+        notify(`Re-downloaded “${replaced.title}”`);
+    } catch (error) {
+        const update = error as RedownloadUpdate;
+        const message =
+            update?.state === "cancelled"
+                ? null
+                : update?.error?.message ?? describeServerError(error);
+
+        notify(message ? `Couldn't re-download “${track.title}”: ${message}` : `Re-download of “${track.title}” cancelled`);
+    } finally {
+        serverRedownloads.delete(track.id);
+        removeJob(track.id);
+    }
+}
+
+export function cancelRedownload(track: Pick<Track, "id" | "uri">): void {
+    if (isServerTrack(track)) {
+        void serverClient()
+            .then(client => client.cancelRedownload(track.id))
+            .catch(error => console.error(`Failed to cancel re-download: ${error}`));
+        return;
+    }
+
     void invoke("cancel_redownload", { trackId: track.id }).catch(error =>
         console.error(`Failed to cancel re-download: ${error}`)
     );
@@ -300,7 +406,9 @@ export function redownloadMenuItem(track: Track): ContextMenuItem {
     return {
         label: "Re-download from YouTube…",
         onSelect: () => void redownloadTrack(track),
-        disabled: !useLibraryStore.getState().musicFolder || isServerTrack(track),
+        disabled: isServerTrack(track)
+            ? useLibraryStore.getState().offline
+            : !useLibraryStore.getState().musicFolder,
     };
 }
 

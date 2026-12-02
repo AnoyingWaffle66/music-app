@@ -59,6 +59,8 @@ pub struct Library {
     /// Set when another scan is wanted while one runs; it runs once more.
     rescan: AtomicBool,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// Told whenever the songs change (scan, upload, removal).
+    on_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// `path` relative to `root`, with `/` separators.
@@ -77,7 +79,20 @@ impl Library {
             index_path,
             rescan: AtomicBool::new(false),
             watcher: Mutex::new(None),
+            on_change: Mutex::new(None),
         })
+    }
+
+    /// Sets what to call when the songs change. Called without locks held.
+    pub fn set_on_change(&self, callback: impl Fn() + Send + Sync + 'static) {
+        *self.on_change.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(callback));
+    }
+
+    fn changed(&self) {
+        let callback = self.on_change.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if let Some(callback) = callback {
+            callback();
+        }
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Snapshot> {
@@ -217,10 +232,18 @@ impl Library {
 
                 if !self.rescan.load(Ordering::SeqCst) {
                     snapshot.scanning = false;
+                    drop(snapshot);
+                    self.changed();
                     break;
                 }
             }
         }
+    }
+
+    /// Shows why the library folder isn't in use (as the status's error).
+    pub fn set_problem(&self, problem: Option<String>) {
+        self.write().error = problem;
+        self.changed();
     }
 
     /// Takes a song out of the library (its file was moved away).
@@ -228,6 +251,8 @@ impl Library {
         let mut snapshot = self.write();
         snapshot.tracks.retain(|track| track.id != id);
         snapshot.paths.remove(id);
+        drop(snapshot);
+        self.changed();
     }
 
     /// Adds a file just placed in the library (an upload) without a full
@@ -249,6 +274,9 @@ impl Library {
         if snapshot.scanning {
             self.rescan.store(true, Ordering::SeqCst);
         }
+
+        drop(snapshot);
+        self.changed();
 
         Some(track)
     }

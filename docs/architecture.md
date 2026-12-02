@@ -386,6 +386,22 @@ Track ids come from the audio itself, so the same song has the same id locally a
 
 The server rescans its library folder on start, when the folder setting changes, on request, and (unless turned off) when files in it change.
 
+In server mode, online search and matching (Deezer, MusicBrainz), previews, downloads, re-downloads and cover changes also run on the server, into its library:
+
+- Downloads are named by the server's naming template.
+- A limited number run at once.
+- yt-dlp is installed and (optionally) kept up to date on the server.
+- A newer search from a device supersedes that device's earlier one, but not other devices' searches.
+
+Paired devices get live updates over a WebSocket at `/api/events`. A device authenticates with its first message, since browsers can't set headers on WebSockets. The updates are:
+
+- download and re-download progress;
+- finished re-downloads;
+- cover changes;
+- library, playlist, like and deleted-song changes.
+
+The desktop applies these through the same code paths as its own local events (`src/server/server-events.ts`), and catches up on everything after each reconnect.
+
 ```mermaid
 flowchart TD
     User["User Selects a Track"]

@@ -1,8 +1,7 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import type { DownloadState, DownloadUpdate, OnlineTrack, Track, VideoCandidate } from "@music/shared-types";
-import { isServerLibrary, useLibraryStore } from "../stores/library-store";
-import { notify } from "../stores/ui-store";
+import { isServerLibrary, serverTrackUri, useLibraryStore } from "../stores/library-store";
 import { DOWNLOAD_EVENT, cancelDownload, describeOnlineError, startDownload } from "./online-api";
 
 /** States a job can be in while the UI shows it (done/cancelled jobs are removed). */
@@ -56,12 +55,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
         if (existing && !isRestartable(existing)) return;
 
-        if (isServerLibrary()) {
-            notify("Downloading to the server isn't available yet. Switch to this device's music folder in Settings > Server to download.");
-            return;
-        }
-
-        if (!musicFolder) {
+        if (!musicFolder && !isServerLibrary()) {
             set(state => ({
                 jobs: withJob(state.jobs, track.recordingId, {
                     ...idleFields,
@@ -123,6 +117,18 @@ const doneListeners = new Set<DoneListener>();
 export function onDownloadDone(listener: DoneListener): () => void {
     doneListeners.add(listener);
     return () => doneListeners.delete(listener);
+}
+
+/**
+ * A `download` event from the server: the same update as this app's own,
+ * with a finished song listed by its path in the server's library.
+ */
+export function applyServerDownloadUpdate(update: DownloadUpdate): void {
+    if (update.state === "done") {
+        applyUpdate({ ...update, track: { ...update.track, uri: serverTrackUri(update.track.id, update.track.uri) } });
+    } else {
+        applyUpdate(update);
+    }
 }
 
 function applyUpdate(update: DownloadUpdate): void {

@@ -1,0 +1,204 @@
+import type { DownloadUpdate, Track } from "@music/shared-types";
+import { loadSettings } from "../settings";
+import { serverClient, markRevoked } from "./server-session";
+
+/**
+ * Live updates from the paired server (see apps/server/src/events.rs):
+ * download and re-download progress, and changes other devices make to the
+ * songs, playlists and likes. Connected only in server mode; reconnects
+ * with backoff, and catches up on everything after each (re)connect.
+ */
+
+const RETRY_MIN_MS = 1000;
+const RETRY_MAX_MS = 30_000;
+/** Library events come in bursts (a scan, an album upload). */
+const LIBRARY_RELOAD_DELAY_MS = 500;
+
+interface ServerEvent {
+    type: string;
+    payload?: unknown;
+}
+
+let socket: WebSocket | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryDelay = RETRY_MIN_MS;
+let libraryTimer: ReturnType<typeof setTimeout> | null = null;
+let myDeviceId: string | null = null;
+/** Bumped on every (re)start, so a stale socket's events are ignored. */
+let generation = 0;
+
+function wanted(): boolean {
+    const settings = loadSettings();
+    return settings.libraryMode === "server" && settings.server !== null;
+}
+
+function reloadLibrarySoon(): void {
+    if (libraryTimer) clearTimeout(libraryTimer);
+
+    libraryTimer = setTimeout(() => {
+        libraryTimer = null;
+        void import("../stores/library-store").then(({ useLibraryStore }) => useLibraryStore.getState().refreshQuietly());
+    }, LIBRARY_RELOAD_DELAY_MS);
+}
+
+async function reloadCollections(): Promise<void> {
+    const { refreshCollectionsQuietly } = await import("../stores/collections-store");
+    await refreshCollectionsQuietly();
+}
+
+async function reloadDeletedSongs(): Promise<void> {
+    const { refreshDeletedSongs } = await import("../stores/deleted-songs-store");
+    await refreshDeletedSongs();
+}
+
+/** Everything that may have changed while not listening. */
+function catchUp(): void {
+    reloadLibrarySoon();
+    void reloadCollections();
+    void reloadDeletedSongs();
+}
+
+async function handle(event: ServerEvent): Promise<void> {
+    switch (event.type) {
+        case "ready":
+            myDeviceId = (event.payload as { deviceId?: string })?.deviceId ?? null;
+            retryDelay = RETRY_MIN_MS;
+            catchUp();
+            return;
+
+        case "download": {
+            const { applyServerDownloadUpdate } = await import("../online/download-store");
+            applyServerDownloadUpdate(event.payload as DownloadUpdate);
+            return;
+        }
+
+        case "redownload": {
+            const { applyRedownloadUpdate } = await import("../track-edit-actions");
+            applyRedownloadUpdate(event.payload as Parameters<typeof applyRedownloadUpdate>[0]);
+            return;
+        }
+
+        case "redownloadDone": {
+            const { oldId, track } = event.payload as { oldId: string; track: Track };
+            const { applyServerRedownloadDone } = await import("../track-edit-actions");
+            await applyServerRedownloadDone(oldId, track);
+            return;
+        }
+
+        case "cover": {
+            const { trackId } = event.payload as { trackId: string };
+            const { applyServerCoverChange } = await import("../track-edit-actions");
+            await applyServerCoverChange(trackId);
+            return;
+        }
+
+        case "library":
+            reloadLibrarySoon();
+            return;
+
+        case "collections": {
+            // This device already shows its own changes.
+            const by = (event.payload as { by?: string | null })?.by;
+            if (by && by === myDeviceId) return;
+            await reloadCollections();
+            return;
+        }
+
+        case "deletedSongs":
+            await reloadDeletedSongs();
+            return;
+
+        case "resync":
+            catchUp();
+            return;
+
+        case "unauthorized":
+            markRevoked();
+            stopServerEvents();
+            return;
+    }
+}
+
+function scheduleRetry(): void {
+    if (retryTimer || !wanted()) return;
+
+    retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void connect();
+    }, retryDelay);
+
+    retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+}
+
+async function connect(): Promise<void> {
+    if (!wanted() || socket) return;
+
+    const mine = ++generation;
+    let url: string;
+    let token: string | null;
+
+    try {
+        const client = await serverClient();
+        url = client.eventsUrl();
+        token = client.deviceToken;
+    } catch {
+        scheduleRetry();
+        return;
+    }
+
+    if (mine !== generation || !token) return;
+
+    const ws = new WebSocket(url);
+    socket = ws;
+
+    ws.onopen = () => ws.send(JSON.stringify({ token }));
+
+    ws.onmessage = message => {
+        if (mine !== generation) return;
+
+        try {
+            void handle(JSON.parse(String(message.data)) as ServerEvent).catch(error =>
+                console.error(`Server event failed: ${error}`)
+            );
+        } catch {
+            // Not JSON: ignore.
+        }
+    };
+
+    ws.onclose = () => {
+        if (socket === ws) socket = null;
+        if (mine === generation) scheduleRetry();
+    };
+
+    // An error is followed by close, which retries.
+    ws.onerror = () => {};
+}
+
+/** Connects when the settings call for it (server mode); else disconnects. */
+export function startServerEvents(): void {
+    if (!wanted()) {
+        stopServerEvents();
+        return;
+    }
+
+    void connect();
+}
+
+export function stopServerEvents(): void {
+    generation++;
+    myDeviceId = null;
+
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+    retryDelay = RETRY_MIN_MS;
+
+    const current = socket;
+    socket = null;
+    current?.close();
+}
+
+/** Reconnects from scratch (e.g. after pairing again or switching mode). */
+export function restartServerEvents(): void {
+    stopServerEvents();
+    startServerEvents();
+}

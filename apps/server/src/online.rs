@@ -1,0 +1,180 @@
+//! Online search, downloads, re-downloads and cover changes, run on the
+//! server into its library, with progress for every device as events.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use music_core::{
+    cover::{self, CoverSource},
+    online::{DownloadState, DownloadUpdate, OnlineError, OnlineTrack, RedownloadUpdate},
+    track::Track,
+};
+use serde_json::{json, Value};
+
+use crate::{
+    collections,
+    error::{ApiError, ApiResult},
+    library::relative_uri,
+    now_ms, AppState,
+};
+
+/// Finished jobs stay listed this long for devices that connect late.
+const FINISHED_JOB_TTL_MS: i64 = 10 * 60 * 1000;
+
+impl From<OnlineError> for ApiError {
+    fn from(error: OnlineError) -> Self {
+        ApiError::Online(error)
+    }
+}
+
+fn library_root(state: &AppState) -> ApiResult<PathBuf> {
+    state
+        .library
+        .root()
+        .ok_or_else(|| ApiError::invalid("libraryPath", "Choose the server's library folder first."))
+}
+
+/// A download update as devices get it: a finished song is added to the
+/// library first, and listed with its path inside the library.
+fn publish_download(state: &AppState, mut update: DownloadUpdate) {
+    if let DownloadState::Done { track } = &mut update.state {
+        match state.library.add_file(Path::new(&track.uri)) {
+            Some(listed) => *track = listed,
+            None => {
+                update.state = DownloadState::Failed {
+                    error: OnlineError::Other("The downloaded song couldn't be read.".into()),
+                }
+            }
+        }
+    }
+
+    let value = serde_json::to_value(&update).unwrap_or_default();
+
+    {
+        let mut jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = now_ms();
+
+        jobs.retain(|_, (job, at)| !is_finished(job) || now - *at < FINISHED_JOB_TTL_MS);
+        jobs.insert(update.job_id.clone(), (value.clone(), now));
+    }
+
+    state.events.publish("download", value);
+}
+
+fn is_finished(job: &Value) -> bool {
+    // `DownloadUpdate` flattens its state: `{ jobId, recordingId, state, … }`.
+    matches!(
+        job["state"].as_str(),
+        Some("done" | "failed" | "cancelled" | "needsChoice")
+    )
+}
+
+/// Starts downloading `track` into the library. Returns the job id.
+pub fn start_download(state: &Arc<AppState>, track: OnlineTrack, source_url: Option<String>) -> ApiResult<String> {
+    let root = library_root(state)?;
+    let events_state = Arc::clone(state);
+
+    Ok(state
+        .online
+        .start_download(track, root, source_url, move |update| publish_download(&events_state, update))?)
+}
+
+/// The latest state of recent download jobs.
+pub fn downloads(state: &AppState) -> Vec<Value> {
+    let jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = now_ms();
+
+    jobs.values()
+        .filter(|(job, at)| !is_finished(job) || now - *at < FINISHED_JOB_TTL_MS)
+        .map(|(job, _)| job.clone())
+        .collect()
+}
+
+/// Replaces song `id`'s audio from a YouTube link, keeping its tags, in the
+/// background. Progress goes out as `redownload` events and the result as
+/// `redownloadDone` (the song gets a new id; playlists and likes follow).
+pub fn start_redownload(state: &Arc<AppState>, id: String, url: String) -> ApiResult<()> {
+    let root = library_root(state)?;
+    let path = state
+        .library
+        .path_of(&id)
+        .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))?;
+    let state = Arc::clone(state);
+
+    tokio::spawn(async move {
+        let emit = {
+            let state = Arc::clone(&state);
+            move |update: RedownloadUpdate| {
+                state.events.publish("redownload", serde_json::to_value(&update).unwrap_or_default())
+            }
+        };
+
+        let failed = |error: OnlineError| {
+            let state = if matches!(error, OnlineError::Cancelled) {
+                DownloadState::Cancelled
+            } else {
+                DownloadState::Failed { error }
+            };
+            RedownloadUpdate { track_id: id.clone(), state }
+        };
+
+        if state.online.redownload_prepare(id.clone(), &path, &url, &root, &emit).await.is_err() {
+            // `redownload_prepare` already reported how it failed.
+            return;
+        }
+
+        let result = match state.online.redownload_commit(id.clone(), path.clone()).await {
+            Ok(result) => result,
+            Err(error) => {
+                emit(failed(error));
+                return;
+            }
+        };
+
+        let new_path = PathBuf::from(&result.track.uri);
+        state.library.remove(&id);
+        let Some(track) = state.library.add_file(&new_path) else {
+            emit(failed(OnlineError::Other("The new audio couldn't be read back.".into())));
+            return;
+        };
+
+        let changes = HashMap::from([(id.clone(), track.id.clone())]);
+        let db_state = Arc::clone(&state);
+        let moved = tokio::task::spawn_blocking(move || collections::replace_track_ids(&db_state.db, &changes)).await;
+
+        if !matches!(moved, Ok(Ok(_))) {
+            eprintln!("Couldn't point playlists at the re-downloaded song {}", track.id);
+        }
+
+        state.events.publish("redownloadDone", json!({ "oldId": id, "track": track }));
+        state.events.publish("collections", json!({ "by": null }));
+    });
+
+    Ok(())
+}
+
+/// Embeds a new cover in song `id`, from image bytes or a link.
+pub async fn set_cover(state: &Arc<AppState>, id: &str, source: CoverSource) -> ApiResult<Track> {
+    let path = state
+        .library
+        .path_of(id)
+        .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))?;
+    let root = library_root(state)?;
+
+    let result = cover::set_cover(path.to_string_lossy().into_owned(), source, state.config.data_dir.join("artwork"))
+        .await
+        .map_err(|message| ApiError::invalid("cover", message))?;
+
+    // Tags only: the song keeps its id; list it again with the new tags.
+    let track = state.library.add_file(&path).unwrap_or_else(|| {
+        let mut track = result.track;
+        track.uri = relative_uri(&root, &path);
+        track
+    });
+
+    state.events.publish("cover", json!({ "trackId": id }));
+    Ok(track)
+}

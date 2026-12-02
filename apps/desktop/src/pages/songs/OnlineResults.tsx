@@ -78,13 +78,14 @@ export function OnlineResults({ search }: OnlineResultsProps) {
                 {status}
             </div>
 
-            {fromServer ? (
-                <p className="page__error">
-                    Downloading to the server isn't available yet. To download, switch to this device's
-                    music folder in Settings &gt; Server.
-                </p>
+            {!fromServer && !musicFolder ? (
+                <p className="page__error">Choose a music folder to download songs into.</p>
             ) : (
-                !musicFolder && <p className="page__error">Choose a music folder to download songs into.</p>
+                <p className="online-results__destination">
+                    {fromServer
+                        ? "Downloads go to the server's library."
+                        : `Downloads go to this device's music folder (${musicFolder}).`}
+                </p>
             )}
 
             {search.error != null && (
@@ -106,7 +107,7 @@ export function OnlineResults({ search }: OnlineResultsProps) {
                             result={result}
                             local={local}
                             job={jobs[result.recordingId] ?? null}
-                            canDownload={musicFolder !== null && !fromServer}
+                            canDownload={musicFolder !== null || fromServer}
                             isPlaying={local !== null && local.id === currentTrackId && isPlaying}
                             onPlay={play}
                             onDownload={startDownload}
