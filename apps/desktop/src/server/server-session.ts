@@ -1,109 +1,89 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import {
-    ApiClient,
-    ApiError,
-    normalizeServerUrl,
-    type LibraryStatus,
-    type PairingCode,
-    type ServerDevice,
-    type ServerHealth,
-    type ServerInfo,
-    type ServerSettings,
-} from "@music/api-client";
-import type { Track } from "@music/shared-types";
-import { scanMusicFolder } from "../music-library";
-import { notify } from "../stores/ui-store";
-import { loadSettings, mergeSettings, type LibraryMode, type ServerConnection } from "../settings";
+import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
+import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
 
-const BYTES_PER_GB = 1024 ** 3;
+/**
+ * The connection to the user's server: their account on a Linux machine,
+ * reached over SSH (usually through Tailscale). The native side keeps the
+ * SSH session and a local tunnel to the server; everything else talks to
+ * the server through that tunnel's address.
+ *
+ * There's nothing to choose: with a server, the library is the server's.
+ * The app connects at start, reconnects by itself when the connection
+ * drops, and pairs this device behind the scenes.
+ */
+
 const SCAN_POLL_MS = 1000;
+const RETRY_MIN_MS = 5_000;
+const RETRY_MAX_MS = 60_000;
 
-/** How reachable the paired server is. */
+/** How the connection is doing. */
 export type ServerStatus =
-    | { kind: "unknown" }
-    | { kind: "checking" }
-    | { kind: "online"; latencyMs: number; version: string }
-    | { kind: "offline"; message: string }
-    /** The server no longer accepts this device's token. */
-    | { kind: "revoked" };
+    | { kind: "none" }
+    | { kind: "connecting"; step: string }
+    | { kind: "online" }
+    | { kind: "offline"; message: string };
+
+/** Setting a server up, from the form in Settings. */
+export type SetupState = { phase: "idle" } | { phase: "working"; step: string } | { phase: "error"; message: string };
 
 interface ServerSessionState {
     connection: ServerConnection | null;
+    /** The server through the tunnel, while connected. */
+    url: string | null;
     status: ServerStatus;
+    setup: SetupState;
     info: ServerInfo | null;
     devices: ServerDevice[] | null;
-    /** The last code made for pairing another device. */
-    pairingCode: PairingCode | null;
-    /** The last failed action, shown in the Server settings. */
-    error: string | null;
-    libraryMode: LibraryMode;
-    /** The server's own settings, once loaded. */
-    settings: ServerSettings | null;
     library: LibraryStatus | null;
     cacheUsage: { bytes: number; files: number } | null;
-    upload: UploadState;
-    copyCollections: CopyCollectionsState;
+    /** The last failed action, shown in the Server settings. */
+    error: string | null;
 }
-
-export type CopyCollectionsState =
-    | { phase: "idle" }
-    | { phase: "copying" }
-    | { phase: "done"; imported: number; skipped: number; likes: number }
-    | { phase: "error"; message: string };
-
-export interface UploadFile {
-    path: string;
-    relativePath: string;
-}
-
-export interface UploadProgress {
-    done: number;
-    total: number;
-    uploaded: number;
-    existing: number;
-    failed: number;
-    current: string | null;
-}
-
-export interface UploadSummary {
-    uploaded: number;
-    existing: number;
-    failures: { relativePath: string; error: string }[];
-    cancelled: boolean;
-}
-
-export type UploadState =
-    | { phase: "idle" }
-    | { phase: "checking" }
-    /** `missing`: local songs the server doesn't have, out of `local`. */
-    | { phase: "ready"; missing: UploadFile[]; local: number }
-    | { phase: "uploading"; progress: UploadProgress }
-    | { phase: "done"; summary: UploadSummary }
-    | { phase: "error"; message: string };
 
 /** Module-level so the state survives leaving Settings. */
 export const useServerSession = create<ServerSessionState>(() => ({
     connection: loadSettings().server,
-    status: { kind: "unknown" },
+    url: null,
+    status: loadSettings().server ? { kind: "connecting", step: "connecting" } : { kind: "none" },
+    setup: { phase: "idle" },
     info: null,
     devices: null,
-    pairingCode: null,
-    error: null,
-    libraryMode: loadSettings().libraryMode,
-    settings: null,
     library: null,
     cacheUsage: null,
-    upload: { phase: "idle" },
-    copyCollections: { phase: "idle" },
+    error: null,
 }));
 
 const set = useServerSession.setState;
 const get = useServerSession.getState;
 
+/** Matches the steps `ssh_connect` reports (src-tauri/src/ssh/commands.rs). */
+const STEP_LABELS: Record<string, string> = {
+    connecting: "Connecting…",
+    installing: "Installing the server…",
+    starting: "Starting the server…",
+    pairing: "Pairing this device…",
+};
+
+export function stepLabel(step: string): string {
+    return STEP_LABELS[step] ?? "Working…";
+}
+
+/** Matches `SshError` in src-tauri/src/ssh/mod.rs. */
+interface SshError {
+    kind: "unreachable" | "hostKeyChanged" | "authFailed" | "unsupported" | "other";
+    message: string;
+}
+
+function isSshError(error: unknown): error is SshError {
+    return typeof error === "object" && error !== null && "kind" in error && "message" in error;
+}
+
 export function describeServerError(error: unknown): string {
     if (error instanceof ApiError) return error.message;
+    if (isSshError(error)) return error.message;
     if (error instanceof Error) return error.message;
     return String(error);
 }
@@ -130,102 +110,233 @@ async function deleteToken(serverId: string): Promise<void> {
     await invoke("server_token_delete", { serverId });
 }
 
-/** A client for the paired server, authenticated as this device. */
+/** A client for the server, as this device. Fails as "network" while not connected. */
 export async function serverClient(): Promise<ApiClient> {
-    const connection = get().connection;
+    const { connection, url } = get();
 
-    if (!connection) throw new ApiError("unauthorized", "This device isn't paired with a server.");
+    if (!connection) throw new ApiError("unauthorized", "This device has no server.");
+    if (!url) throw new ApiError("network", "Not connected to the server.");
 
-    return new ApiClient({ baseUrl: connection.url, token: await tokenFor(connection.serverId) });
+    return new ApiClient({ baseUrl: url, token: await tokenFor(connection.serverId) });
 }
 
-// ---------- Before pairing ----------
-
-export interface ServerCheck {
-    url: string;
-    health: ServerHealth;
-    latencyMs: number;
-}
-
-/** Checks that `address` is a reachable music server. */
-export async function checkServerAddress(address: string): Promise<ServerCheck> {
-    const url = normalizeServerUrl(address);
-
-    if (!url) throw new ApiError("invalid", "Enter the server's address, e.g. 192.168.1.10:4600.");
-
-    const started = performance.now();
-    const health = await new ApiClient({ baseUrl: url }).health();
-
-    return { url, health, latencyMs: Math.round(performance.now() - started) };
+export function isConnected(): boolean {
+    return get().status.kind === "online";
 }
 
 export function defaultDeviceName(): Promise<string> {
     return invoke<string>("default_device_name");
 }
 
-/** Pairs this device with the server at `address` using a one-time code. */
-export async function pairWithServer(address: string, code: string, deviceName: string): Promise<void> {
-    const url = normalizeServerUrl(address);
+// ---------- Connecting ----------
 
-    if (!url) throw new ApiError("invalid", "Enter the server's address, e.g. 192.168.1.10:4600.");
-
-    const result = await new ApiClient({ baseUrl: url }).pair(code, deviceName.trim());
-
-    await saveToken(result.serverId, result.token);
-
-    const connection: ServerConnection = {
-        url,
-        serverId: result.serverId,
-        serverName: result.serverName,
-        deviceId: result.deviceId,
-    };
-
-    mergeSettings({ server: connection });
-    set({ connection, status: { kind: "unknown" }, info: null, devices: null, pairingCode: null, error: null });
-
-    await syncActiveServer();
-    restartEvents();
-    void refreshServer();
+interface ConnectResult {
+    url: string;
+    hostKey: string;
+    installed: boolean;
+    upgraded: boolean;
+    pairingCode: string | null;
 }
 
-// ---------- While paired ----------
+async function sshConnect(request: {
+    host: string;
+    port: number;
+    user: string;
+    password?: string;
+    hostKey: string | null;
+    wantPairingCode: boolean;
+    deviceName: string;
+}, onStep: (step: string) => void): Promise<ConnectResult> {
+    const stop = await listen<string>("ssh:progress", event => onStep(event.payload));
 
-function forgetLocally(): void {
-    const connection = get().connection;
-    const wasServerMode = get().libraryMode === "server";
-
-    mergeSettings({ server: null, libraryMode: "local" });
-    set({
-        connection: null,
-        status: { kind: "unknown" },
-        info: null,
-        devices: null,
-        pairingCode: null,
-        error: null,
-        libraryMode: "local",
-        settings: null,
-        library: null,
-        upload: { phase: "idle" },
-    });
-
-    void syncActiveServer();
-    if (wasServerMode) void applyLibraryMode();
-    restartEvents();
-
-    if (connection) {
-        void deleteToken(connection.serverId).catch(error =>
-            console.error(`Failed to remove server token: ${error}`)
-        );
+    try {
+        return await invoke<ConnectResult>("ssh_connect", { request });
+    } finally {
+        stop();
     }
 }
 
-/** Loads the songs, playlists, likes and Spotify connection for the current library mode. */
-async function applyLibraryMode(): Promise<void> {
+let connecting: Promise<boolean> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryDelay = RETRY_MIN_MS;
+
+function scheduleReconnect(): void {
+    if (retryTimer || !get().connection) return;
+
+    retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void connectServer();
+    }, retryDelay);
+
+    retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS);
+}
+
+/**
+ * Connects to the configured server: over SSH, making sure the app's server
+ * program runs there (installing an upgrade if this app carries a newer
+ * one), then through the tunnel, pairing this device if it isn't yet.
+ * Retries by itself while the server can't be reached. Resolves with
+ * whether it's connected.
+ */
+export function connectServer(): Promise<boolean> {
+    connecting ??= connect().finally(() => {
+        connecting = null;
+    });
+    return connecting;
+}
+
+async function connect(): Promise<boolean> {
+    const connection = get().connection;
+    if (!connection) return false;
+
+    set({ status: { kind: "connecting", step: "connecting" } });
+
+    try {
+        let token = await tokenFor(connection.serverId);
+        const result = await sshConnect(
+            {
+                host: connection.host,
+                port: connection.port,
+                user: connection.user,
+                hostKey: connection.hostKey,
+                wantPairingCode: !token,
+                deviceName: await defaultDeviceName(),
+            },
+            step => set({ status: { kind: "connecting", step } })
+        );
+
+        // No token (or one the server forgot): pair again, with the code the
+        // server handed over SSH. Having the SSH login is the permission.
+        if (!token && result.pairingCode) token = await pairDevice(connection, result.url, result.pairingCode);
+
+        const client = new ApiClient({ baseUrl: result.url, token });
+
+        try {
+            await client.info();
+        } catch (error) {
+            if (!(error instanceof ApiError && error.kind === "unauthorized")) throw error;
+
+            await deleteToken(connection.serverId);
+            return reconnectAfterRevoke();
+        }
+
+        set({ url: result.url, status: { kind: "online" }, error: null });
+        retryDelay = RETRY_MIN_MS;
+        await afterConnected();
+        return true;
+    } catch (error) {
+        set({ url: null, status: { kind: "offline", message: describeServerError(error) } });
+
+        // A changed server identity or a refused login won't fix itself.
+        const permanent = isSshError(error) && (error.kind === "hostKeyChanged" || error.kind === "authFailed");
+        if (!permanent) scheduleReconnect();
+
+        await afterDisconnected();
+        return false;
+    }
+}
+
+let revokeRetries = 0;
+
+/** The server forgot this device (e.g. removed in its device list): pair again once. */
+async function reconnectAfterRevoke(): Promise<boolean> {
+    if (revokeRetries++ > 0) {
+        revokeRetries = 0;
+        set({ url: null, status: { kind: "offline", message: "The server refused this device." } });
+        return false;
+    }
+
+    connecting = null;
+    const result = await connect();
+    revokeRetries = 0;
+    return result;
+}
+
+async function pairDevice(connection: ServerConnection, url: string, code: string): Promise<string> {
+    const paired = await new ApiClient({ baseUrl: url }).pair(code, await defaultDeviceName());
+    await saveToken(paired.serverId, paired.token);
+
+    if (paired.deviceId !== connection.deviceId || paired.serverName !== connection.serverName) {
+        const updated = { ...connection, deviceId: paired.deviceId, serverName: paired.serverName };
+        mergeSettings({ server: updated });
+        set({ connection: updated });
+    }
+
+    return paired.token;
+}
+
+/** Points playback, live updates and the library at the (now reachable) server. */
+async function afterConnected(): Promise<void> {
+    await syncActiveServer();
+    restartEvents();
+    void refreshServer();
+    await reloadLibrary();
+}
+
+async function afterDisconnected(): Promise<void> {
+    await syncActiveServer();
+    restartEvents();
+}
+
+/** The connection dropped (requests fail): mark offline and reconnect. */
+export function connectionLost(message = "Lost the connection to the server."): void {
+    if (!get().connection || get().status.kind !== "online") return;
+
+    set({ url: null, status: { kind: "offline", message } });
+    void afterDisconnected();
+    void connectServer();
+}
+
+/**
+ * Sets up a server from the form: connects over SSH with the password (it
+ * may be empty; it's used once and never stored), installs and starts the
+ * server program, pairs this device, and switches the library to the
+ * server's. A second device does the same and joins the existing server.
+ */
+export async function setUpServer(host: string, user: string, password: string, port = 22): Promise<boolean> {
+    set({ setup: { phase: "working", step: "connecting" } });
+
+    try {
+        const deviceName = await defaultDeviceName();
+        const result = await sshConnect(
+            { host: host.trim(), port, user: user.trim(), password, hostKey: null, wantPairingCode: true, deviceName },
+            step => set({ setup: { phase: "working", step } })
+        );
+
+        if (!result.pairingCode) throw new Error("The server didn't give a pairing code.");
+
+        const paired = await new ApiClient({ baseUrl: result.url }).pair(result.pairingCode, deviceName);
+        await saveToken(paired.serverId, paired.token);
+
+        const connection: ServerConnection = {
+            host: host.trim(),
+            port,
+            user: user.trim(),
+            hostKey: result.hostKey,
+            serverId: paired.serverId,
+            serverName: paired.serverName,
+            deviceId: paired.deviceId,
+        };
+
+        mergeSettings({ server: connection });
+        set({ connection, url: result.url, status: { kind: "online" }, setup: { phase: "idle" }, error: null });
+
+        await switchLibrary();
+        await afterConnected();
+        return true;
+    } catch (error) {
+        set({ setup: { phase: "error", message: describeServerError(error) } });
+        return false;
+    }
+}
+
+/** Songs, playlists, likes and Spotify follow whether there's a server. */
+async function switchLibrary(): Promise<void> {
     const { switchCollectionsToCurrentMode } = await import("../stores/collections-store");
     const { resetSpotifySession } = await import("../spotify/spotify-session");
 
     resetSpotifySession();
-    await Promise.all([reloadLibrary(), switchCollectionsToCurrentMode()]);
+    await switchCollectionsToCurrentMode();
 }
 
 async function reloadLibrary(): Promise<void> {
@@ -238,122 +349,79 @@ async function reloadLibrary(): Promise<void> {
     }
 }
 
+/** Forgets the server on this device (after removing it, or leaving it). */
+export async function forgetServer(): Promise<void> {
+    const connection = get().connection;
+
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = null;
+
+    await invoke("ssh_disconnect").catch(() => {});
+    mergeSettings({ server: null });
+    set({
+        connection: null,
+        url: null,
+        status: { kind: "none" },
+        info: null,
+        devices: null,
+        library: null,
+        error: null,
+    });
+
+    if (connection) {
+        await deleteToken(connection.serverId).catch(() => {});
+        await invoke("ssh_forget", { host: connection.host, port: connection.port, user: connection.user }).catch(() => {});
+    }
+
+    await afterDisconnected();
+    await switchLibrary();
+    await reloadLibrary();
+}
+
 /**
- * Tells the native side which server songs are fetched from, and how big
- * the song cache may grow. Call at startup and after pairing changes.
+ * Tells the native side where server songs are fetched from (the tunnel),
+ * or that there's no connection (only saved songs play).
  */
 export async function syncActiveServer(): Promise<void> {
-    const settings = loadSettings();
+    const { connection, url } = get();
 
     try {
         await invoke("server_set_active", {
-            url: settings.server?.url ?? null,
-            serverId: settings.server?.serverId ?? null,
+            url: connection && url ? url : null,
+            serverId: connection && url ? connection.serverId : null,
         });
-        await invoke("server_cache_configure", { maxBytes: Math.round(settings.serverCacheMaxGb * BYTES_PER_GB) });
     } catch (error) {
         console.error(`Failed to set up server playback: ${error}`);
     }
 }
 
-/** Plays the server's library on this device, or the local music folder. */
-export async function setLibraryMode(mode: LibraryMode): Promise<void> {
-    if (mode === get().libraryMode) return;
-
-    mergeSettings({ libraryMode: mode });
-    set({ libraryMode: mode });
-    restartEvents();
-    await applyLibraryMode();
-}
-
-/** The server no longer accepts this device (it was removed elsewhere). */
-export function markRevoked(): void {
-    set({ status: { kind: "revoked" }, info: null, devices: null, pairingCode: null, error: null });
-}
-
-/** Reconnects live updates to match the current mode and pairing. */
+/** Reconnects live updates to match the connection. */
 function restartEvents(): void {
     void import("./server-events").then(events => events.restartServerEvents());
 }
 
-/** Marks the device revoked when the server rejects its token. */
 function handleError(error: unknown, action: string): void {
-    if (error instanceof ApiError && error.kind === "unauthorized") {
-        set({ status: { kind: "revoked" }, info: null, devices: null, pairingCode: null, error: null });
-        return;
-    }
-
     if (error instanceof ApiError && error.kind === "network") {
-        set({ status: { kind: "offline", message: error.message }, error: null });
+        connectionLost(error.message);
         return;
     }
 
     set({ error: `Couldn't ${action}: ${describeServerError(error)}` });
 }
 
-/** Checks the server and reloads its info and devices. */
+/** Reloads the server's info and devices (for Settings). */
 export async function refreshServer(): Promise<void> {
-    const connection = get().connection;
-    if (!connection || get().status.kind === "checking") return;
-
-    set({ status: { kind: "checking" }, error: null });
+    if (!get().url) return;
 
     try {
         const client = await serverClient();
-        const started = performance.now();
-        const health = await client.health();
-        const latencyMs = Math.round(performance.now() - started);
-
-        if (health.serverId !== connection.serverId) {
-            set({
-                status: {
-                    kind: "offline",
-                    message: "A different music server answers at this address now. Unpair and pair with it again.",
-                },
-            });
-            return;
-        }
-
-        const [info, devices, settings, library] = await Promise.all([
-            client.info(),
-            client.devices(),
-            client.settings(),
-            client.libraryStatus(),
-        ]);
-
-        if (info.name !== connection.serverName) {
-            const updated = { ...connection, serverName: info.name };
-            mergeSettings({ server: updated });
-            set({ connection: updated });
-        }
-
-        set({ status: { kind: "online", latencyMs, version: health.version }, info, devices, settings, library });
+        const [info, devices, library] = await Promise.all([client.info(), client.devices(), client.libraryStatus()]);
+        set({ info, devices, library, error: null });
 
         if (library.scanning) void waitForScan();
     } catch (error) {
         handleError(error, "reach the server");
-        if (get().status.kind === "checking") set({ status: { kind: "unknown" } });
     }
-}
-
-/**
- * Unpairs this device: removes it from the server (when reachable) and
- * forgets the token. Works offline too; the server then still lists the
- * device until it's revoked from another one.
- */
-export async function unpairServer(): Promise<void> {
-    const connection = get().connection;
-    if (!connection) return;
-
-    if (get().status.kind !== "revoked") {
-        try {
-            await (await serverClient()).removeDevice(connection.deviceId);
-        } catch (error) {
-            console.warn(`Couldn't remove this device from the server: ${describeServerError(error)}`);
-        }
-    }
-
-    forgetLocally();
 }
 
 export async function renameThisDevice(name: string): Promise<boolean> {
@@ -370,34 +438,11 @@ export async function renameThisDevice(name: string): Promise<boolean> {
     }
 }
 
-/** Revokes another device's access. */
-export async function revokeDevice(id: string): Promise<void> {
-    try {
-        await (await serverClient()).removeDevice(id);
-        set(state => ({ devices: state.devices?.filter(d => d.id !== id) ?? null, error: null }));
-    } catch (error) {
-        handleError(error, "remove the device");
-    }
-}
-
-export async function createPairingCode(): Promise<void> {
-    try {
-        const pairingCode = await (await serverClient()).createPairingCode();
-        set({ pairingCode, error: null });
-    } catch (error) {
-        handleError(error, "make a pairing code");
-    }
-}
-
-export function clearPairingCode(): void {
-    set({ pairingCode: null });
-}
-
 // ---------- The server's library ----------
 
 let watchingScan = false;
 
-/** Follows a server scan to its end, then reloads the songs in server mode. */
+/** Follows a server scan to its end, then reloads the songs. */
 async function waitForScan(): Promise<void> {
     if (watchingScan) return;
     watchingScan = true;
@@ -412,7 +457,7 @@ async function waitForScan(): Promise<void> {
             await new Promise(resolve => setTimeout(resolve, SCAN_POLL_MS));
         }
 
-        if (get().libraryMode === "server") await reloadLibrary();
+        await reloadLibrary();
     } catch (error) {
         handleError(error, "follow the library scan");
     } finally {
@@ -429,7 +474,7 @@ export async function rescanServerLibrary(): Promise<void> {
     }
 }
 
-// ---------- Offline cache ----------
+// ---------- Songs saved on this device ----------
 
 export async function loadCacheUsage(): Promise<void> {
     try {
@@ -439,133 +484,10 @@ export async function loadCacheUsage(): Promise<void> {
     }
 }
 
-export async function clearCache(): Promise<void> {
-    await invoke("server_cache_clear");
-    await loadCacheUsage();
-}
-
-export async function setCacheLimit(gigabytes: number): Promise<void> {
-    mergeSettings({ serverCacheMaxGb: gigabytes });
-    await invoke("server_cache_configure", { maxBytes: Math.round(gigabytes * BYTES_PER_GB) });
-    // Trimming runs in the background; give it a moment.
-    setTimeout(() => void loadCacheUsage(), 500);
-}
-
-// ---------- Uploading this device's songs ----------
-
-/** `path` relative to `folder`, with `/`. */
-function relativeTo(folder: string, path: string): string {
-    const prefix = folder.replace(/[\\/]+$/, "");
-    const rest = path.startsWith(prefix) ? path.slice(prefix.length) : path;
-    return rest.replace(/^[\\/]+/, "").replace(/\\/g, "/");
-}
-
-/** Finds the songs in this device's music folder that the server lacks. */
-export async function findSongsToUpload(): Promise<void> {
-    const folder = loadSettings().musicFolder;
-
-    if (!folder) {
-        set({ upload: { phase: "error", message: "This device has no music folder to upload from." } });
-        return;
+// Coming back online (Wi-Fi, Tailscale): try right away.
+window.addEventListener("online", () => {
+    if (get().connection && get().status.kind !== "online") {
+        retryDelay = RETRY_MIN_MS;
+        void connectServer();
     }
-
-    set({ upload: { phase: "checking" } });
-
-    try {
-        const [local, listing] = await Promise.all([
-            scanMusicFolder(folder),
-            (await serverClient()).library(),
-        ]);
-        const onServer = new Set(listing.tracks.map(track => track.id));
-        const missing = local
-            .filter((track: Track) => !onServer.has(track.id))
-            .map(track => ({ path: track.uri, relativePath: relativeTo(folder, track.uri) }));
-
-        set({ upload: { phase: "ready", missing, local: local.length } });
-    } catch (error) {
-        set({ upload: { phase: "error", message: describeServerError(error) } });
-    }
-}
-
-export async function startUpload(): Promise<void> {
-    const upload = get().upload;
-    if (upload.phase !== "ready" || upload.missing.length === 0) return;
-
-    const files = upload.missing;
-    const empty: UploadProgress = { done: 0, total: files.length, uploaded: 0, existing: 0, failed: 0, current: null };
-    set({ upload: { phase: "uploading", progress: empty } });
-
-    const stop = await listen<UploadProgress>("upload:update", event => {
-        if (get().upload.phase === "uploading") set({ upload: { phase: "uploading", progress: event.payload } });
-    });
-
-    try {
-        const summary = await invoke<UploadSummary>("server_upload", { files });
-        set({ upload: { phase: "done", summary } });
-    } catch (error) {
-        set({ upload: { phase: "error", message: String(error) } });
-    } finally {
-        stop();
-        void refreshServer();
-        if (get().libraryMode === "server") void reloadLibrary();
-    }
-}
-
-export function cancelUpload(): void {
-    void invoke("server_upload_cancel");
-}
-
-export function resetUpload(): void {
-    set({ upload: { phase: "idle" } });
-}
-
-// ---------- Copying this device's playlists and likes ----------
-
-/** Playlists per request, and likes per request: keeps each under the server's size limit. */
-const PLAYLISTS_PER_REQUEST = 20;
-const LIKES_PER_REQUEST = 5000;
-
-/**
- * Copies this device's own playlists and likes to the server. Playlists
- * keep their ids, so copying twice doesn't duplicate them; likes keep their
- * dates. Songs are matched by their audio, so entries point at the same
- * songs on the server (songs the server lacks show as unavailable until
- * they're uploaded).
- */
-export async function copyCollectionsToServer(): Promise<void> {
-    set({ copyCollections: { phase: "copying" } });
-
-    try {
-        const { createLocalUserLibraryStore } = await import("../user-library/session");
-        const local = createLocalUserLibraryStore();
-        const [playlists, likes] = await Promise.all([local.listPlaylists(), local.listLikedTracks()]);
-        const client = await serverClient();
-
-        let imported = 0;
-        let skipped = 0;
-
-        for (let i = 0; i < playlists.length; i += PLAYLISTS_PER_REQUEST) {
-            const result = await client.importPlaylists(playlists.slice(i, i + PLAYLISTS_PER_REQUEST));
-            imported += result.imported;
-            skipped += result.skipped;
-        }
-
-        for (let i = 0; i < likes.length; i += LIKES_PER_REQUEST) {
-            await client.importLikes(likes.slice(i, i + LIKES_PER_REQUEST));
-        }
-
-        set({ copyCollections: { phase: "done", imported, skipped, likes: likes.length } });
-
-        if (get().libraryMode === "server") {
-            const { refreshCollectionsQuietly } = await import("../stores/collections-store");
-            await refreshCollectionsQuietly();
-        }
-    } catch (error) {
-        set({ copyCollections: { phase: "error", message: describeServerError(error) } });
-    }
-}
-
-export function resetCopyCollections(): void {
-    set({ copyCollections: { phase: "idle" } });
-}
-
+});

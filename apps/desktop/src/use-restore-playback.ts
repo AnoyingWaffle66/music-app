@@ -5,7 +5,10 @@ import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
 import { resolveTracks, useLibraryStore } from "./stores/library-store";
 import { loadCollections } from "./stores/collections-store";
 import { ALL_SONGS_SOURCE } from "./playback-sources";
-import { syncActiveServer } from "./server/server-session";
+import { connectServer, syncActiveServer } from "./server/server-session";
+
+/** How long startup waits for the server before showing the saved library. */
+const STARTUP_CONNECT_WAIT_MS = 4000;
 
 
 /**
@@ -102,10 +105,14 @@ export async function restorePlayback(
         console.error(`Failed to restore volume: ${error}`);
     }
 
-    // Before any song loads: server songs are fetched by the native side.
+    // With a server, connect first (briefly: offline, the saved copy of its
+    // library loads and the connection keeps trying in the background).
+    if (settings.server) {
+        await Promise.race([connectServer(), new Promise(resolve => setTimeout(resolve, STARTUP_CONNECT_WAIT_MS))]);
+    }
     await syncActiveServer();
 
-    const serverLibrary = settings.libraryMode === "server" && settings.server !== null;
+    const serverLibrary = settings.server !== null;
 
     if (settings.musicFolder || serverLibrary) {
         try {

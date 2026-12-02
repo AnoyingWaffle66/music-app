@@ -1,9 +1,11 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { PlaybackControllerDesktop, PlaybackSnapshot } from "./playback-controller";
-import { loadSettings } from "./settings";
 import { isServerTrack } from "./stores/library-store";
 import { usePlaybackSelector } from "./use-playback";
+
+/** Upcoming server songs downloaded ahead of time. */
+const PREFETCH_COUNT = 2;
 
 /** Waits for the queue to settle (e.g. skipping through songs). */
 const PREFETCH_DELAY_MS = 1500;
@@ -20,8 +22,7 @@ export function useServerPrefetch(controller: PlaybackControllerDesktop): void {
 
     useEffect(() => {
         const timer = setTimeout(() => {
-            const count = loadSettings().prefetchCount;
-            if (count === 0) return;
+            const count = PREFETCH_COUNT;
 
             const queue = controller.queue;
             const upcoming = [

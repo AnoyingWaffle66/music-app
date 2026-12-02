@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ApiError, type ApiClient, type SpotifyGrant } from "@music/api-client";
 import { onlineMatch as matchOnline } from "../online/online-api";
-import { loadSettings } from "../settings";
+import { hasServer } from "../settings";
 import type {
     OnlineTrack,
     SpotifyError,
@@ -21,8 +21,7 @@ export const SPOTIFY_DASHBOARD_URL = "https://developer.spotify.com/dashboard";
  * device only logs in (a browser is needed) and hands the login over.
  */
 export function spotifyOnServer(): boolean {
-    const settings = loadSettings();
-    return settings.libraryMode === "server" && settings.server !== null;
+    return hasServer();
 }
 
 /** Runs `call` on the server, turning its errors into `SpotifyError`s. */

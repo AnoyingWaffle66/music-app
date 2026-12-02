@@ -5,6 +5,7 @@ mod online;
 mod server_cache;
 mod server_credentials;
 mod spotify;
+mod ssh;
 
 use std::sync::Arc;
 
@@ -132,6 +133,7 @@ pub fn run() {
             app.manage(Arc::new(online::create_service(app.handle())?));
             app.manage(spotify::create_client(app.handle())?);
             app.manage(Arc::new(server_cache::ServerCache::new(app.handle())?));
+            app.manage(Arc::new(ssh::SshState::default()));
             media_controls::init(app.handle());
             Ok(())
         })
@@ -171,6 +173,7 @@ pub fn run() {
             server_cache::server_set_active,
             server_cache::server_cache_configure,
             server_cache::server_prefetch,
+            server_cache::server_set_local_files,
             server_cache::server_cache_usage,
             server_cache::server_cache_clear,
             server_cache::server_library_save,
@@ -179,6 +182,12 @@ pub fn run() {
             server_cache::server_upload_cancel,
             server_cache::server_artwork_forget,
             server_cache::server_set_cover,
+            ssh::commands::ssh_connect,
+            ssh::commands::ssh_connected,
+            ssh::commands::ssh_disconnect,
+            ssh::commands::ssh_remove,
+            ssh::commands::ssh_forget,
+            ssh::commands::ssh_can_install,
             load_file,
             play_file,
             pause_file,

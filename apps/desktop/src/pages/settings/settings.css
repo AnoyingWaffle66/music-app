@@ -803,3 +803,7 @@
     font-size: 12.5px;
     line-height: 1.6;
 }
+
+.server-form__port {
+    max-width: 100px;
+}

@@ -154,12 +154,18 @@ function isIdleVisualizerSettings(value: unknown): value is IdleVisualizerSettin
 }
 
 /**
- * The self-hosted server this device is paired with. The device token
- * isn't here: it's in the OS credential store, keyed by `serverId`.
+ * The user's server: their account on a Linux machine, reached over SSH.
+ * Secrets aren't here: this device's SSH key and its server token are in
+ * the OS credential store.
  */
 export interface ServerConnection {
-    /** Base URL, as normalized by `normalizeServerUrl`. */
-    url: string;
+    /** Address: a Tailscale name, hostname or IP. */
+    host: string;
+    port: number;
+    /** The account on that machine. */
+    user: string;
+    /** The machine's SSH identity, remembered at setup; a change is refused. */
+    hostKey: string;
     serverId: string;
     /** The server's name when it was last reached. */
     serverName: string;
@@ -173,20 +179,15 @@ function isServerConnection(value: unknown): value is ServerConnection {
     const v = value as Record<string, unknown>;
 
     return (
-        typeof v.url === 'string' &&
+        typeof v.host === 'string' &&
+        typeof v.port === 'number' &&
+        typeof v.user === 'string' &&
+        typeof v.hostKey === 'string' &&
         typeof v.serverId === 'string' &&
         typeof v.serverName === 'string' &&
         typeof v.deviceId === 'string'
     );
 }
-
-/** Where the library comes from: this device's music folder, or the server. */
-export const LIBRARY_MODES = ['local', 'server'] as const;
-export type LibraryMode = (typeof LIBRARY_MODES)[number];
-
-/** Choices for how much space cached server songs may take. */
-export const SERVER_CACHE_SIZES_GB = [1, 2, 5, 10, 20, 50] as const;
-export const PREFETCH_COUNT_MAX = 5;
 
 const QUEUE_STORAGE_KEY = 'music-player-queue';
 
@@ -220,14 +221,9 @@ export interface UserSettings {
     visualizer: VisualizerSettings;
     // Whether the sidebar links to the Visualizer page.
     showVisualizerPage: boolean;
-    // The paired self-hosted server, or null when not paired.
+    // The user's server, or null when this device has none. With one, the
+    // library is the server's (and this device's songs sync to it).
     server: ServerConnection | null;
-    // 'server' plays the paired server's library instead of musicFolder.
-    libraryMode: LibraryMode;
-    // Most space cached server songs may take, in GB.
-    serverCacheMaxGb: number;
-    // How many upcoming server songs to download ahead of playing them.
-    prefetchCount: number;
 }
 
 export const IDLE_HIDE_MIN_SECONDS = 1;
@@ -251,9 +247,6 @@ const DEFAULTS: UserSettings = {
     visualizer: DEFAULT_VISUALIZER,
     showVisualizerPage: true,
     server: null,
-    libraryMode: 'local',
-    serverCacheMaxGb: 5,
-    prefetchCount: 2,
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -292,14 +285,7 @@ function isUserSettings(value: unknown): value is UserSettings {
         isIdleVisualizerSettings(settings.idleVisualizer) &&
         isVisualizerSettings(settings.visualizer) &&
         typeof settings.showVisualizerPage === 'boolean' &&
-        (settings.server === null || isServerConnection(settings.server)) &&
-        LIBRARY_MODES.includes(settings.libraryMode as LibraryMode) &&
-        typeof settings.serverCacheMaxGb === 'number' &&
-        settings.serverCacheMaxGb > 0 &&
-        typeof settings.prefetchCount === 'number' &&
-        Number.isInteger(settings.prefetchCount) &&
-        settings.prefetchCount >= 0 &&
-        settings.prefetchCount <= PREFETCH_COUNT_MAX
+        (settings.server === null || isServerConnection(settings.server))
     );
 }
 
@@ -324,6 +310,10 @@ function readFromStorage(): UserSettings {
             idleCard: { ...DEFAULT_IDLE_CARD, ...stored?.idleCard },
             idleVisualizer: { ...DEFAULT_IDLE_VISUALIZER, ...stored?.idleVisualizer },
             visualizer: { ...DEFAULT_VISUALIZER, ...stored?.visualizer },
+            // A server paired the old way (by address and code) can't be
+            // reached any more: set it up again over SSH. Dropped on its own
+            // so the other settings survive.
+            server: isServerConnection(stored?.server) ? stored.server : null,
         };
 
         if (isUserSettings(parsed)) {
@@ -447,4 +437,9 @@ export function saveQueueSnapshot(snapshot: QueueSnapshot): void {
     } catch {
         // Storage quota exceeded or otherwise unavailable → ignore.
     }
+}
+
+/** Whether this device has a server (whose library it then uses). */
+export function hasServer(): boolean {
+    return current().server !== null;
 }

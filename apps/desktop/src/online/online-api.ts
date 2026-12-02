@@ -1,16 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ApiError, type ApiClient } from "@music/api-client";
 import type { DownloaderStatus, OnlineError, OnlineTrack } from "@music/shared-types";
-import { loadSettings } from "../settings";
+import { hasServer } from "../settings";
+import { isConnected } from "../server/server-session";
 
 /**
- * In server mode, search and downloads run on the server (into its
- * library); otherwise in this app. Either way failures reject with an
+ * With a server that's connected, search and downloads run on the server
+ * (into its library); otherwise in this app (offline downloads go into the
+ * music folder and sync up later). Either way failures reject with an
  * `OnlineError`, so callers don't care which.
  */
 function usingServer(): boolean {
-    const settings = loadSettings();
-    return settings.libraryMode === "server" && settings.server !== null;
+    return hasServer() && isConnected();
 }
 
 /** Runs `call` on the server, turning its errors into `OnlineError`s. */

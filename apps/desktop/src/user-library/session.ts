@@ -15,7 +15,7 @@ export const LOCAL_USER_ID = "local";
 export function createUserLibraryStore(): UserLibraryStore {
     const settings = loadSettings();
 
-    if (settings.libraryMode === "server" && settings.server) {
+    if (settings.server) {
         return new ServerUserLibraryStore(settings.server.serverId, serverClient);
     }
 

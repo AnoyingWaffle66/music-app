@@ -1,6 +1,7 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { DownloadUpdate, Track } from "@music/shared-types";
-import { loadSettings } from "../settings";
-import { serverClient, markRevoked } from "./server-session";
+import { hasServer } from "../settings";
+import { connectionLost, serverClient, useServerSession } from "./server-session";
 
 /**
  * Live updates from the paired server (see apps/server/src/events.rs):
@@ -28,8 +29,7 @@ let myDeviceId: string | null = null;
 let generation = 0;
 
 function wanted(): boolean {
-    const settings = loadSettings();
-    return settings.libraryMode === "server" && settings.server !== null;
+    return hasServer() && useServerSession.getState().url !== null;
 }
 
 function reloadLibrarySoon(): void {
@@ -150,8 +150,9 @@ async function handle(event: ServerEvent): Promise<void> {
             return;
 
         case "unauthorized":
-            markRevoked();
+            // The server forgot this device: reconnecting pairs it again.
             stopServerEvents();
+            connectionLost("The server asked this device to pair again.");
             return;
     }
 }
@@ -204,7 +205,14 @@ async function connect(): Promise<void> {
 
     ws.onclose = () => {
         if (socket === ws) socket = null;
-        if (mine === generation) scheduleRetry();
+        if (mine !== generation) return;
+
+        // The SSH connection behind the tunnel may be gone: if so, reconnect
+        // it (which restarts these events); else just retry the socket.
+        void invoke<boolean>("ssh_connected").then(up => {
+            if (up) scheduleRetry();
+            else connectionLost();
+        });
     };
 
     // An error is followed by close, which retries.

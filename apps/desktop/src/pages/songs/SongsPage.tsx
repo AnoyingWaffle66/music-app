@@ -133,7 +133,7 @@ export function SongsPage() {
     if (fromServer) {
         if (status === "scanning") emptyMessage = "Loading the server's library…";
         else if (status === "error") emptyMessage = `Couldn't load the server's library: ${loadError}`;
-        else if (tracks.length === 0) emptyMessage = "The server's library is empty. Choose its folder in Settings > Server.";
+        else if (tracks.length === 0) emptyMessage = "The server's library is empty. Songs you download, or put in the music folder, appear here.";
     } else if (!musicFolder) emptyMessage = "Choose a music folder to see your songs.";
     else if (status === "scanning") emptyMessage = "Scanning your music folder…";
     else if (status === "error") emptyMessage = "Couldn't read your music folder.";

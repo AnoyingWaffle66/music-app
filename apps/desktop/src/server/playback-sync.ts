@@ -4,7 +4,7 @@ import type { DevicePlayback, PlaybackReport, RemoteCommand } from "@music/api-c
 import type { Track } from "@music/shared-types";
 import { PlaybackState } from "../enums/PlaybackState";
 import type { PlaybackControllerDesktop } from "../playback-controller";
-import { loadSettings } from "../settings";
+import { hasServer } from "../settings";
 import { useLibraryStore } from "../stores/library-store";
 import { notify } from "../stores/ui-store";
 import { describeServerError, serverClient } from "./server-session";
@@ -26,8 +26,7 @@ const LISTEN_SECONDS = 30;
 const MAX_TICK_SECONDS = 2;
 
 function serverMode(): boolean {
-    const settings = loadSettings();
-    return settings.libraryMode === "server" && settings.server !== null;
+    return hasServer();
 }
 
 function report(controller: PlaybackControllerDesktop): PlaybackReport {

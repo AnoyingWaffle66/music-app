@@ -89,7 +89,8 @@ export function isServerLibrary(): boolean {
     return useLibraryStore.getState().source === "server";
 }
 
-async function loadServerTracks(): Promise<{ tracks: Track[]; offline: boolean }> {
+/** The server's songs: fresh when connected, else the copy saved last time. */
+async function fetchServerTracks(): Promise<{ tracks: Track[]; offline: boolean }> {
     const connection = loadSettings().server;
     if (!connection) return { tracks: [], offline: false };
 
@@ -111,10 +112,35 @@ async function loadServerTracks(): Promise<{ tracks: Track[]; offline: boolean }
         if (!(error instanceof ApiError && error.kind === "network")) throw error;
 
         const saved = await invoke<string | null>("server_library_load", { serverId: connection.serverId });
-        if (saved === null) throw error;
-
-        return { tracks: JSON.parse(saved) as Track[], offline: true };
+        return { tracks: saved === null ? [] : (JSON.parse(saved) as Track[]), offline: true };
     }
+}
+
+/**
+ * The library with a server: the server's songs, plus this device's
+ * music-folder songs the server doesn't have yet (sync uploads them).
+ * Songs on both play from the local file (the native side is told which).
+ */
+async function loadServerTracks(): Promise<{ tracks: Track[]; offline: boolean }> {
+    const folder = loadSettings().musicFolder;
+    const [server, local] = await Promise.all([
+        fetchServerTracks(),
+        folder ? scanMusicFolder(folder).catch(() => [] as Track[]) : Promise.resolve([] as Track[]),
+    ]);
+
+    const onServer = new Set(server.tracks.map(track => track.id));
+    const localFiles: Record<string, string> = {};
+    const localOnly: Track[] = [];
+
+    for (const track of local) {
+        if (onServer.has(track.id)) localFiles[track.id] = track.uri;
+        else localOnly.push(track);
+    }
+
+    void invoke("server_set_local_files", { files: localFiles }).catch(() => {});
+
+    const tracks = localOnly.length > 0 ? mergeTracks(server.tracks, localOnly) : server.tracks;
+    return { tracks, offline: server.offline };
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
@@ -167,7 +193,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     refresh: async () => {
         const settings = loadSettings();
 
-        if (settings.libraryMode === "server" && settings.server) {
+        if (settings.server) {
             set({ status: "scanning", error: null, musicFolder: settings.musicFolder });
 
             try {

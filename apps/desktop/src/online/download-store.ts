@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import type { DownloadState, DownloadUpdate, OnlineTrack, Track, VideoCandidate } from "@music/shared-types";
 import { isServerLibrary, serverTrackUri, useLibraryStore } from "../stores/library-store";
+import { isConnected } from "../server/server-session";
 import { DOWNLOAD_EVENT, cancelDownload, describeOnlineError, startDownload } from "./online-api";
 
 /** States a job can be in while the UI shows it (done/cancelled jobs are removed). */
@@ -55,14 +56,20 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
 
         if (existing && !isRestartable(existing)) return;
 
-        if (!musicFolder && !isServerLibrary()) {
+        // Connected to a server: into its library. Otherwise into the music
+        // folder (with a server, it syncs up once connected).
+        const toServer = isServerLibrary() && isConnected();
+
+        if (!toServer && !musicFolder) {
             set(state => ({
                 jobs: withJob(state.jobs, track.recordingId, {
                     ...idleFields,
                     track,
                     jobId: null,
                     state: "failed",
-                    error: "Choose a music folder first.",
+                    error: isServerLibrary()
+                        ? "The server can't be reached. Choose a music folder (Settings) to download while offline."
+                        : "Choose a music folder first.",
                 }),
             }));
             return;

@@ -1,0 +1,238 @@
+//! Tauri commands for the server connection: setting a server up,
+//! reconnecting, and removing it.
+
+use std::{sync::Arc, time::Duration};
+
+use keyring::Entry;
+use serde::{Deserialize, Serialize};
+use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager, State};
+
+use super::{
+    authorized_line, connect, decode_key, encode_key, new_device_key, open_tunnel, Live,
+    SignIn, SshError, SshResult, SshState, Target, KEY_COMMENT_PREFIX,
+};
+
+const KEY_SERVICE: &str = "com.selfhosted.musicplayer.ssh";
+const PROGRESS_EVENT: &str = "ssh:progress";
+const PROGRAM_RESOURCE: &str = "resources/server/music-server-x86_64-linux";
+/// How long a freshly started server gets to answer.
+const START_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn key_entry(target: &Target) -> SshResult<Entry> {
+    Entry::new(KEY_SERVICE, &target.key_id()).map_err(|error| SshError::other(format!("Credential store unavailable: {}", error)))
+}
+
+fn saved_key(target: &Target) -> SshResult<Option<String>> {
+    match key_entry(target)?.get_password() {
+        Ok(pem) => Ok(Some(pem)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(SshError::other(format!("Couldn't read this device's key: {}", error))),
+    }
+}
+
+fn forget_key(target: &Target) {
+    if let Ok(entry) = key_entry(target) {
+        let _ = entry.delete_credential();
+    }
+}
+
+/// The server program this app carries, and its hash (to spot upgrades).
+fn program(app: &AppHandle) -> Option<(Vec<u8>, String)> {
+    let path = app.path().resolve(PROGRAM_RESOURCE, BaseDirectory::Resource).ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let hash = blake3::hash(&bytes).to_hex().to_string();
+    Some((bytes, hash))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectRequest {
+    host: String,
+    port: Option<u16>,
+    user: String,
+    /// Only when setting up (may be empty); never stored.
+    password: Option<String>,
+    /// The server's identity from the first connection; None the first time.
+    host_key: Option<String>,
+    /// Also get a code to pair this device with.
+    want_pairing_code: bool,
+    /// Labels this device's key on the server.
+    device_name: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectResult {
+    /// The server, through the tunnel.
+    url: String,
+    host_key: String,
+    installed: bool,
+    upgraded: bool,
+    pairing_code: Option<String>,
+    sign_in: SignIn,
+}
+
+fn progress(app: &AppHandle, step: &str) {
+    let _ = app.emit(PROGRESS_EVENT, step);
+}
+
+/// Connects to the server (setting it up first if needed), makes sure the
+/// app's server program runs there, and opens the tunnel to it.
+#[tauri::command]
+pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'_, Arc<SshState>>) -> Result<ConnectResult, SshError> {
+    let target = Target {
+        host: request.host.trim().to_string(),
+        port: request.port.unwrap_or(22),
+        user: request.user.trim().to_string(),
+    };
+
+    if target.host.is_empty() || target.user.is_empty() {
+        return Err(SshError::other("Enter the server's address and your username on it."));
+    }
+
+    progress(&app, "connecting");
+
+    let saved = saved_key(&target)?.map(|pem| decode_key(&pem)).transpose()?;
+    let session = connect(&target, request.host_key.clone(), saved.as_ref(), request.password.as_deref()).await?;
+
+    // Signed in with the password: give this device its own key, so the
+    // password is never needed (or kept) again.
+    if matches!(session.sign_in, SignIn::Password | SignIn::KeyboardInteractive) {
+        let key = match saved {
+            Some(key) => key,
+            None => new_device_key(&format!("{} {}", KEY_COMMENT_PREFIX, request.device_name.trim()))?,
+        };
+        session.authorize_key(&authorized_line(&key)?).await?;
+        key_entry(&target)?
+            .set_password(&encode_key(&key)?)
+            .map_err(|error| SshError::other(format!("Couldn't save this device's key: {}", error)))?;
+    }
+
+    progress(&app, "installing");
+
+    let program = program(&app);
+    let ready = session.ensure_server(program.as_ref().map(|(bytes, hash)| (bytes.as_slice(), hash.as_str()))).await?;
+
+    progress(&app, "starting");
+
+    let handle = session.handle.clone();
+    let (tunnel_port, tunnel) = open_tunnel(handle, ready.port).await?;
+    let live = Live { session, tunnel_port, tunnel };
+    let url = live.url();
+
+    wait_until_up(&url).await?;
+
+    let pairing_code = if request.want_pairing_code {
+        progress(&app, "pairing");
+        Some(live.session.pairing_code().await?)
+    } else {
+        None
+    };
+
+    let result = ConnectResult {
+        url,
+        host_key: live.session.host_key.clone(),
+        installed: ready.installed,
+        upgraded: ready.upgraded,
+        pairing_code,
+        sign_in: live.session.sign_in,
+    };
+
+    // Replaces (and so closes) any earlier connection.
+    let previous = state.current.lock().await.replace(live);
+    if let Some(previous) = previous {
+        previous.session.close().await;
+    }
+
+    Ok(result)
+}
+
+async fn wait_until_up(url: &str) -> SshResult<()> {
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .map_err(|error| SshError::other(error.to_string()))?;
+    let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+
+    loop {
+        let answered = http
+            .get(format!("{}/api/health", url))
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success());
+
+        if answered {
+            return Ok(());
+        }
+
+        if tokio::time::Instant::now() > deadline {
+            return Err(SshError::other(
+                "The server program was installed but didn't start. Its log is ~/.music-server/server.log on the server.",
+            ));
+        }
+
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Whether the connection (and so the tunnel) is up.
+#[tauri::command]
+pub async fn ssh_connected(state: State<'_, Arc<SshState>>) -> Result<bool, SshError> {
+    let current = state.current.lock().await;
+    Ok(current.as_ref().is_some_and(|live| !live.session.handle.is_closed()))
+}
+
+#[tauri::command]
+pub async fn ssh_disconnect(state: State<'_, Arc<SshState>>) -> Result<(), SshError> {
+    if let Some(live) = state.current.lock().await.take() {
+        live.session.close().await;
+    }
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoveMode {
+    /// Remove the server and all it keeps, and every device's key.
+    Wipe,
+    /// Only this device leaves: its key no longer signs in.
+    Leave,
+}
+
+/// Removes the server (or just this device from it) over the current
+/// connection, then forgets this device's key.
+#[tauri::command]
+pub async fn ssh_remove(mode: RemoveMode, state: State<'_, Arc<SshState>>) -> Result<(), SshError> {
+    let live = state
+        .current
+        .lock()
+        .await
+        .take()
+        .ok_or_else(|| SshError::other("Not connected to the server."))?;
+
+    let target = live.session.target.clone();
+    let result = match mode {
+        RemoveMode::Wipe => live.session.wipe().await,
+        RemoveMode::Leave => match saved_key(&target)?.map(|pem| decode_key(&pem)).transpose()? {
+            Some(key) => live.session.revoke_key(&authorized_line(&key)?).await,
+            None => Ok(()),
+        },
+    };
+
+    live.session.close().await;
+    result?;
+    forget_key(&target);
+    Ok(())
+}
+
+/// Forgets this device's key for a server without contacting it (it's gone).
+#[tauri::command]
+pub fn ssh_forget(host: String, port: Option<u16>, user: String) {
+    forget_key(&Target { host, port: port.unwrap_or(22), user });
+}
+
+/// Whether this build carries the server program (it can set servers up).
+#[tauri::command]
+pub fn ssh_can_install(app: AppHandle) -> bool {
+    program(&app).is_some()
+}

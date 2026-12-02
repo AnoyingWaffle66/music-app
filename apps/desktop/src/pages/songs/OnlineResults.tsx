@@ -10,6 +10,7 @@ import type { OnlineSearch } from "../../online/use-online-search";
 import { usePlayback } from "../../playback-context";
 import { SEARCH_SOURCE } from "../../playback-sources";
 import { useLibraryStore } from "../../stores/library-store";
+import { useServerSession } from "../../server/server-session";
 import { PlaybackState } from "../../enums/PlaybackState";
 import { usePlaybackSelector } from "../../use-playback";
 import type { PlaybackSnapshot } from "../../playback-controller";
@@ -38,7 +39,10 @@ export function OnlineResults({ search }: OnlineResultsProps) {
 
     const tracks = useLibraryStore(store => store.tracks);
     const musicFolder = useLibraryStore(store => store.musicFolder);
-    const fromServer = useLibraryStore(store => store.source === "server");
+    const hasServerLibrary = useLibraryStore(store => store.source === "server");
+    const connected = useServerSession(state => state.status.kind === "online");
+    // Connected: into the server's library; offline: the music folder.
+    const fromServer = hasServerLibrary && connected;
     const jobs = useDownloadStore(store => store.jobs);
     const startDownload = useDownloadStore(store => store.start);
     const cancelDownload = useDownloadStore(store => store.cancel);
@@ -84,7 +88,9 @@ export function OnlineResults({ search }: OnlineResultsProps) {
                 <p className="online-results__destination">
                     {fromServer
                         ? "Downloads go to the server's library."
-                        : `Downloads go to this device's music folder (${musicFolder}).`}
+                        : hasServerLibrary
+                          ? `The server can't be reached: downloads go to this device's music folder (${musicFolder}) and sync up later.`
+                          : `Downloads go to this device's music folder (${musicFolder}).`}
                 </p>
             )}
 

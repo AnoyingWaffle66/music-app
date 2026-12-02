@@ -25,7 +25,7 @@ import { useRestorePlayback } from "./use-restore-playback";
 import { useServerPrefetch } from "./use-server-prefetch";
 import { refreshCollectionsQuietly } from "./stores/collections-store";
 import { refreshDeletedSongs } from "./stores/deleted-songs-store";
-import { loadSettings } from "./settings";
+import { hasServer } from "./settings";
 import { startServerEvents, stopServerEvents } from "./server/server-events";
 import { handleRemoteCommands, useServerPlaybackSync } from "./server/playback-sync";
 import { setUpTrackEditing } from "./track-edit-actions";
@@ -103,7 +103,7 @@ function App() {
     // Other devices change the server's playlists; catch up on return.
     useEffect(() => {
         const onFocus = () => {
-            if (loadSettings().libraryMode !== "server") return;
+            if (!hasServer()) return;
             void refreshCollectionsQuietly();
             void refreshDeletedSongs();
         };

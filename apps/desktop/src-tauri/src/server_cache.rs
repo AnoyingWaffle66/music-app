@@ -26,7 +26,15 @@ use crate::server_credentials::server_token_get;
 pub const SERVER_URI_PREFIX: &str = "musicserver:";
 pub const UPLOAD_EVENT: &str = "upload:update";
 
-const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const GB: u64 = 1024 * 1024 * 1024;
+
+/// How much the song cache may take: a fifth of the free disk space, but
+/// between 1 and 10 GB.
+fn automatic_max_bytes(dir: &Path) -> u64 {
+    let probe = dir.ancestors().find(|path| path.exists()).unwrap_or(dir);
+    let free = fs4::available_space(probe).unwrap_or(5 * GB);
+    (free / 5).clamp(GB, 10 * GB)
+}
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp"];
 
@@ -53,6 +61,9 @@ pub struct ServerCache {
     library_dir: PathBuf,
     active: Mutex<Option<Active>>,
     max_bytes: AtomicU64,
+    /// Server songs this device also has in its music folder: track id →
+    /// file. Played from there, with nothing to download.
+    local_files: Mutex<HashMap<String, PathBuf>>,
     /// One lock per track being downloaded, so concurrent requests for the
     /// same song share one download.
     downloads: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -97,7 +108,8 @@ impl ServerCache {
             artwork_dir,
             library_dir: cache_dir.join("server-library"),
             active: Mutex::new(None),
-            max_bytes: AtomicU64::new(DEFAULT_MAX_BYTES),
+            max_bytes: AtomicU64::new(automatic_max_bytes(&cache_dir.join("server-tracks"))),
+            local_files: Mutex::new(HashMap::new()),
             downloads: tokio::sync::Mutex::new(HashMap::new()),
             no_artwork: Mutex::new(HashSet::new()),
             upload_cancelled: AtomicBool::new(false),
@@ -108,6 +120,10 @@ impl ServerCache {
         lock(&self.active).clone().ok_or_else(|| "This device isn't connected to a server.".to_string())
     }
 
+    fn local_file(&self, id: &str) -> Option<PathBuf> {
+        lock(&self.local_files).get(id).filter(|path| path.is_file()).cloned()
+    }
+
     fn track_path(&self, id: &str, extension: &str) -> PathBuf {
         self.tracks_dir.join(format!("{}.{}", id, extension))
     }
@@ -116,6 +132,9 @@ impl ServerCache {
     /// copy (downloaded first if needed) for server songs.
     pub async fn resolve(&self, uri: &str) -> Result<String, String> {
         match parse_server_uri(uri) {
+            Some((id, _)) if self.local_file(id).is_some() => {
+                Ok(self.local_file(id).unwrap_or_default().to_string_lossy().into_owned())
+            }
             Some((id, extension)) => self
                 .ensure_track(id, extension)
                 .await
@@ -353,6 +372,12 @@ pub fn server_cache_configure(max_bytes: u64, cache: Cache<'_>) {
 
     let (dir, max) = (cache.tracks_dir.clone(), max_bytes);
     std::thread::spawn(move || trim_cache(&dir, max, Path::new("")));
+}
+
+/// The server songs this device also has in its music folder (id → file).
+#[tauri::command]
+pub fn server_set_local_files(files: HashMap<String, String>, cache: Cache<'_>) {
+    *lock(&cache.local_files) = files.into_iter().map(|(id, path)| (id, PathBuf::from(path))).collect();
 }
 
 #[tauri::command]
