@@ -223,10 +223,12 @@ function forgetLocally(): void {
     }
 }
 
-/** Loads the songs, playlists and likes for the current library mode. */
+/** Loads the songs, playlists, likes and Spotify connection for the current library mode. */
 async function applyLibraryMode(): Promise<void> {
     const { switchCollectionsToCurrentMode } = await import("../stores/collections-store");
+    const { resetSpotifySession } = await import("../spotify/spotify-session");
 
+    resetSpotifySession();
     await Promise.all([reloadLibrary(), switchCollectionsToCurrentMode()]);
 }
 

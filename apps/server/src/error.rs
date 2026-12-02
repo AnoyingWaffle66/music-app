@@ -22,7 +22,16 @@ pub enum ApiError {
     /// Search, matching or downloading failed (sent as the apps' own
     /// online error, `{ kind, message }`, under `online`).
     Online(music_core::online::OnlineError),
+    /// Talking to Spotify failed (sent as the apps' own Spotify error,
+    /// `{ kind, message }`, under `spotify`).
+    Spotify(music_core::spotify::SpotifyError),
     Internal(String),
+}
+
+impl From<music_core::spotify::SpotifyError> for ApiError {
+    fn from(error: music_core::spotify::SpotifyError) -> Self {
+        ApiError::Spotify(error)
+    }
 }
 
 impl ApiError {
@@ -57,6 +66,18 @@ impl IntoResponse for ApiError {
             Self::Invalid { field, message } => (StatusCode::UNPROCESSABLE_ENTITY, "invalid", message, field),
             Self::Online(error) => {
                 let body = json!({ "error": { "kind": "online", "message": error.to_string(), "online": error } });
+                return (StatusCode::BAD_GATEWAY, Json(body)).into_response();
+            }
+            Self::Spotify(error) => {
+                let message = match &error {
+                    music_core::spotify::SpotifyError::NotConnected => "The server isn't connected to Spotify.".to_string(),
+                    music_core::spotify::SpotifyError::Cancelled => "Cancelled.".to_string(),
+                    music_core::spotify::SpotifyError::Auth(m)
+                    | music_core::spotify::SpotifyError::Forbidden(m)
+                    | music_core::spotify::SpotifyError::Network(m)
+                    | music_core::spotify::SpotifyError::Api(m) => m.clone(),
+                };
+                let body = json!({ "error": { "kind": "spotify", "message": message, "spotify": error } });
                 return (StatusCode::BAD_GATEWAY, Json(body)).into_response();
             }
             Self::Internal(message) => {

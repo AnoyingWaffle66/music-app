@@ -6,7 +6,12 @@ import { CoverArt } from "../../components/cover-art/CoverArt";
 import { HeartFilledIcon } from "../../components/icons/icons";
 import { pluralize } from "../../format";
 import { importFromSpotify, useImportStore } from "../../spotify/import-store";
-import { describeSpotifyError, SPOTIFY_DASHBOARD_URL, SPOTIFY_REDIRECT_URI } from "../../spotify/spotify-api";
+import {
+    describeSpotifyError,
+    SPOTIFY_DASHBOARD_URL,
+    SPOTIFY_REDIRECT_URI,
+    spotifyOnServer,
+} from "../../spotify/spotify-api";
 import {
     cancelSpotifyConnect,
     connectSpotify,
@@ -38,6 +43,14 @@ export function SpotifySection() {
                 are found and downloaded automatically. Anything that can't be matched waits for
                 you on the Downloads page.
             </p>
+
+            {spotifyOnServer() && (
+                <p className="settings-card__text settings-card__text--muted">
+                    The server runs imports, so they keep going with this app closed. You log in here (a
+                    browser is needed) and the login is handed to the server, which then holds it for every
+                    device.
+                </p>
+            )}
 
             <div className="settings-callout">
                 <strong>Spotify Premium is required.</strong> Spotify only lets personal apps like
@@ -182,6 +195,7 @@ function ImportPicker() {
     const loading = useSpotifySession(state => state.loadingLibrary);
     const fetching = useImportStore(state => state.fetching);
     const musicFolder = useLibraryStore(state => state.musicFolder);
+    const hasLibrary = musicFolder !== null || spotifyOnServer();
     const [selected, setSelected] = useState<Set<string>>(() => new Set());
     const [importing, setImporting] = useState(false);
 
@@ -289,7 +303,7 @@ function ImportPicker() {
                 ))}
             </ul>
 
-            {!musicFolder && <p className="page__error">Choose a music folder above before importing.</p>}
+            {!hasLibrary && <p className="page__error">Choose a music folder above before importing.</p>}
 
             <div className="spotify-import__footer">
                 {fetching && (
@@ -300,7 +314,7 @@ function ImportPicker() {
                 )}
                 <button
                     className="button button--primary"
-                    disabled={selected.size === 0 || busy || !musicFolder}
+                    disabled={selected.size === 0 || busy || !hasLibrary}
                     onClick={() => void runImport()}
                 >
                     {busy ? "Importing…" : selected.size > 0 ? `Import ${selected.size} selected` : "Import selected"}

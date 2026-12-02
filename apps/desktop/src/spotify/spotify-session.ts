@@ -34,6 +34,15 @@ export const useSpotifySession = create<SpotifySessionState>(() => ({
 const set = useSpotifySession.setState;
 const get = useSpotifySession.getState;
 
+/**
+ * Forgets what's shown and checks again: in server mode the Spotify login
+ * is the server's, otherwise this device's.
+ */
+export function resetSpotifySession(): void {
+    set({ phase: "unknown", user: null, library: null, loadingLibrary: false, error: null });
+    void refreshSpotifyStatus(false);
+}
+
 export function setClientId(clientId: string): void {
     set({ clientId });
     mergeSettings({ spotifyClientId: clientId.trim() || null });

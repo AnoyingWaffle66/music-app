@@ -5,6 +5,7 @@
 
 mod deezer;
 mod download;
+pub mod library_match;
 mod musicbrainz;
 mod redownload;
 mod text;
@@ -22,6 +23,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 
 pub use download::{render_destination, DownloadState, DownloadUpdate, DEFAULT_NAMING_TEMPLATE};
+pub use musicbrainz::core_title;
 pub use track::OnlineTrack;
 pub use tools::ToolsStatus;
 

@@ -19,7 +19,7 @@ pub struct SpotifyUser {
     pub display_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyPlaylist {
     pub id: String,
@@ -32,7 +32,7 @@ pub struct SpotifyPlaylist {
     pub importable: bool,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyTrack {
     pub spotify_id: String,

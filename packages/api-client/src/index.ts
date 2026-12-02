@@ -4,7 +4,19 @@
  * Responses are validated, so pointing a device at something that isn't a
  * music server fails with a clear error instead of odd behaviour later.
  */
-import type { DownloaderStatus, LikedTrack, OnlineError, OnlineTrack, Playlist, Track } from "@music/shared-types";
+import type {
+    DownloaderStatus,
+    LikedTrack,
+    OnlineError,
+    OnlineTrack,
+    Playlist,
+    SpotifyError,
+    SpotifyLibrary,
+    SpotifyPlaylist,
+    SpotifyStatus,
+    SpotifyUser,
+    Track,
+} from "@music/shared-types";
 import { z } from "zod";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -159,8 +171,28 @@ const errorBodySchema = z.object({
         field: z.string().optional(),
         /** For kind "online": the search/download error, as the apps' own. */
         online: z.object({ kind: z.string(), message: z.string().optional() }).optional(),
+        /** For kind "spotify": the Spotify error, as the apps' own. */
+        spotify: z.object({ kind: z.string(), message: z.string().optional() }).optional(),
     }),
 });
+
+/** Reading Spotify for an import can take minutes for big libraries. */
+const SPOTIFY_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** A Spotify login handed from a device to the server. */
+export interface SpotifyGrant {
+    clientId: string;
+    refreshToken: string;
+    accessToken?: string | null;
+    expiresIn?: number | null;
+}
+
+/** The server's Spotify import queue (items as the desktop's import store has them). */
+const importStateSchema = z.object({
+    items: z.array(z.looseObject({ spotify: z.looseObject({ spotifyId: z.string() }), status: z.string() })),
+    fetching: z.string().nullable(),
+});
+export type ServerImportState = { items: unknown[]; fetching: string | null };
 
 // ---------- Errors ----------
 
@@ -176,6 +208,8 @@ export type ApiErrorKind =
     | "invalid"
     /** Search, matching or downloading failed; see `ApiError.online`. */
     | "online"
+    /** Talking to Spotify failed; see `ApiError.spotify`. */
+    | "spotify"
     | "internal";
 
 export class ApiError extends Error {
@@ -185,14 +219,24 @@ export class ApiError extends Error {
     readonly status: number | undefined;
     /** For kind "online": the error as the apps' search/download code knows it. */
     readonly online: OnlineError | undefined;
+    /** For kind "spotify": the error as the apps' Spotify code knows it. */
+    readonly spotify: SpotifyError | undefined;
 
-    constructor(kind: ApiErrorKind, message: string, field?: string, status?: number, online?: OnlineError) {
+    constructor(
+        kind: ApiErrorKind,
+        message: string,
+        field?: string,
+        status?: number,
+        online?: OnlineError,
+        spotify?: SpotifyError
+    ) {
         super(message);
         this.name = "ApiError";
         this.kind = kind;
         this.field = field;
         this.status = status;
         this.online = online;
+        this.spotify = spotify;
     }
 }
 
@@ -203,6 +247,7 @@ const KNOWN_KINDS = new Set<string>([
     "notFound",
     "invalid",
     "online",
+    "spotify",
     "internal",
 ]);
 
@@ -290,7 +335,8 @@ export class ApiClient {
         method: string,
         path: string,
         schema: z.ZodType<T> | null,
-        body?: unknown
+        body?: unknown,
+        timeoutMs: number = this.timeoutMs
     ): Promise<T> {
         const headers: Record<string, string> = {};
         if (this.token) headers.Authorization = `Bearer ${this.token}`;
@@ -303,7 +349,7 @@ export class ApiClient {
                 method,
                 headers,
                 body: body === undefined ? undefined : JSON.stringify(body),
-                signal: AbortSignal.timeout(this.timeoutMs),
+                signal: AbortSignal.timeout(timeoutMs),
             });
         } catch (error) {
             const timedOut = error instanceof DOMException && error.name === "TimeoutError";
@@ -330,13 +376,14 @@ export class ApiClient {
             const parsed = errorBodySchema.safeParse(json);
 
             if (parsed.success) {
-                const { kind, message, field, online } = parsed.data.error;
+                const { kind, message, field, online, spotify } = parsed.data.error;
                 throw new ApiError(
                     KNOWN_KINDS.has(kind) ? (kind as ApiErrorKind) : "internal",
                     message,
                     field,
                     response.status,
-                    online ? ({ message, ...online } as OnlineError) : undefined
+                    online ? ({ message, ...online } as OnlineError) : undefined,
+                    spotify ? ({ message, ...spotify } as SpotifyError) : undefined
                 );
             }
 
@@ -594,6 +641,66 @@ export class ApiClient {
             if (error instanceof ApiError && error.status === 404) return false;
             throw error;
         }
+    }
+
+    // ---------- Spotify (the server's connection and imports) ----------
+
+    spotifyStatus(): Promise<SpotifyStatus> {
+        return this.request("GET", "/api/spotify", z.looseObject({ connected: z.boolean() }).transform(s => s as unknown as SpotifyStatus));
+    }
+
+    /** Hands a Spotify login made on this device to the server. */
+    connectSpotify(grant: SpotifyGrant): Promise<SpotifyUser> {
+        return this.request("POST", "/api/spotify/session", z.looseObject({ id: z.string() }).transform(u => u as unknown as SpotifyUser), grant);
+    }
+
+    disconnectSpotify(): Promise<void> {
+        return this.request("DELETE", "/api/spotify/session", null);
+    }
+
+    spotifyLibrary(): Promise<SpotifyLibrary> {
+        return this.request(
+            "GET",
+            "/api/spotify/library",
+            z.looseObject({ likedCount: z.number() }).transform(l => l as unknown as SpotifyLibrary),
+            undefined,
+            SPOTIFY_TIMEOUT_MS
+        );
+    }
+
+    importState(): Promise<ServerImportState> {
+        return this.request("GET", "/api/spotify/import", importStateSchema);
+    }
+
+    /** Reads the selection from Spotify on the server and queues what's missing. */
+    startImport(selection: { liked: boolean; playlists: SpotifyPlaylist[] }): Promise<{ inLibrary: number; queued: number }> {
+        return this.request(
+            "POST",
+            "/api/spotify/import",
+            z.object({ inLibrary: z.number(), queued: z.number() }),
+            selection,
+            SPOTIFY_TIMEOUT_MS
+        );
+    }
+
+    retryImportItem(spotifyId: string): Promise<void> {
+        return this.request("POST", `/api/spotify/import/items/${encodeURIComponent(spotifyId)}/retry`, null);
+    }
+
+    chooseImportMatch(spotifyId: string, online: OnlineTrack): Promise<void> {
+        return this.request("POST", `/api/spotify/import/items/${encodeURIComponent(spotifyId)}/choice`, null, online);
+    }
+
+    skipImportItem(spotifyId: string): Promise<void> {
+        return this.request("DELETE", `/api/spotify/import/items/${encodeURIComponent(spotifyId)}`, null);
+    }
+
+    clearFinishedImports(): Promise<void> {
+        return this.request("POST", "/api/spotify/import/clear-finished", null);
+    }
+
+    cancelAllImports(): Promise<void> {
+        return this.request("POST", "/api/spotify/import/cancel-all", null);
     }
 
     /** The WebSocket address for live events (see apps/server/src/events.rs). */

@@ -46,6 +46,11 @@ async function reloadCollections(): Promise<void> {
     await refreshCollectionsQuietly();
 }
 
+async function reloadImports(): Promise<void> {
+    const { loadImportsFor } = await import("../spotify/import-store");
+    await loadImportsFor("server");
+}
+
 async function reloadDeletedSongs(): Promise<void> {
     const { refreshDeletedSongs } = await import("../stores/deleted-songs-store");
     await refreshDeletedSongs();
@@ -56,6 +61,7 @@ function catchUp(): void {
     reloadLibrarySoon();
     void reloadCollections();
     void reloadDeletedSongs();
+    void reloadImports();
 }
 
 async function handle(event: ServerEvent): Promise<void> {
@@ -107,6 +113,12 @@ async function handle(event: ServerEvent): Promise<void> {
         case "deletedSongs":
             await reloadDeletedSongs();
             return;
+
+        case "spotifyImport": {
+            const { applyServerImportEvent } = await import("../spotify/import-store");
+            applyServerImportEvent(event.payload as Parameters<typeof applyServerImportEvent>[0]);
+            return;
+        }
 
         case "resync":
             catchUp();

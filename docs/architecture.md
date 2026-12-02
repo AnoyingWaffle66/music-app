@@ -402,6 +402,15 @@ Paired devices get live updates over a WebSocket at `/api/events`. A device auth
 
 The desktop applies these through the same code paths as its own local events (`src/server/server-events.ts`), and catches up on everything after each reconnect.
 
+In server mode the server also runs Spotify imports (`apps/server/src/spotify_import.rs`), so they finish with every device closed:
+
+- **Login:** a device logs in with Spotify, since that needs a browser, and hands the refresh token to the server (`POST /api/spotify/session`). The server then holds the only copy, because Spotify may change the token on refresh.
+- **Placing songs:** songs already in the library go straight into their playlists (at their Spotify position) and likes (with Spotify's date).
+- **Missing songs:** these are queued, matched online one at a time, downloaded, and placed when each download finishes.
+- **Storage:** the queue, playlist links and positions are kept in the database, and imports carry on after a restart.
+
+The desktop's import store mirrors the server's queue through `spotifyImport` events. Download events carry what's being downloaded, so every device shows downloads started elsewhere.
+
 ```mermaid
 flowchart TD
     User["User Selects a Track"]

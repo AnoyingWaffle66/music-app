@@ -136,6 +136,11 @@ fn playlist_in(tx: &rusqlite::Connection, id: &str) -> ApiResult<Playlist> {
     })
 }
 
+/// One playlist.
+pub fn playlist(db: &Db, id: &str) -> ApiResult<Playlist> {
+    db.transaction(|tx| playlist_in(tx, id))
+}
+
 /// Every playlist, oldest first (the order the apps create them in).
 pub fn playlists(db: &Db) -> ApiResult<Vec<Playlist>> {
     db.transaction(|tx| {

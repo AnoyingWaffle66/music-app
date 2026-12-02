@@ -15,6 +15,7 @@ mod library;
 mod online;
 mod routes;
 mod settings;
+mod spotify_import;
 mod trash;
 
 use std::{
@@ -35,6 +36,8 @@ pub struct AppState {
     pub db: Db,
     pub library: Arc<Library>,
     pub online: Arc<OnlineService>,
+    pub spotify: music_core::spotify::SpotifyClient,
+    pub importer: spotify_import::Importer,
     pub events: Events,
     /// The latest progress of recent download jobs, for devices that
     /// connect midway: job id → (update, when).
@@ -97,11 +100,15 @@ impl AppState {
             }
         });
 
+        let spotify = music_core::spotify::SpotifyClient::new(config.data_dir.join("spotify.json"))?;
+
         Ok(Self {
             config,
             db,
             library,
             online: Arc::new(online),
+            spotify,
+            importer: spotify_import::Importer::default(),
             events,
             downloads: Mutex::new(std::collections::HashMap::new()),
             server_id,
@@ -239,6 +246,8 @@ async fn serve(state: AppState) -> Result<(), String> {
     }
     state.apply_library_settings(&settings);
     trash::spawn_purger(state.clone());
+    // Imports interrupted by a restart carry on.
+    spotify_import::resume(&state);
 
     let paired = state.db.device_count().map_err(|error| format!("{:?}", error))?;
 

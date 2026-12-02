@@ -38,8 +38,9 @@ fn library_root(state: &AppState) -> ApiResult<PathBuf> {
 }
 
 /// A download update as devices get it: a finished song is added to the
-/// library first, and listed with its path inside the library.
-fn publish_download(state: &AppState, mut update: DownloadUpdate) {
+/// library first, and listed with its path inside the library. `online` is
+/// what's being downloaded, so devices that didn't start it can show it.
+fn publish_download(state: &AppState, mut update: DownloadUpdate, online: &OnlineTrack) {
     if let DownloadState::Done { track } = &mut update.state {
         match state.library.add_file(Path::new(&track.uri)) {
             Some(listed) => *track = listed,
@@ -51,7 +52,10 @@ fn publish_download(state: &AppState, mut update: DownloadUpdate) {
         }
     }
 
-    let value = serde_json::to_value(&update).unwrap_or_default();
+    crate::spotify_import::on_download(state, &update);
+
+    let mut value = serde_json::to_value(&update).unwrap_or_default();
+    value["onlineTrack"] = serde_json::to_value(online).unwrap_or_default();
 
     {
         let mut jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -76,10 +80,11 @@ fn is_finished(job: &Value) -> bool {
 pub fn start_download(state: &Arc<AppState>, track: OnlineTrack, source_url: Option<String>) -> ApiResult<String> {
     let root = library_root(state)?;
     let events_state = Arc::clone(state);
+    let online = track.clone();
 
     Ok(state
         .online
-        .start_download(track, root, source_url, move |update| publish_download(&events_state, update))?)
+        .start_download(track, root, source_url, move |update| publish_download(&events_state, update, &online))?)
 }
 
 /// The latest state of recent download jobs.

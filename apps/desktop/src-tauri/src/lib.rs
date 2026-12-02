@@ -159,6 +159,7 @@ pub fn run() {
             online::cancel_redownload,
             spotify::spotify_status,
             spotify::spotify_connect,
+            spotify::spotify_authorize,
             spotify::spotify_cancel_connect,
             spotify::spotify_disconnect,
             spotify::spotify_library,

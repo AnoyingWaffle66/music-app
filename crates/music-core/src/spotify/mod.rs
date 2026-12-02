@@ -58,6 +58,19 @@ struct Session {
     user: Option<SpotifyUser>,
 }
 
+/// A Spotify login, as handed from the device that made it to the server.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotifyGrant {
+    pub client_id: String,
+    pub refresh_token: String,
+    #[serde(default)]
+    pub access_token: Option<String>,
+    /// Seconds the access token stays valid.
+    #[serde(default)]
+    pub expires_in: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpotifyStatus {
@@ -66,7 +79,7 @@ pub struct SpotifyStatus {
     user: Option<SpotifyUser>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum TrackSource {
     Liked,
@@ -274,13 +287,15 @@ impl SpotifyClient {
         })
     }
 
-    /// Opens the Spotify login in the browser with `open_url` and waits (up
-    /// to 5 minutes) for the user to approve. Returns the connected account.
-    pub async fn connect(
+    /// Opens the Spotify login in the browser with `open_url`, waits (up to
+    /// 5 minutes) for the user to approve, and returns the tokens without
+    /// keeping them. For handing a login to another client (the server);
+    /// [`Self::connect`] logs this client in.
+    pub async fn authorize(
         &self,
         client_id: String,
         open_url: impl FnOnce(&str) -> Result<(), String>,
-    ) -> Result<SpotifyUser, SpotifyError> {
+    ) -> Result<SpotifyGrant, SpotifyError> {
         let client_id = client_id.trim().to_string();
 
         if !is_valid_client_id(&client_id) {
@@ -295,37 +310,77 @@ impl SpotifyClient {
             let _ = previous.send(());
         }
 
-        let listener = auth::bind_callback().await?;
-        let pkce = auth::pkce();
-        let login_state = uuid::Uuid::new_v4().simple().to_string();
-        let url = auth::authorize_url(&client_id, &pkce.challenge, &login_state);
+        let result: Result<SpotifyGrant, SpotifyError> = async {
+            let listener = auth::bind_callback().await?;
+            let pkce = auth::pkce();
+            let login_state = uuid::Uuid::new_v4().simple().to_string();
+            let url = auth::authorize_url(&client_id, &pkce.challenge, &login_state);
 
-        open_url(&url)
-            .map_err(|error| SpotifyError::Auth(format!("Couldn't open the browser: {}", error)))?;
+            open_url(&url).map_err(|error| SpotifyError::Auth(format!("Couldn't open the browser: {}", error)))?;
 
-        let code = auth::wait_for_code(listener, &login_state, cancel_rx).await?;
+            let code = auth::wait_for_code(listener, &login_state, cancel_rx).await?;
 
-        let token = auth::request_token(
-            &self.http,
-            &[
-                ("grant_type", "authorization_code"),
-                ("code", code.as_str()),
-                ("redirect_uri", auth::REDIRECT_URI),
-                ("client_id", client_id.as_str()),
-                ("code_verifier", pkce.verifier.as_str()),
-            ],
-        )
-        .await?;
+            let token = auth::request_token(
+                &self.http,
+                &[
+                    ("grant_type", "authorization_code"),
+                    ("code", code.as_str()),
+                    ("redirect_uri", auth::REDIRECT_URI),
+                    ("client_id", client_id.as_str()),
+                    ("code_verifier", pkce.verifier.as_str()),
+                ],
+            )
+            .await?;
 
-        let refresh_token = token
-            .refresh_token
-            .ok_or_else(|| SpotifyError::Auth("Spotify didn't return a refresh token.".into()))?;
+            let refresh_token = token
+                .refresh_token
+                .ok_or_else(|| SpotifyError::Auth("Spotify didn't return a refresh token.".into()))?;
+
+            Ok(SpotifyGrant {
+                client_id: client_id.clone(),
+                refresh_token,
+                access_token: Some(token.access_token),
+                expires_in: Some(token.expires_in),
+            })
+        }
+        .await;
+
+        self.pending_login.lock().unwrap().take();
+        result
+    }
+
+    /// Logs this client in through the browser (see [`Self::authorize`])
+    /// and keeps the session. Returns the connected account.
+    pub async fn connect(
+        &self,
+        client_id: String,
+        open_url: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<SpotifyUser, SpotifyError> {
+        let grant = self.authorize(client_id, open_url).await?;
+        self.adopt(grant).await
+    }
+
+    /// Takes over a login made elsewhere (by a device, for the server) and
+    /// keeps it. Without an access token, one is fetched with the refresh
+    /// token. Returns the connected account.
+    pub async fn adopt(&self, grant: SpotifyGrant) -> Result<SpotifyUser, SpotifyError> {
+        let client_id = grant.client_id.trim().to_string();
+
+        if !is_valid_client_id(&client_id) {
+            return Err(SpotifyError::Auth("Invalid Spotify Client ID.".into()));
+        }
+
+        let (access_token, expires_at) = match (grant.access_token, grant.expires_in) {
+            (Some(token), Some(expires_in)) => (token, now_secs() + expires_in),
+            // Expired at once: the first request refreshes it.
+            _ => (String::new(), 0),
+        };
 
         *self.session.lock().await = Some(Session {
             client_id,
-            access_token: token.access_token,
-            refresh_token,
-            expires_at: now_secs() + token.expires_in,
+            access_token,
+            refresh_token: grant.refresh_token,
+            expires_at,
             user: None,
         });
 
@@ -333,7 +388,12 @@ impl SpotifyClient {
             Ok(me) => me,
             Err(error) => {
                 *self.session.lock().await = None;
-                return Err(error);
+                return Err(match error {
+                    SpotifyError::Auth(_) => SpotifyError::Auth(
+                        "Spotify didn't accept this login. Connect again; if it keeps failing, check the Client ID.".into(),
+                    ),
+                    other => other,
+                });
             }
         };
 
@@ -347,7 +407,6 @@ impl SpotifyClient {
         };
 
         self.save(Some(&snapshot))?;
-        self.pending_login.lock().unwrap().take();
 
         Ok(user)
     }

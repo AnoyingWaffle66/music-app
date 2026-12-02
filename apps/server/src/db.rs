@@ -67,6 +67,30 @@ const MIGRATIONS: &[&str] = &["
         -- The file in the trash; NULL once purged.
         trash_path    TEXT
     );
+", "
+    -- Spotify imports run by the server.
+    CREATE TABLE spotify_import_items (
+        spotify_id    TEXT PRIMARY KEY,
+        -- The whole item as the apps see it, as JSON.
+        item          TEXT NOT NULL,
+        status        TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    );
+
+    -- Spotify playlist → the playlist it was imported into, so a re-import
+    -- updates it instead of making another.
+    CREATE TABLE spotify_playlist_links (
+        spotify_playlist_id TEXT PRIMARY KEY,
+        playlist_id         TEXT NOT NULL
+    );
+
+    -- Where songs sit in their Spotify playlist, to place late arrivals.
+    CREATE TABLE spotify_positions (
+        playlist_id TEXT NOT NULL,
+        track_id    TEXT NOT NULL,
+        position    INTEGER NOT NULL,
+        PRIMARY KEY (playlist_id, track_id)
+    );
 "];
 
 /// How long `last_seen_at` may lag, so every request doesn't write.

@@ -123,7 +123,23 @@ export function onDownloadDone(listener: DoneListener): () => void {
  * A `download` event from the server: the same update as this app's own,
  * with a finished song listed by its path in the server's library.
  */
-export function applyServerDownloadUpdate(update: DownloadUpdate): void {
+export function applyServerDownloadUpdate(update: DownloadUpdate & { onlineTrack?: OnlineTrack }): void {
+    // Started elsewhere (another device, or the server's Spotify import):
+    // show it too, from what the server says is being downloaded.
+    const known = useDownloadStore.getState().jobs[update.recordingId];
+
+    if (!known && update.onlineTrack && update.state !== "done" && update.state !== "cancelled") {
+        const track = update.onlineTrack;
+        useDownloadStore.setState(state => ({
+            jobs: withJob(state.jobs, update.recordingId, {
+                ...idleFields,
+                track,
+                jobId: update.jobId,
+                state: "queued",
+            }),
+        }));
+    }
+
     if (update.state === "done") {
         applyUpdate({ ...update, track: { ...update.track, uri: serverTrackUri(update.track.id, update.track.uri) } });
     } else {

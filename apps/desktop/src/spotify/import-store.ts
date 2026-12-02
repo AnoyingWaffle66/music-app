@@ -11,7 +11,7 @@ import {
     movePlaylistEntry,
     useCollectionsStore,
 } from "../stores/collections-store";
-import { onlineMatch, spotifyTracks } from "./spotify-api";
+import { onlineMatch, spotifyOnServer, spotifyTracks } from "./spotify-api";
 
 /**
  * Spotify imports: which songs still need to be found and downloaded, and
@@ -57,6 +57,12 @@ interface ImportState {
     positions: Record<string, Record<string, number>>;
     /** Set while playlists are being read from Spotify. */
     fetching: string | null;
+    /**
+     * Whose import queue this is: this device's (it runs the import), or
+     * the server's (server mode: the server runs it; this is a mirror kept
+     * current by events, and nothing is saved here).
+     */
+    source: "local" | "server";
 }
 
 const STORAGE_KEY = "music-player-spotify-import";
@@ -101,12 +107,81 @@ function restore(): Pick<ImportState, "items" | "playlistLinks" | "positions"> {
 export const useImportStore = create<ImportState>(() => ({
     ...restore(),
     fetching: null,
+    source: "local",
 }));
 
 const set = useImportStore.setState;
 const get = useImportStore.getState;
 
+/* ---------- The server's import queue (server mode) ---------- */
+
+async function server() {
+    // Lazy: the server session imports stores that import this module.
+    const { serverClient } = await import("../server/server-session");
+    return serverClient();
+}
+
+function byId(items: ImportItem[]): Record<string, ImportItem> {
+    return Object.fromEntries(items.map(item => [item.spotify.spotifyId, item]));
+}
+
+/** Shows the server's queue (server mode) or this device's own. */
+export async function loadImportsFor(source: "local" | "server"): Promise<void> {
+    if (source === "local") {
+        set({ ...restore(), fetching: null, source });
+        return;
+    }
+
+    if (get().source !== "server") set({ items: {}, fetching: null, source });
+
+    try {
+        const state = await (await server()).importState();
+        if (get().source === "server") {
+            set({ items: byId(state.items as ImportItem[]), fetching: state.fetching });
+        }
+    } catch (error) {
+        console.error(`Couldn't load the server's Spotify imports: ${error}`);
+    }
+}
+
+/** A `spotifyImport` event: an item changed or went, or Spotify is being read. */
+export function applyServerImportEvent(payload: {
+    item?: ImportItem;
+    removed?: string[];
+    fetching?: string | null;
+}): void {
+    if (get().source !== "server") return;
+
+    if (payload.item) {
+        const item = payload.item;
+        set(state => ({ items: { ...state.items, [item.spotify.spotifyId]: item } }));
+    }
+
+    if (payload.removed) {
+        const removed = new Set(payload.removed);
+        set(state => ({
+            items: Object.fromEntries(Object.entries(state.items).filter(([id]) => !removed.has(id))),
+        }));
+    }
+
+    if ("fetching" in payload) set({ fetching: payload.fetching ?? null });
+}
+
+/** Runs a queue action on the server, reporting failures in the console. */
+function onServer(action: (client: Awaited<ReturnType<typeof server>>) => Promise<unknown>): void {
+    void server()
+        .then(action)
+        .catch(error => console.error(`Spotify import action failed: ${error}`));
+}
+
+useLibraryStore.subscribe((state, previous) => {
+    if (state.source !== previous.source) void loadImportsFor(state.source);
+});
+
 useImportStore.subscribe((state, previous) => {
+    // The server's queue lives on the server.
+    if (state.source === "server" || previous.source === "server") return;
+
     if (
         state.items === previous.items &&
         state.playlistLinks === previous.playlistLinks &&
@@ -285,6 +360,16 @@ function queue(track: SpotifyTrack, target: ImportTarget, added: Record<string, 
  * in the library, and queues the rest for matching and download.
  */
 export async function importFromSpotify(selection: ImportSelection): Promise<ImportSummary> {
+    if (spotifyOnServer()) {
+        const { describeServerError } = await import("../server/server-session");
+
+        try {
+            return await (await server()).startImport({ liked: selection.liked, playlists: selection.playlists });
+        } catch (error) {
+            throw new Error(describeServerError(error));
+        }
+    }
+
     const library = useLibraryStore.getState().tracks;
     const added: Record<string, ImportItem> = {};
     let inLibrary = 0;
@@ -357,7 +442,8 @@ async function processQueue(): Promise<void> {
 
     try {
         for (;;) {
-            if (generation !== myGeneration) return;
+            // Switched to server mode: those items are the server's to run.
+            if (generation !== myGeneration || get().source === "server") return;
 
             const item = Object.values(get().items).find(i => i.status === "pending");
             if (!item) return;
@@ -408,6 +494,9 @@ async function processItem(item: ImportItem): Promise<void> {
 }
 
 onDownloadDone((recordingId, track) => {
+    // The server places its own imports.
+    if (get().source === "server") return;
+
     for (const item of Object.values(get().items)) {
         if (item.online?.recordingId !== recordingId || item.status === "done") continue;
 
@@ -418,7 +507,7 @@ onDownloadDone((recordingId, track) => {
 
 // A job that disappears without finishing was dismissed by the user.
 useDownloadStore.subscribe((state, previous) => {
-    if (state.jobs === previous.jobs) return;
+    if (state.jobs === previous.jobs || get().source === "server") return;
 
     for (const item of Object.values(get().items)) {
         const recordingId = item.online?.recordingId;
@@ -433,17 +522,23 @@ useDownloadStore.subscribe((state, previous) => {
 
 /** Tries again: re-downloads the same match, or re-matches if there's none. */
 export function retryImportItem(spotifyId: string): void {
+    if (get().source === "server") return onServer(client => client.retryImportItem(spotifyId));
+
     updateItem(spotifyId, { status: "pending", error: null });
     void processQueue();
 }
 
 /** Uses `online` (picked by the user) instead of the automatic match. */
 export function chooseImportMatch(spotifyId: string, online: OnlineTrack): void {
+    if (get().source === "server") return onServer(client => client.chooseImportMatch(spotifyId, online));
+
     updateItem(spotifyId, { status: "pending", online, error: null });
     void processQueue();
 }
 
 export function skipImportItem(spotifyId: string): void {
+    if (get().source === "server") onServer(client => client.skipImportItem(spotifyId));
+
     set(state => {
         const items = { ...state.items };
         delete items[spotifyId];
@@ -452,6 +547,8 @@ export function skipImportItem(spotifyId: string): void {
 }
 
 export function clearFinishedImports(): void {
+    if (get().source === "server") onServer(client => client.clearFinishedImports());
+
     set(state => ({
         items: Object.fromEntries(Object.entries(state.items).filter(([, item]) => item.status !== "done")),
     }));
@@ -459,6 +556,8 @@ export function clearFinishedImports(): void {
 
 /** Drops every unfinished import item. Running downloads are cancelled by the caller. */
 export function cancelAllImports(): void {
+    if (get().source === "server") onServer(client => client.cancelAllImports());
+
     generation++;
     set(state => ({
         items: Object.fromEntries(Object.entries(state.items).filter(([, item]) => item.status === "done")),
@@ -468,6 +567,8 @@ export function cancelAllImports(): void {
 /** Continues an import interrupted by closing the app, once the library is loaded. */
 export function resumeSpotifyImport(): () => void {
     const start = () => {
+        // The server resumes its own imports.
+        if (get().source === "server") return;
         if (Object.values(get().items).some(i => i.status === "pending")) void processQueue();
     };
 

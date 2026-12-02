@@ -382,7 +382,7 @@ fn sanitize_isrc(isrc: &str) -> String {
 /// 2011", "Song (feat. X)". Drops those so the title search can match.
 /// Variant suffixes ("- Live", "(Remix)") are kept: they're a different
 /// recording.
-pub(crate) fn core_title(title: &str) -> String {
+pub fn core_title(title: &str) -> String {
     let mut core = title.to_string();
 
     if let Some((head, tail)) = core.split_once(" - ") {

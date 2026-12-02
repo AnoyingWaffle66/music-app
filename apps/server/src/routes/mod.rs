@@ -9,6 +9,7 @@ mod library;
 mod online;
 mod pairing;
 mod settings;
+mod spotify;
 
 use std::sync::Arc;
 
@@ -67,6 +68,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/deleted-songs/{id}", delete(collections::forget))
         .route("/api/deleted-songs/{id}/restore", post(collections::restore))
         .route("/api/events", get(crate::events::connect))
+        .route("/api/spotify", get(spotify::status))
+        .route("/api/spotify/session", post(spotify::connect).delete(spotify::disconnect))
+        .route("/api/spotify/library", get(spotify::library))
+        .route("/api/spotify/import", get(spotify::import_state).post(spotify::start))
+        .route("/api/spotify/import/items/{id}", delete(spotify::skip))
+        .route("/api/spotify/import/items/{id}/retry", post(spotify::retry))
+        .route("/api/spotify/import/items/{id}/choice", post(spotify::choose))
+        .route("/api/spotify/import/clear-finished", post(spotify::clear_finished))
+        .route("/api/spotify/import/cancel-all", post(spotify::cancel_all))
         .route("/api/online/search", get(online::search))
         .route("/api/online/match", post(online::find_match))
         .route("/api/online/preview", get(online::preview))

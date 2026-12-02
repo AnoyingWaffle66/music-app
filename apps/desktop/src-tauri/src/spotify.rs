@@ -2,7 +2,7 @@
 //! `music_core::spotify::SpotifyClient`.
 
 use music_core::spotify::{
-    SpotifyClient, SpotifyError, SpotifyLibrary, SpotifyStatus, SpotifyTrack, SpotifyUser, TrackSource,
+    SpotifyClient, SpotifyError, SpotifyGrant, SpotifyLibrary, SpotifyStatus, SpotifyTrack, SpotifyUser, TrackSource,
 };
 use tauri::{AppHandle, Manager, State};
 
@@ -31,6 +31,21 @@ pub async fn spotify_connect(
 ) -> Result<SpotifyUser, SpotifyError> {
     spotify
         .connect(client_id, |url| {
+            tauri_plugin_opener::open_url(url, None::<&str>).map_err(|error| error.to_string())
+        })
+        .await
+}
+
+/// Logs in like `spotify_connect` but keeps nothing here: the tokens are
+/// handed to the paired server, which runs imports (server mode). Only one
+/// client may hold a Spotify login, since its refresh token can change.
+#[tauri::command]
+pub async fn spotify_authorize(
+    client_id: String,
+    spotify: State<'_, SpotifyClient>,
+) -> Result<SpotifyGrant, SpotifyError> {
+    spotify
+        .authorize(client_id, |url| {
             tauri_plugin_opener::open_url(url, None::<&str>).map_err(|error| error.to_string())
         })
         .await
