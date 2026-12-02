@@ -1,0 +1,5 @@
+# Used by `pnpm dev:server`. For a real install, copy server.example.toml to
+# server.toml instead.
+listen = "0.0.0.0:4600"
+data_dir = "dev-data"
+name = "Dev server"

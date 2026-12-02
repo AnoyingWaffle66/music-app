@@ -153,6 +153,33 @@ function isIdleVisualizerSettings(value: unknown): value is IdleVisualizerSettin
     );
 }
 
+/**
+ * The self-hosted server this device is paired with. The device token
+ * isn't here: it's in the OS credential store, keyed by `serverId`.
+ */
+export interface ServerConnection {
+    /** Base URL, as normalized by `normalizeServerUrl`. */
+    url: string;
+    serverId: string;
+    /** The server's name when it was last reached. */
+    serverName: string;
+    /** This device's id on the server. */
+    deviceId: string;
+}
+
+function isServerConnection(value: unknown): value is ServerConnection {
+    if (value === null || typeof value !== 'object') return false;
+
+    const v = value as Record<string, unknown>;
+
+    return (
+        typeof v.url === 'string' &&
+        typeof v.serverId === 'string' &&
+        typeof v.serverName === 'string' &&
+        typeof v.deviceId === 'string'
+    );
+}
+
 const QUEUE_STORAGE_KEY = 'music-player-queue';
 
 export interface UserSettings {
@@ -185,6 +212,8 @@ export interface UserSettings {
     visualizer: VisualizerSettings;
     // Whether the sidebar links to the Visualizer page.
     showVisualizerPage: boolean;
+    // The paired self-hosted server, or null when not paired.
+    server: ServerConnection | null;
 }
 
 export const IDLE_HIDE_MIN_SECONDS = 1;
@@ -207,6 +236,7 @@ const DEFAULTS: UserSettings = {
     idleVisualizer: DEFAULT_IDLE_VISUALIZER,
     visualizer: DEFAULT_VISUALIZER,
     showVisualizerPage: true,
+    server: null,
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -244,7 +274,8 @@ function isUserSettings(value: unknown): value is UserSettings {
         isIdleCardSettings(settings.idleCard) &&
         isIdleVisualizerSettings(settings.idleVisualizer) &&
         isVisualizerSettings(settings.visualizer) &&
-        typeof settings.showVisualizerPage === 'boolean'
+        typeof settings.showVisualizerPage === 'boolean' &&
+        (settings.server === null || isServerConnection(settings.server))
     );
 }
 
@@ -296,6 +327,7 @@ export function loadSettings(): UserSettings {
         idleCard: { ...settings.idleCard },
         idleVisualizer: { ...settings.idleVisualizer },
         visualizer: { ...settings.visualizer },
+        server: settings.server ? { ...settings.server } : null,
     };
 }
 

@@ -7,7 +7,7 @@
     "dev": "turbo run dev --parallel",
     "dev:desktop": "pnpm --filter @music/desktop tauri dev",
     "dev:mobile": "pnpm --filter @music/mobile start",
-    "dev:server": "pnpm --filter @music/server dev",
+    "dev:server": "cargo run -p music-server -- --config apps/server/server.dev.toml",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write ."

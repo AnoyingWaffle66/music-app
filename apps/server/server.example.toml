@@ -1,0 +1,26 @@
+# music-server configuration. Copy to server.toml next to where you run the
+# server (or pass --config PATH, or set MUSIC_SERVER_CONFIG).
+#
+# These are the settings the server needs before it starts, so they can't be
+# changed from the app. Everything else (library path, downloads, trash,
+# Spotify) is set from any paired device in Settings > Server.
+#
+# Each setting can also be given as an environment variable, which wins over
+# this file: MUSIC_SERVER_LISTEN, MUSIC_SERVER_DATA_DIR, MUSIC_SERVER_NAME,
+# MUSIC_SERVER_BEHIND_PROXY.
+
+# Address and port to listen on. 0.0.0.0 accepts connections from other
+# devices on your network; 127.0.0.1 only from this machine.
+listen = "0.0.0.0:4600"
+
+# Where the database and server files live. Relative paths are relative to
+# this file. Back this folder up to back up the server.
+data_dir = "data"
+
+# The name devices show for this server. Defaults to the computer's name.
+# name = "Living room PC"
+
+# The server speaks plain HTTP. To reach it from outside your network, put it
+# behind a reverse proxy that adds HTTPS (Caddy, nginx, Traefik…) and set
+# this to true.
+behind_proxy = false

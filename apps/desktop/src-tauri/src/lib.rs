@@ -2,6 +2,7 @@ mod audio;
 mod commands;
 mod media_controls;
 mod online;
+mod server_credentials;
 mod spotify;
 
 use std::sync::Arc;
@@ -154,6 +155,10 @@ pub fn run() {
             spotify::spotify_disconnect,
             spotify::spotify_library,
             spotify::spotify_tracks,
+            server_credentials::server_token_get,
+            server_credentials::server_token_set,
+            server_credentials::server_token_delete,
+            server_credentials::default_device_name,
             load_file,
             play_file,
             pause_file,

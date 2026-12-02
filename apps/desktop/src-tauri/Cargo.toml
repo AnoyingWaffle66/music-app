@@ -33,3 +33,12 @@ rodio = { version = "0.23", default-features = false, features = [
 music-core.workspace = true
 serde.workspace = true
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+# Server device tokens live in the OS credential store (Windows Credential
+# Manager, macOS Keychain, Secret Service on Linux), not in plain files.
+keyring = { version = "3", features = [
+    "windows-native",
+    "apple-native",
+    "async-secret-service",
+    "tokio",
+    "crypto-rust",
+] }

@@ -4,6 +4,7 @@ import { useLibraryStore } from "../../stores/library-store";
 import { setActiveSettingsSection, useSettingsNavStore } from "../../stores/ui-store";
 import { IdleModeSection } from "./IdleModeSection";
 import { SETTINGS_SECTIONS, settingsSectionDomId, type SettingsSectionId } from "./settings-sections";
+import { ServerSection } from "./ServerSection";
 import { SpotifySection } from "./SpotifySection";
 import { VisualizerSection } from "./VisualizerSection";
 import "../pages.css";
@@ -118,6 +119,8 @@ export function SettingsPage() {
                     </button>
                 </div>
             </section>
+
+            <ServerSection />
 
             <IdleModeSection />
 

@@ -1,1 +1,342 @@
-﻿export interface ApiClientOptions { baseUrl: string; }
+﻿/**
+ * Client for the self-hosted music server's HTTP API (apps/server).
+ *
+ * Responses are validated, so pointing a device at something that isn't a
+ * music server fails with a clear error instead of odd behaviour later.
+ */
+import { z } from "zod";
+
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+// ---------- Response shapes (mirror apps/server/src/routes) ----------
+
+export const serverHealthSchema = z.object({
+    service: z.literal("music-server"),
+    version: z.string(),
+    serverId: z.string(),
+    name: z.string(),
+});
+export type ServerHealth = z.infer<typeof serverHealthSchema>;
+
+export const pairResultSchema = z.object({
+    deviceId: z.string(),
+    token: z.string(),
+    serverId: z.string(),
+    serverName: z.string(),
+});
+export type PairResult = z.infer<typeof pairResultSchema>;
+
+export const deviceSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    /** Unix ms. */
+    createdAt: z.number(),
+    lastSeenAt: z.number(),
+    /** The device making the request. */
+    current: z.boolean(),
+});
+export type ServerDevice = z.infer<typeof deviceSchema>;
+
+export const pairingCodeSchema = z.object({
+    code: z.string(),
+    /** Unix ms. */
+    expiresAt: z.number(),
+});
+export type PairingCode = z.infer<typeof pairingCodeSchema>;
+
+export const serverInfoSchema = z.object({
+    serverId: z.string(),
+    name: z.string(),
+    version: z.string(),
+    startedAt: z.number(),
+    uptimeSeconds: z.number(),
+    libraryPath: z.string().nullable(),
+    freeSpaceBytes: z.number().nullable(),
+    trackCount: z.number().nullable(),
+    defaultTrashPath: z.string(),
+    /** From server.toml / environment; read-only. */
+    boot: z.object({
+        listen: z.string(),
+        dataDir: z.string(),
+        databasePath: z.string(),
+        configPath: z.string().nullable(),
+        behindProxy: z.boolean(),
+    }),
+});
+export type ServerInfo = z.infer<typeof serverInfoSchema>;
+
+export const serverSettingsSchema = z.object({
+    libraryPath: z.string().nullable(),
+    watchLibrary: z.boolean(),
+    namingTemplate: z.string(),
+    maxConcurrentDownloads: z.number(),
+    trashPath: z.string().nullable(),
+    trashRetentionDays: z.number(),
+    ytDlpAutoUpdate: z.boolean(),
+    spotifyClientId: z.string().nullable(),
+});
+export type ServerSettings = z.infer<typeof serverSettingsSchema>;
+export type ServerSettingsPatch = Partial<ServerSettings>;
+
+export const dirListingSchema = z.object({
+    path: z.string().nullable(),
+    parent: z.string().nullable(),
+    entries: z.array(z.object({ name: z.string(), path: z.string() })),
+});
+export type DirListing = z.infer<typeof dirListingSchema>;
+
+const errorBodySchema = z.object({
+    error: z.object({
+        kind: z.string(),
+        message: z.string(),
+        field: z.string().optional(),
+    }),
+});
+
+// ---------- Errors ----------
+
+export type ApiErrorKind =
+    /** Couldn't reach the server (offline, wrong address, timed out). */
+    | "network"
+    /** Something answered, but not a music server we understand. */
+    | "badResponse"
+    | "unauthorized"
+    | "invalidPairingCode"
+    | "rateLimited"
+    | "notFound"
+    | "invalid"
+    | "internal";
+
+export class ApiError extends Error {
+    readonly kind: ApiErrorKind;
+    /** The request field a validation error is about. */
+    readonly field: string | undefined;
+    readonly status: number | undefined;
+
+    constructor(kind: ApiErrorKind, message: string, field?: string, status?: number) {
+        super(message);
+        this.name = "ApiError";
+        this.kind = kind;
+        this.field = field;
+        this.status = status;
+    }
+}
+
+const KNOWN_KINDS = new Set<string>([
+    "unauthorized",
+    "invalidPairingCode",
+    "rateLimited",
+    "notFound",
+    "invalid",
+    "internal",
+]);
+
+// ---------- Addresses ----------
+
+/**
+ * Turns what someone typed ("192.168.1.10:4600", "music.example.com/")
+ * into a base URL ("http://192.168.1.10:4600"), or null if it can't be one.
+ */
+export function normalizeServerUrl(input: string): string | null {
+    const trimmed = input.trim();
+    if (!trimmed) return null;
+
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+
+    try {
+        const url = new URL(withScheme);
+        if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+        if (!url.hostname) return null;
+
+        // Keep a path prefix (a server behind a reverse proxy at /music).
+        const path = url.pathname.replace(/\/+$/, "");
+        return `${url.protocol}//${url.host}${path}`;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Whether `url` points at this machine or a private network, where plain
+ * HTTP is fine. Anything else should use HTTPS.
+ */
+export function isLocalNetworkUrl(url: string): boolean {
+    let host: string;
+
+    try {
+        host = new URL(url).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    } catch {
+        return false;
+    }
+
+    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".home.arpa")) {
+        return true;
+    }
+
+    const v4 = host.match(/^(\d+)\.(\d+)\.\d+\.\d+$/);
+    if (v4) {
+        const [a, b] = [Number(v4[1]), Number(v4[2])];
+        return (
+            a === 10 ||
+            a === 127 ||
+            (a === 192 && b === 168) ||
+            (a === 172 && b >= 16 && b <= 31) ||
+            (a === 169 && b === 254) ||
+            (a === 100 && b >= 64 && b <= 127) // Tailscale / CGNAT
+        );
+    }
+
+    // IPv6 loopback, unique-local (fc00::/7) and link-local (fe80::/10).
+    return host === "::1" || /^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host);
+}
+
+// ---------- Client ----------
+
+export interface ApiClientOptions {
+    /** As returned by {@link normalizeServerUrl}. */
+    baseUrl: string;
+    /** The device token from pairing; omit for public endpoints. */
+    token?: string | null;
+    timeoutMs?: number;
+}
+
+export class ApiClient {
+    private readonly baseUrl: string;
+    private readonly token: string | null;
+    private readonly timeoutMs: number;
+
+    constructor(options: ApiClientOptions) {
+        this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+        this.token = options.token ?? null;
+        this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    }
+
+    private async request<T>(
+        method: string,
+        path: string,
+        schema: z.ZodType<T> | null,
+        body?: unknown
+    ): Promise<T> {
+        const headers: Record<string, string> = {};
+        if (this.token) headers.Authorization = `Bearer ${this.token}`;
+        if (body !== undefined) headers["Content-Type"] = "application/json";
+
+        let response: Response;
+
+        try {
+            response = await fetch(`${this.baseUrl}${path}`, {
+                method,
+                headers,
+                body: body === undefined ? undefined : JSON.stringify(body),
+                signal: AbortSignal.timeout(this.timeoutMs),
+            });
+        } catch (error) {
+            const timedOut = error instanceof DOMException && error.name === "TimeoutError";
+            throw new ApiError(
+                "network",
+                timedOut
+                    ? "The server didn't answer in time."
+                    : "Couldn't reach the server. Check the address and that the server is running."
+            );
+        }
+
+        const text = await response.text();
+        let json: unknown = null;
+
+        if (text) {
+            try {
+                json = JSON.parse(text);
+            } catch {
+                throw new ApiError("badResponse", "That address answered, but it isn't a music server.", undefined, response.status);
+            }
+        }
+
+        if (!response.ok) {
+            const parsed = errorBodySchema.safeParse(json);
+
+            if (parsed.success) {
+                const { kind, message, field } = parsed.data.error;
+                throw new ApiError(
+                    KNOWN_KINDS.has(kind) ? (kind as ApiErrorKind) : "internal",
+                    message,
+                    field,
+                    response.status
+                );
+            }
+
+            throw new ApiError(
+                response.status === 404 ? "badResponse" : "internal",
+                response.status === 404
+                    ? "That address answered, but it isn't a music server."
+                    : `The server failed (HTTP ${response.status}).`,
+                undefined,
+                response.status
+            );
+        }
+
+        if (!schema) return undefined as T;
+
+        const parsed = schema.safeParse(json);
+
+        if (!parsed.success) {
+            throw new ApiError(
+                "badResponse",
+                "The server sent something this app doesn't understand. Are both up to date?",
+                undefined,
+                response.status
+            );
+        }
+
+        return parsed.data;
+    }
+
+    // ---------- Public ----------
+
+    health(): Promise<ServerHealth> {
+        return this.request("GET", "/api/health", serverHealthSchema);
+    }
+
+    /** Trades a pairing code for this device's token. */
+    pair(code: string, deviceName: string): Promise<PairResult> {
+        return this.request("POST", "/api/pair", pairResultSchema, { code, deviceName });
+    }
+
+    // ---------- Paired devices only ----------
+
+    info(): Promise<ServerInfo> {
+        return this.request("GET", "/api/info", serverInfoSchema);
+    }
+
+    devices(): Promise<ServerDevice[]> {
+        return this.request("GET", "/api/devices", z.array(deviceSchema));
+    }
+
+    renameCurrentDevice(name: string): Promise<ServerDevice> {
+        return this.request("PATCH", "/api/devices/current", deviceSchema, { name });
+    }
+
+    /** Revokes a device's access; removing the current device unpairs it. */
+    removeDevice(id: string): Promise<void> {
+        return this.request("DELETE", `/api/devices/${encodeURIComponent(id)}`, null);
+    }
+
+    /** A one-time code for pairing another device. */
+    createPairingCode(): Promise<PairingCode> {
+        return this.request("POST", "/api/pairing-codes", pairingCodeSchema);
+    }
+
+    settings(): Promise<ServerSettings> {
+        return this.request("GET", "/api/settings", serverSettingsSchema);
+    }
+
+    /** Changes the given settings; `null` clears a nullable one. */
+    updateSettings(patch: ServerSettingsPatch): Promise<ServerSettings> {
+        return this.request("PATCH", "/api/settings", serverSettingsSchema, patch);
+    }
+
+    /** Subfolders of `path` on the server; omit it for the roots (drives). */
+    listDirs(path?: string | null): Promise<DirListing> {
+        const query = path ? `?path=${encodeURIComponent(path)}` : "";
+        return this.request("GET", `/api/fs/dirs${query}`, dirListingSchema);
+    }
+}

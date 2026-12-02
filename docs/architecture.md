@@ -85,23 +85,24 @@ Mobile-specific audio, filesystem, notification, and background execution code b
 
 ### `apps/server/`
 
-**Technology:** Node.js, Fastify, TypeScript.
+**Technology:** Rust, axum, SQLite (rusqlite, compiled in).
 
-Contains the HTTP API and server-side application logic.
+The optional self-hosted server (`music-server`). It runs the same `crates/music-core` code as the desktop's local mode, behind an HTTP API under `/api`.
+
+There are no user accounts: the server itself is the account, and every device paired with it shares the same library, playlists and history. A device pairs by sending a one-time pairing code (printed by the server at startup or by `music-server pairing-code`, or made by an already paired device) and receives a device token, which it sends as `Authorization: Bearer`. The server stores only hashes of codes and tokens. Devices can be renamed and revoked.
 
 Responsibilities:
 
-- HTTP API endpoints.
-- User authentication and authorization.
+- HTTP API endpoints and device pairing.
+- Server settings that any paired device can change (library folder, download naming, trash, yt-dlp, Spotify Client ID).
 - Server-side music library metadata.
 - Playlist and favorite storage.
 - Device and library synchronization.
 - Playback progress and listening history.
 - Access to music files stored on the server.
 - Database access.
-- Coordination of server-side media processing.
 
-The server stores music metadata and application data in PostgreSQL. Audio files are stored in the server's filesystem or another file/object storage location, not as database blobs.
+Boot settings (listen address, data folder, name, reverse proxy) come from `server.toml` or `MUSIC_SERVER_*` environment variables; see `apps/server/server.example.toml`. Data lives in one SQLite file in the data folder. Audio files are stored in the server's library folder, not as database blobs.
 
 ---
 
@@ -266,7 +267,7 @@ Examples:
 - Database maintenance scripts.
 - Database schema documentation.
 
-The server uses PostgreSQL for shared application data. Desktop and mobile applications can use SQLite for local data and caching.
+The server keeps its data in one SQLite file in its data folder and migrates the schema itself, so nothing here is needed to run it. Desktop and mobile applications can use SQLite for local data and caching.
 
 ---
 
@@ -319,10 +320,10 @@ flowchart TB
         API["api-client"]
     end
 
-    Server["Backend API<br/>Fastify"]
+    Server["Backend API<br/>music-server (Rust)"]
 
     subgraph Storage["Server Storage"]
-        DB[("PostgreSQL<br/>Metadata and Application Data")]
+        DB[("SQLite<br/>Metadata and Application Data")]
         Files[("Music Files<br/>Filesystem or Object Storage")]
     end
 
@@ -397,10 +398,12 @@ flowchart TD
 
 | Data | Primary Storage |
 |---|---|
-| Server users and authentication data | PostgreSQL |
-| Server library metadata | PostgreSQL |
-| Server playlists and favorites | PostgreSQL |
-| Server playback progress and listening history | PostgreSQL |
+| Paired devices (token hashes) and pairing codes | Server SQLite |
+| Server settings | Server SQLite |
+| Server library metadata | Server SQLite |
+| Server playlists and favorites | Server SQLite |
+| Server playback progress and listening history | Server SQLite |
+| A device's server token | The device's OS credential store |
 | Actual server music files | Filesystem or object storage |
 | Desktop cached library data | Local storage, such as SQLite |
 | Mobile cached library data | Local storage, such as SQLite |
@@ -418,5 +421,5 @@ flowchart TD
 - `docs/` contains project documentation.
 - Platform-specific audio and filesystem implementations remain in the relevant application.
 - Shared packages communicate through defined types and interfaces rather than importing application code.
-- Audio files are stored separately from PostgreSQL metadata.
+- Audio files are stored separately from the database.
 - Device-specific filesystem paths are not used as cross-device track identifiers.

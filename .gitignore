@@ -20,3 +20,6 @@ storage/
 
 .vscode/
 song_path
+# music-server: local config and data
+apps/server/server.toml
+apps/server/dev-data/

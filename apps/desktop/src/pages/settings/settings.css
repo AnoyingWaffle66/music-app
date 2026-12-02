@@ -540,3 +540,165 @@
     font-size: 12px;
     max-width: 260px;
 }
+
+/* ---------- Server ---------- */
+
+.server-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.server-form__label {
+    margin-top: 4px;
+    color: #ccc;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.server-form__input {
+    max-width: 360px;
+}
+
+.server-form__code {
+    max-width: 200px;
+    min-width: 160px;
+    flex: 0 1 auto;
+    letter-spacing: 0.12em;
+}
+
+.server-dot {
+    display: inline-block;
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+.server-dot--online {
+    background: #2fbf71;
+}
+
+.server-dot--offline {
+    background: #d10000;
+}
+
+.server-status {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+    white-space: normal;
+}
+
+.server-status__meta {
+    color: #888;
+    font-size: 12.5px;
+}
+
+.server-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.server-devices {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid #1f1f1f;
+    border-radius: 8px;
+}
+
+.server-devices__row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 48px;
+    padding: 6px 12px;
+}
+
+.server-devices__row + .server-devices__row {
+    border-top: 1px solid #1f1f1f;
+}
+
+.server-devices__name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: #ddd;
+    font-size: 13.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.server-devices__meta {
+    color: #888;
+    font-size: 12.5px;
+}
+
+.server-devices__rename {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+}
+
+.server-devices__name-input {
+    flex: 1;
+    max-width: 280px;
+}
+
+.server-devices__tag {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #1f1f1f;
+    color: #bbb;
+    font-size: 12px;
+}
+
+.server-code {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+    padding: 12px;
+    border: 1px dashed #333;
+    border-radius: 8px;
+}
+
+.server-code__value {
+    color: #fff;
+    font-size: 22px;
+    font-weight: 650;
+    letter-spacing: 0.14em;
+}
+
+.server-code__meta {
+    flex: 1;
+    min-width: 200px;
+    color: #aaa;
+    font-size: 13px;
+}
+
+.server-info {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 16px;
+    margin: 0;
+    font-size: 13px;
+}
+
+.server-info dt {
+    color: #888;
+}
+
+.server-info dd {
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: #ddd;
+}

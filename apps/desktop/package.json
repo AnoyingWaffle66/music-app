@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@music/api-client": "workspace:^",
     "@music/queue": "workspace:^",
     "@music/shared-types": "workspace:^",
     "@tanstack/react-query": "^5.107.1",
