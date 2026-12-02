@@ -28,11 +28,9 @@ use tokio::sync::watch;
 
 use super::{download::DownloadState, Cancel, OnlineError};
 use crate::{
-    commands::{
-        music::create_track,
-        track_edit::{rename_with_retry, sibling_temp},
-    },
-    models::track::Track,
+    cover::{rename_with_retry, sibling_temp},
+    library::create_track,
+    track::Track,
 };
 
 pub const REDOWNLOAD_EVENT: &str = "redownload:update";

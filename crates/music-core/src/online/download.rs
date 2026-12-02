@@ -36,7 +36,7 @@ use super::{
     youtube::{self, MatchOutcome, VideoCandidate},
     Cancel, OnlineError,
 };
-use crate::{commands::music::create_track, models::track::Track};
+use crate::{library::create_track, track::Track};
 
 const MAX_CONCURRENT_DOWNLOADS: usize = 2;
 /// Cover Art Archive sizes to try, largest first; `None` is the original.
@@ -721,7 +721,7 @@ mod tests {
         // Shared across tests so yt-dlp is only installed once.
         let bin = root.parent().unwrap().join("bin");
 
-        tauri::async_runtime::block_on(async {
+        crate::online::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
             let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();
@@ -773,7 +773,7 @@ mod tests {
         let root = test_root("e2e-deezer");
         let bin = root.parent().unwrap().join("bin");
 
-        tauri::async_runtime::block_on(async {
+        crate::online::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
             let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();
@@ -817,7 +817,7 @@ mod tests {
         let root = test_root("choice");
         let bin = root.parent().unwrap().join("bin");
 
-        tauri::async_runtime::block_on(async {
+        crate::online::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
             let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();
@@ -882,7 +882,7 @@ mod tests {
         let root = test_root("yoasobi");
         let bin = root.parent().unwrap().join("bin");
 
-        tauri::async_runtime::block_on(async {
+        crate::online::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
             let tools = Tools::new(bin).unwrap().ensure().await.unwrap();
             let results = musicbrainz.search("yoasobi idol").await.unwrap();
@@ -907,7 +907,7 @@ mod tests {
         let root = test_root("cancel");
         let bin = root.parent().unwrap().join("bin");
 
-        tauri::async_runtime::block_on(async {
+        crate::online::block_on(async {
             let musicbrainz = MusicBrainz::new().unwrap();
             let deezer = Deezer::new().unwrap();
             let tools = Tools::new(bin).unwrap();

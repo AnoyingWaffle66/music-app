@@ -1,10 +1,8 @@
 mod audio;
 mod commands;
 mod media_controls;
-mod models;
 mod online;
 mod spotify;
-mod storage;
 
 use std::sync::Arc;
 
@@ -123,9 +121,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let online = online::OnlineState::new(app.handle())?;
-            app.manage(Arc::new(online));
-            app.manage(spotify::SpotifyState::new(app.handle())?);
+            app.manage(Arc::new(online::create_service(app.handle())?));
+            app.manage(spotify::create_client(app.handle())?);
             media_controls::init(app.handle());
             Ok(())
         })

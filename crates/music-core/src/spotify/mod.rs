@@ -3,7 +3,8 @@
 //! Spotify only allows apps like this one in "Development Mode": the user
 //! registers their own app on developer.spotify.com (whose owner must have
 //! Premium) and gives us its Client ID. We log in with PKCE, keep the tokens
-//! in `<app data>/spotify.json`, and read playlists and liked songs. Matching
+//! in a session file (`<app data>/spotify.json` on the desktop), and read
+//! playlists and liked songs. Matching
 //! and downloading happens in the frontend through the online module.
 
 mod api;
@@ -16,13 +17,12 @@ use std::{
 };
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State};
 use tokio::sync::{oneshot, Mutex};
 
 use crate::storage::atomic_write;
-use api::{ApiItemWrapper, ApiPlaylist, ApiUser, Page, SpotifyLibrary, SpotifyPlaylist, SpotifyTrack, SpotifyUser, API_BASE};
+pub use api::{SpotifyLibrary, SpotifyPlaylist, SpotifyTrack, SpotifyUser};
+use api::{ApiItemWrapper, ApiPlaylist, ApiUser, Page, API_BASE};
 
-const SESSION_FILE: &str = "spotify.json";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Refresh this long before the access token actually expires.
 const EXPIRY_MARGIN_SECS: u64 = 60;
@@ -73,7 +73,9 @@ pub enum TrackSource {
     Playlist { id: String },
 }
 
-pub struct SpotifyState {
+/// A Spotify account connection: login, token refresh and reading the
+/// user's playlists and liked songs.
+pub struct SpotifyClient {
     http: reqwest::Client,
     path: PathBuf,
     session: Mutex<Option<Session>>,
@@ -100,14 +102,9 @@ struct ApiErrorDetail {
     message: String,
 }
 
-impl SpotifyState {
-    pub fn new(app: &AppHandle) -> Result<Self, String> {
-        let path = app
-            .path()
-            .app_data_dir()
-            .map_err(|error| error.to_string())?
-            .join(SESSION_FILE);
-
+impl SpotifyClient {
+    /// Loads the session saved at `path`, if any; logins are saved there.
+    pub fn new(path: PathBuf) -> Result<Self, String> {
         let session = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Session>(&bytes).ok());
@@ -266,152 +263,145 @@ impl SpotifyState {
     }
 }
 
-// ------------------------------------------------------------
-// Commands
-// ------------------------------------------------------------
+impl SpotifyClient {
+    pub async fn status(&self) -> Result<SpotifyStatus, SpotifyError> {
+        let session = self.session.lock().await;
 
-#[tauri::command]
-pub async fn spotify_status(state: State<'_, SpotifyState>) -> Result<SpotifyStatus, SpotifyError> {
-    let session = state.session.lock().await;
-
-    Ok(SpotifyStatus {
-        connected: session.is_some(),
-        client_id: session.as_ref().map(|s| s.client_id.clone()),
-        user: session.as_ref().and_then(|s| s.user.clone()),
-    })
-}
-
-/// Opens the Spotify login in the browser and waits (up to 5 minutes) for
-/// the user to approve. Returns the connected account.
-#[tauri::command]
-pub async fn spotify_connect(
-    client_id: String,
-    state: State<'_, SpotifyState>,
-) -> Result<SpotifyUser, SpotifyError> {
-    let client_id = client_id.trim().to_string();
-
-    if !is_valid_client_id(&client_id) {
-        return Err(SpotifyError::Auth(
-            "That doesn't look like a Client ID. It's the 32-character code on your app's Settings page in the Spotify developer dashboard.".into(),
-        ));
+        Ok(SpotifyStatus {
+            connected: session.is_some(),
+            client_id: session.as_ref().map(|s| s.client_id.clone()),
+            user: session.as_ref().and_then(|s| s.user.clone()),
+        })
     }
 
-    let (cancel_tx, cancel_rx) = oneshot::channel();
+    /// Opens the Spotify login in the browser with `open_url` and waits (up
+    /// to 5 minutes) for the user to approve. Returns the connected account.
+    pub async fn connect(
+        &self,
+        client_id: String,
+        open_url: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<SpotifyUser, SpotifyError> {
+        let client_id = client_id.trim().to_string();
 
-    if let Some(previous) = state.pending_login.lock().unwrap().replace(cancel_tx) {
-        let _ = previous.send(());
-    }
-
-    let listener = auth::bind_callback().await?;
-    let pkce = auth::pkce();
-    let login_state = uuid::Uuid::new_v4().simple().to_string();
-    let url = auth::authorize_url(&client_id, &pkce.challenge, &login_state);
-
-    tauri_plugin_opener::open_url(&url, None::<&str>)
-        .map_err(|error| SpotifyError::Auth(format!("Couldn't open the browser: {}", error)))?;
-
-    let code = auth::wait_for_code(listener, &login_state, cancel_rx).await?;
-
-    let token = auth::request_token(
-        &state.http,
-        &[
-            ("grant_type", "authorization_code"),
-            ("code", code.as_str()),
-            ("redirect_uri", auth::REDIRECT_URI),
-            ("client_id", client_id.as_str()),
-            ("code_verifier", pkce.verifier.as_str()),
-        ],
-    )
-    .await?;
-
-    let refresh_token = token
-        .refresh_token
-        .ok_or_else(|| SpotifyError::Auth("Spotify didn't return a refresh token.".into()))?;
-
-    *state.session.lock().await = Some(Session {
-        client_id,
-        access_token: token.access_token,
-        refresh_token,
-        expires_at: now_secs() + token.expires_in,
-        user: None,
-    });
-
-    let me: ApiUser = match state.get_json(&format!("{}/me", API_BASE)).await {
-        Ok(me) => me,
-        Err(error) => {
-            *state.session.lock().await = None;
-            return Err(error);
+        if !is_valid_client_id(&client_id) {
+            return Err(SpotifyError::Auth(
+                "That doesn't look like a Client ID. It's the 32-character code on your app's Settings page in the Spotify developer dashboard.".into(),
+            ));
         }
-    };
 
-    let user = SpotifyUser { id: me.id, display_name: me.display_name };
+        let (cancel_tx, cancel_rx) = oneshot::channel();
 
-    let snapshot = {
-        let mut session = state.session.lock().await;
-        let session = session.as_mut().ok_or(SpotifyError::NotConnected)?;
-        session.user = Some(user.clone());
-        session.clone()
-    };
+        if let Some(previous) = self.pending_login.lock().unwrap().replace(cancel_tx) {
+            let _ = previous.send(());
+        }
 
-    state.save(Some(&snapshot))?;
-    state.pending_login.lock().unwrap().take();
+        let listener = auth::bind_callback().await?;
+        let pkce = auth::pkce();
+        let login_state = uuid::Uuid::new_v4().simple().to_string();
+        let url = auth::authorize_url(&client_id, &pkce.challenge, &login_state);
 
-    Ok(user)
-}
+        open_url(&url)
+            .map_err(|error| SpotifyError::Auth(format!("Couldn't open the browser: {}", error)))?;
 
-/// Stops waiting for a login started with `spotify_connect`.
-#[tauri::command]
-pub fn spotify_cancel_connect(state: State<'_, SpotifyState>) {
-    if let Some(cancel) = state.pending_login.lock().unwrap().take() {
-        let _ = cancel.send(());
-    }
-}
+        let code = auth::wait_for_code(listener, &login_state, cancel_rx).await?;
 
-#[tauri::command]
-pub async fn spotify_disconnect(state: State<'_, SpotifyState>) -> Result<(), SpotifyError> {
-    *state.session.lock().await = None;
-    state.save(None)
-}
+        let token = auth::request_token(
+            &self.http,
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", code.as_str()),
+                ("redirect_uri", auth::REDIRECT_URI),
+                ("client_id", client_id.as_str()),
+                ("code_verifier", pkce.verifier.as_str()),
+            ],
+        )
+        .await?;
 
-/// The user's playlists and the number of liked songs.
-#[tauri::command]
-pub async fn spotify_library(state: State<'_, SpotifyState>) -> Result<SpotifyLibrary, SpotifyError> {
-    let me = state.current_user_id().await?;
+        let refresh_token = token
+            .refresh_token
+            .ok_or_else(|| SpotifyError::Auth("Spotify didn't return a refresh token.".into()))?;
 
-    let playlists: Vec<SpotifyPlaylist> = state
-        .get_all::<ApiPlaylist>(format!("{}/me/playlists?limit=50", API_BASE))
-        .await?
-        .into_iter()
-        .map(|playlist| api::to_playlist(playlist, &me))
-        .collect();
+        *self.session.lock().await = Some(Session {
+            client_id,
+            access_token: token.access_token,
+            refresh_token,
+            expires_at: now_secs() + token.expires_in,
+            user: None,
+        });
 
-    let liked: Page<serde_json::Value> = state.get_json(&format!("{}/me/tracks?limit=1", API_BASE)).await?;
-
-    Ok(SpotifyLibrary { liked_count: liked.total.unwrap_or(0), playlists })
-}
-
-/// Every track of the liked songs or of one playlist, in Spotify's order.
-#[tauri::command]
-pub async fn spotify_tracks(
-    source: TrackSource,
-    state: State<'_, SpotifyState>,
-) -> Result<Vec<SpotifyTrack>, SpotifyError> {
-    let url = match source {
-        TrackSource::Liked => format!("{}/me/tracks?limit=50", API_BASE),
-        TrackSource::Playlist { id } => {
-            if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
-                return Err(SpotifyError::Api("Invalid playlist id".into()));
+        let me: ApiUser = match self.get_json(&format!("{}/me", API_BASE)).await {
+            Ok(me) => me,
+            Err(error) => {
+                *self.session.lock().await = None;
+                return Err(error);
             }
-            format!("{}/playlists/{}/items?limit=50", API_BASE, id)
-        }
-    };
+        };
 
-    Ok(state
-        .get_all::<ApiItemWrapper>(url)
-        .await?
-        .into_iter()
-        .filter_map(api::to_track)
-        .collect())
+        let user = SpotifyUser { id: me.id, display_name: me.display_name };
+
+        let snapshot = {
+            let mut session = self.session.lock().await;
+            let session = session.as_mut().ok_or(SpotifyError::NotConnected)?;
+            session.user = Some(user.clone());
+            session.clone()
+        };
+
+        self.save(Some(&snapshot))?;
+        self.pending_login.lock().unwrap().take();
+
+        Ok(user)
+    }
+
+    /// Stops waiting for a login started with [`Self::connect`].
+    pub fn cancel_connect(&self) {
+        if let Some(cancel) = self.pending_login.lock().unwrap().take() {
+            let _ = cancel.send(());
+        }
+    }
+
+    pub async fn disconnect(&self) -> Result<(), SpotifyError> {
+        *self.session.lock().await = None;
+        self.save(None)
+    }
+
+    /// The user's playlists and the number of liked songs.
+    pub async fn library(&self) -> Result<SpotifyLibrary, SpotifyError> {
+        let me = self.current_user_id().await?;
+
+        let playlists: Vec<SpotifyPlaylist> = self
+            .get_all::<ApiPlaylist>(format!("{}/me/playlists?limit=50", API_BASE))
+            .await?
+            .into_iter()
+            .map(|playlist| api::to_playlist(playlist, &me))
+            .collect();
+
+        let liked: Page<serde_json::Value> = self.get_json(&format!("{}/me/tracks?limit=1", API_BASE)).await?;
+
+        Ok(SpotifyLibrary { liked_count: liked.total.unwrap_or(0), playlists })
+    }
+
+    /// Every track of the liked songs or of one playlist, in Spotify's order.
+    pub async fn tracks(
+        &self,
+        source: TrackSource,
+    ) -> Result<Vec<SpotifyTrack>, SpotifyError> {
+        let url = match source {
+            TrackSource::Liked => format!("{}/me/tracks?limit=50", API_BASE),
+            TrackSource::Playlist { id } => {
+                if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err(SpotifyError::Api("Invalid playlist id".into()));
+                }
+                format!("{}/playlists/{}/items?limit=50", API_BASE, id)
+            }
+        };
+
+        Ok(self
+            .get_all::<ApiItemWrapper>(url)
+            .await?
+            .into_iter()
+            .filter_map(api::to_track)
+            .collect())
+    }
 }
 
 #[cfg(test)]

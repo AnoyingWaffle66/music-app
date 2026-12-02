@@ -1,0 +1,412 @@
+//! Online search (Deezer, with MusicBrainz as fallback) and downloads (yt-dlp).
+//!
+//! [`OnlineService`] is independent of how progress reaches the UI: callers
+//! pass an `emit` callback (Tauri events on the desktop).
+
+mod deezer;
+mod download;
+mod musicbrainz;
+mod redownload;
+mod text;
+mod tools;
+mod track;
+mod youtube;
+
+use std::{
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+};
+
+use serde::Serialize;
+use tokio::sync::watch;
+
+pub use download::{DownloadState, DownloadUpdate};
+pub use track::OnlineTrack;
+pub use tools::ToolsStatus;
+
+use download::{download_audio, run_pipeline, DownloadManager, PipelineContext, PipelineResult};
+use deezer::Deezer;
+use musicbrainz::MusicBrainz;
+pub use redownload::{RedownloadResult, RedownloadUpdate, REDOWNLOAD_EVENT};
+use redownload::Redownloads;
+use tools::Tools;
+
+pub const DOWNLOAD_EVENT: &str = "download:update";
+
+/// Errors sent to the frontend as `{ kind, message }`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", content = "message", rename_all = "camelCase")]
+pub enum OnlineError {
+    /// A newer search replaced this one; the UI should ignore it.
+    Superseded,
+    /// The service kept answering 503/429 (or Deezer's quota error) after retries.
+    Busy(String),
+    Network(String),
+    /// yt-dlp couldn't be installed, updated or started.
+    Tools(String),
+    /// yt-dlp failed (region lock, age gate, YouTube changes, …).
+    Download(String),
+    Cancelled,
+    Other(String),
+}
+
+impl std::fmt::Display for OnlineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Superseded => write!(f, "superseded by a newer search"),
+            Self::Cancelled => write!(f, "cancelled"),
+            Self::Busy(message)
+            | Self::Network(message)
+            | Self::Tools(message)
+            | Self::Download(message)
+            | Self::Other(message) => write!(f, "{}", message),
+        }
+    }
+}
+
+impl From<reqwest::Error> for OnlineError {
+    fn from(error: reqwest::Error) -> Self {
+        OnlineError::Network(error.to_string())
+    }
+}
+
+/// A job's cancellation signal.
+#[derive(Clone)]
+pub struct Cancel(watch::Receiver<bool>);
+
+impl Cancel {
+    pub(crate) fn new(receiver: watch::Receiver<bool>) -> Self {
+        Self(receiver)
+    }
+
+    /// Never fires; for work that isn't tied to a job.
+    #[cfg(test)]
+    pub fn never() -> Self {
+        let (_, receiver) = watch::channel(false);
+        Self(receiver)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        *self.0.borrow()
+    }
+
+    pub fn check(&self) -> Result<(), OnlineError> {
+        if self.is_cancelled() {
+            Err(OnlineError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Resolves when cancelled. Pends forever if the sender is gone, since
+    /// that means nobody can cancel any more.
+    pub async fn cancelled(&mut self) {
+        if self.0.wait_for(|cancelled| *cancelled).await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// Runs a command to completion, capturing output. Cancelling drops the
+/// child, which kills it (commands are built with `kill_on_drop`).
+pub(crate) async fn run_to_end(
+    mut command: tokio::process::Command,
+    cancel: &mut Cancel,
+) -> Result<std::process::Output, OnlineError> {
+    cancel.check()?;
+
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    let child = command
+        .spawn()
+        .map_err(|error| OnlineError::Tools(format!("Couldn't start yt-dlp: {}", error)))?;
+
+    tokio::select! {
+        output = child.wait_with_output() => {
+            output.map_err(|error| OnlineError::Download(error.to_string()))
+        }
+        _ = cancel.cancelled() => Err(OnlineError::Cancelled),
+    }
+}
+
+/// yt-dlp's most useful message is its last "ERROR:" line.
+pub(crate) fn last_error_line(stderr: &[u8]) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+
+    stderr
+        .lines()
+        .rev()
+        .find(|line| line.contains("ERROR"))
+        .or_else(|| stderr.lines().rev().find(|line| !line.trim().is_empty()))
+        .map(|line| line.trim().trim_start_matches("ERROR:").trim().to_string())
+        .unwrap_or_else(|| "yt-dlp failed".to_string())
+}
+
+/// Runs `future` to completion on a fresh runtime, for tests.
+#[cfg(test)]
+pub(crate) fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime")
+        .block_on(future)
+}
+
+/// Search, matching, previews and downloads. Shared between callers behind
+/// an `Arc`; downloads run as tasks on the current Tokio runtime.
+pub struct OnlineService {
+    deezer: Deezer,
+    musicbrainz: MusicBrainz,
+    tools: Tools,
+    downloads: DownloadManager,
+    redownloads: Redownloads,
+}
+
+impl OnlineService {
+    /// `tools_dir` holds the yt-dlp this installs and keeps updated;
+    /// `downloads_dir` holds each job's work folder while it runs.
+    pub fn new(tools_dir: PathBuf, downloads_dir: PathBuf) -> Result<Self, String> {
+        Ok(Self {
+            deezer: Deezer::new().map_err(|error| error.to_string())?,
+            musicbrainz: MusicBrainz::new().map_err(|error| error.to_string())?,
+            tools: Tools::new(tools_dir).map_err(|error| error.to_string())?,
+            downloads: DownloadManager::new(downloads_dir),
+            redownloads: Redownloads::new(),
+        })
+    }
+
+    /// Ranked results, best first: from Deezer, or from MusicBrainz when
+    /// Deezer fails or finds nothing (MusicBrainz's query tolerates typos).
+    /// Fails with `superseded` when a newer search started meanwhile.
+    pub async fn search(&self, query: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
+        match self.deezer.search(query).await {
+            Ok(results) if !results.is_empty() => return Ok(results),
+            Ok(_) => {}
+            Err(OnlineError::Superseded) => return Err(OnlineError::Superseded),
+            Err(error) => eprintln!("Deezer search failed, using MusicBrainz: {}", error),
+        }
+
+        self.musicbrainz.search(query).await
+    }
+
+    /// The online track for a song known by title/artist/ISRC (used when
+    /// importing from Spotify), or None when nothing matches confidently.
+    /// Tries Deezer first, then MusicBrainz.
+    pub async fn find_recording(
+        &self,
+        title: &str,
+        artist: &str,
+        isrc: Option<&str>,
+        length_ms: Option<u64>,
+    ) -> Result<Option<OnlineTrack>, OnlineError> {
+        match self.deezer.find_recording(title, artist, isrc, length_ms).await {
+            Ok(Some(track)) => return Ok(Some(track)),
+            Ok(None) => {}
+            Err(error) => eprintln!("Deezer match failed, using MusicBrainz: {}", error),
+        }
+
+        self.musicbrainz.find_recording(title, artist, isrc, length_ms).await
+    }
+
+    /// A fresh 30-second preview URL for a Deezer result (search results'
+    /// URLs expire), or None when there is none.
+    pub async fn preview_url(&self, recording_id: &str) -> Result<Option<String>, OnlineError> {
+        self.deezer.preview_url(recording_id).await
+    }
+
+    /// What's installed, without installing anything.
+    pub async fn tools_status(&self) -> ToolsStatus {
+        self.tools.status().await
+    }
+
+    /// Installs/updates yt-dlp now instead of on the first download.
+    pub async fn prepare_tools(&self) -> Result<ToolsStatus, OnlineError> {
+        self.tools.ensure().await?;
+        Ok(self.tools.status().await)
+    }
+
+    /// Starts downloading `track` into `music_folder` and returns the job
+    /// id; progress goes to `emit`. Asking for a recording that's already
+    /// downloading returns the existing job's id.
+    ///
+    /// `source_url` downloads that YouTube video instead of searching for
+    /// one (used after a `needsChoice` result). Non-YouTube links are
+    /// rejected. Must be called within a Tokio runtime.
+    pub fn start_download(
+        self: &Arc<Self>,
+        track: OnlineTrack,
+        music_folder: PathBuf,
+        source_url: Option<String>,
+        emit: impl Fn(DownloadUpdate) + Send + Sync + 'static,
+    ) -> Result<String, OnlineError> {
+        let source_url = source_url
+            .as_deref()
+            .map(youtube::validate_source_url)
+            .transpose()?;
+
+        let (job_id, mut cancel) = match self.downloads.register(&track.recording_id) {
+            Ok(registered) => registered,
+            Err(existing) => return Ok(existing),
+        };
+
+        let service = Arc::clone(self);
+        let id = job_id.clone();
+
+        let emit = {
+            let job_id = job_id.clone();
+            let recording_id = track.recording_id.clone();
+
+            move |state: DownloadState| {
+                emit(DownloadUpdate {
+                    job_id: job_id.clone(),
+                    recording_id: recording_id.clone(),
+                    state,
+                })
+            }
+        };
+
+        emit(DownloadState::Queued);
+
+        tokio::spawn(async move {
+            let slots = service.downloads.slots();
+
+            let outcome = tokio::select! {
+                permit = slots.acquire_owned() => match permit {
+                    Ok(_permit) => {
+                        let context = PipelineContext {
+                            tools: &service.tools,
+                            deezer: &service.deezer,
+                            musicbrainz: &service.musicbrainz,
+                            placement: service.downloads.placement(),
+                            job_dir: service.downloads.job_dir(&id),
+                            music_folder,
+                        };
+
+                        run_pipeline(context, &track, source_url.as_deref(), &mut cancel.clone(), &emit).await
+                    }
+                    Err(_) => Err(OnlineError::Other("Download queue closed".into())),
+                },
+                _ = cancel.cancelled() => Err(OnlineError::Cancelled),
+            };
+
+            service.downloads.finish(&id);
+
+            emit(match outcome {
+                Ok(PipelineResult::Done(track)) => DownloadState::Done { track },
+                Ok(PipelineResult::NeedsChoice(candidates)) => DownloadState::NeedsChoice { candidates },
+                Err(OnlineError::Cancelled) => DownloadState::Cancelled,
+                Err(error) => DownloadState::Failed { error },
+            });
+        });
+
+        Ok(job_id)
+    }
+
+    /// Cancels a queued or running download. Returns false if it wasn't running.
+    pub fn cancel_download(&self, job_id: &str) -> bool {
+        self.downloads.cancel(job_id)
+    }
+
+    /// Downloads new audio for the song `track_id` at `path` from a YouTube
+    /// link, without touching the song yet. Resolves once the audio is ready
+    /// to commit with [`Self::redownload_commit`]; progress goes to `emit`.
+    pub async fn redownload_prepare(
+        &self,
+        track_id: String,
+        path: &Path,
+        url: &str,
+        music_folder: &Path,
+        emit: impl Fn(RedownloadUpdate) + Send + Sync,
+    ) -> Result<(), OnlineError> {
+        let url = youtube::validate_source_url(url)?;
+        redownload::check_song_path(path, music_folder)?;
+
+        let job_dir = self.downloads.job_dir(&format!("redl-{}", uuid::Uuid::new_v4()));
+        let mut cancel = self.redownloads.register(&track_id, job_dir.clone())?;
+
+        let emit = |state: DownloadState| {
+            emit(RedownloadUpdate { track_id: track_id.clone(), state })
+        };
+
+        emit(DownloadState::Preparing);
+
+        let outcome: Result<PathBuf, OnlineError> = async {
+            let tools = self.tools.ensure().await?;
+            cancel.check()?;
+
+            let slots = self.downloads.slots();
+            let _permit = tokio::select! {
+                permit = slots.acquire_owned() => permit
+                    .map_err(|_| OnlineError::Other("Download queue closed".into()))?,
+                _ = cancel.cancelled() => return Err(OnlineError::Cancelled),
+            };
+
+            tokio::fs::create_dir_all(&job_dir)
+                .await
+                .map_err(|error| OnlineError::Other(format!("Couldn't create download folder: {}", error)))?;
+
+            emit(DownloadState::Downloading { progress: None });
+            let audio = download_audio(&tools, &url, &job_dir, &mut cancel.clone(), &emit).await?;
+            cancel.check()?;
+
+            Ok(audio)
+        }
+        .await;
+
+        match outcome {
+            Ok(audio) => {
+                self.redownloads.set_staged(&track_id, audio);
+                emit(DownloadState::Tagging);
+                Ok(())
+            }
+            Err(error) => {
+                self.redownloads.discard(&track_id);
+                emit(match &error {
+                    OnlineError::Cancelled => DownloadState::Cancelled,
+                    error => DownloadState::Failed { error: error.clone() },
+                });
+                Err(error)
+            }
+        }
+    }
+
+    /// Swaps the audio downloaded by [`Self::redownload_prepare`] in for
+    /// the song `track_id` at `path`, keeping its tags. Ids come from the
+    /// audio, so the result's track has a new id; callers update references
+    /// to the old one (see `user_data::migrate_track_id`).
+    pub async fn redownload_commit(
+        &self,
+        track_id: String,
+        path: PathBuf,
+    ) -> Result<RedownloadResult, OnlineError> {
+        let (staged, job_dir) = self
+            .redownloads
+            .take_staged(&track_id)
+            .ok_or_else(|| OnlineError::Other("No re-download is ready for this song.".into()))?;
+
+        tokio::task::spawn_blocking(move || {
+            let result = redownload::commit(&path, &staged, track_id);
+            let _ = std::fs::remove_dir_all(&job_dir);
+            result
+        })
+        .await
+        .map_err(|error| OnlineError::Other(error.to_string()))?
+        .map_err(OnlineError::Other)
+    }
+
+    /// Cancels a re-download in progress, or discards one that's ready but
+    /// not committed. Returns false if there was none.
+    pub fn cancel_redownload(&self, track_id: &str) -> bool {
+        let existed = self.redownloads.take_staged(track_id).map(|(_, dir)| {
+            let _ = std::fs::remove_dir_all(dir);
+        });
+
+        if existed.is_some() {
+            return true;
+        }
+
+        // Still downloading: signal it; `redownload_prepare` cleans up.
+        self.redownloads.cancel(track_id)
+    }
+}

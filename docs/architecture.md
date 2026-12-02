@@ -20,6 +20,9 @@ music-app/
 │   ├── library/
 │   └── api-client/
 │
+├── crates/
+│   └── music-core/
+│
 ├── workers/
 │   └── media-processor/
 │
@@ -195,6 +198,24 @@ Responsibilities:
 
 The desktop and mobile applications use this package instead of maintaining separate implementations of the server API.
 
+### Rust crates — `crates/`
+
+Rust code shared between the desktop app's Tauri backend and the self-hosted server. Both are members of the Cargo workspace declared in the root `Cargo.toml`.
+
+#### `crates/music-core/`
+
+Everything about songs that isn't playback or UI:
+
+- Scanning a music folder into tracks, with an index that skips unchanged files.
+- Track ids, derived from the encoded audio so they stay the same across devices, moves and tag edits.
+- Extracting and replacing embedded cover art.
+- Deleting songs.
+- Per-user library documents (playlists and likes).
+- Online search and matching (Deezer, MusicBrainz), previews, and downloads and re-downloads through yt-dlp.
+- Spotify login and reading playlists and liked songs.
+
+It has no Tauri dependency. Long-running work reports progress through an `emit` callback, so the desktop app forwards it as Tauri events and the server can forward it over its own connection. The desktop's `src-tauri` keeps only thin command wrappers, audio playback, the visualizer tap and OS media controls.
+
 ---
 
 ## 3. Background Processing — `workers/`
@@ -268,6 +289,7 @@ Examples:
 
 | File | Responsibility |
 |---|---|
+| `Cargo.toml` | Cargo workspace for the Rust crates and the desktop's Tauri backend, with shared dependency versions and build profiles. Builds go to the root `target/`. |
 | `package.json` | Root scripts and development dependencies. |
 | `pnpm-workspace.yaml` | Declares the directories included in the pnpm workspace. |
 | `turbo.json` | Defines task pipelines and caching behavior for Turborepo. |
