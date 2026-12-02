@@ -24,3 +24,4 @@ song_path
 apps/server/server.toml
 apps/server/dev-data/
 apps/server/dev-library/
+apps/desktop/src-tauri/resources/server/music-server-*
