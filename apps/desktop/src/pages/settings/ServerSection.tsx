@@ -158,7 +158,45 @@ function SetupForm() {
             </form>
 
             {setup.phase === "error" && <p className="page__error">{setup.message}</p>}
+            {setup.phase === "error" && setup.publicKey && <AddKeyHelp publicKey={setup.publicKey} />}
         </>
+    );
+}
+
+/** Adds a line to `authorized_keys`, run while logged in to the server. */
+function addKeyCommand(publicKey: string): string {
+    return `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`;
+}
+
+/**
+ * For servers that only accept SSH keys: this device's key, to add from a
+ * computer that can already log in. The next try signs in with it.
+ */
+function AddKeyHelp({ publicKey }: { publicKey: string }) {
+    const command = addKeyCommand(publicKey);
+
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(command);
+            notify("Command copied");
+        } catch {
+            notify("Couldn't copy. Select the command and copy it instead.");
+        }
+    };
+
+    return (
+        <div className="settings-callout server-key-help">
+            <p className="settings-card__text">
+                On a computer that can already log in to the server, log in and run this command. It
+                lets this device in with its own key. Then press <strong>Set up server</strong> again.
+            </p>
+            <pre className="server-key-help__command">{command}</pre>
+            <div className="settings-row">
+                <button type="button" className="button button--secondary" onClick={() => void copy()}>
+                    Copy command
+                </button>
+            </div>
+        </div>
     );
 }
 

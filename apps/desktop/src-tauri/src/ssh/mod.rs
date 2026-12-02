@@ -2,7 +2,8 @@
 //! through Tailscale. Everything the app does with the server goes through
 //! here:
 //!
-//! - signing in (this device's key, else no authentication as Tailscale SSH
+//! - signing in (this device's key, else the user's own SSH keys from
+//!   `~/.ssh` while setting up, else no authentication as Tailscale SSH
 //!   allows, else the password as typed, which may be empty, else
 //!   keyboard-interactive with it), remembering the host key on first use
 //!   and refusing a changed one;
@@ -42,7 +43,10 @@ pub enum SshError {
     /// The server's identity differs from the one remembered: refused.
     HostKeyChanged { message: String },
     /// No sign-in method worked. `methods` is what the server offered.
-    AuthFailed { message: String, methods: Vec<String> },
+    /// While setting up, `public_key` is this device's key, for the user to
+    /// add to the server's `authorized_keys` themselves (needed when the
+    /// server only accepts keys and this computer has none it trusts).
+    AuthFailed { message: String, methods: Vec<String>, public_key: Option<String> },
     /// The server isn't something the app can set up (e.g. not Linux x86_64).
     Unsupported { message: String },
     Other { message: String },
@@ -109,6 +113,8 @@ impl client::Handler for Client {
 #[serde(rename_all = "camelCase")]
 pub enum SignIn {
     DeviceKey,
+    /// One of the user's own keys in `~/.ssh`.
+    UserKey,
     None,
     Password,
     KeyboardInteractive,
@@ -149,12 +155,35 @@ fn methods(remaining: &russh::MethodSet) -> Vec<String> {
     remaining.iter().map(|method| format!("{:?}", method).to_lowercase()).collect()
 }
 
-/// Connects and signs in: this device's key, then no authentication, then
-/// the password (as typed, which may be empty), then keyboard-interactive.
+/// The user's own unencrypted keys in `~/.ssh`, as `ssh` would try them.
+/// (Passphrase-protected ones are skipped: there's nothing to unlock them with.)
+pub fn user_keys() -> Vec<PrivateKey> {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let Some(home) = home.map(std::path::PathBuf::from) else { return Vec::new() };
+
+    ["id_ed25519", "id_ecdsa", "id_rsa"]
+        .iter()
+        .filter_map(|name| std::fs::read_to_string(home.join(".ssh").join(name)).ok())
+        .filter_map(|pem| PrivateKey::from_openssh(pem.trim()).ok())
+        .filter(|key| !key.is_encrypted())
+        .collect()
+}
+
+fn with_hash(key: &PrivateKey) -> PrivateKeyWithHashAlg {
+    // RSA keys sign with SHA-512 (rsa-sha2-512), as current servers expect.
+    let hash = matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. }).then_some(HashAlg::Sha512);
+    PrivateKeyWithHashAlg::new(Arc::new(key.clone()), hash)
+}
+
+/// Connects and signs in: this device's key, then the user's own keys
+/// (`user_keys`, only passed while setting up), then no authentication,
+/// then the password (as typed, which may be empty), then
+/// keyboard-interactive.
 pub async fn connect(
     target: &Target,
     expected_host_key: Option<String>,
     device_key: Option<&PrivateKey>,
+    user_keys: &[PrivateKey],
     password: Option<&str>,
 ) -> SshResult<Session> {
     let config = Arc::new(client::Config {
@@ -212,9 +241,17 @@ pub async fn connect(
     let mut sign_in = None;
 
     if let Some(key) = device_key {
-        let key = PrivateKeyWithHashAlg::new(Arc::new(key.clone()), None);
-        if done(handle.authenticate_publickey(user, key).await?, &mut offered) {
+        if done(handle.authenticate_publickey(user, with_hash(key)).await?, &mut offered) {
             sign_in = Some(SignIn::DeviceKey);
+        }
+    }
+
+    for key in user_keys {
+        if sign_in.is_some() {
+            break;
+        }
+        if done(handle.authenticate_publickey(user, with_hash(key)).await?, &mut offered) {
+            sign_in = Some(SignIn::UserKey);
         }
     }
 
@@ -222,7 +259,9 @@ pub async fn connect(
         sign_in = Some(SignIn::None);
     }
 
-    if let (None, Some(password)) = (sign_in, password) {
+    let accepts_password = |offered: &Vec<String>| offered.is_empty() || offered.iter().any(|m| m != "publickey");
+
+    if let (None, Some(password), true) = (sign_in, password, accepts_password(&offered)) {
         if done(handle.authenticate_password(user, password).await?, &mut offered) {
             sign_in = Some(SignIn::Password);
         } else {
@@ -250,13 +289,21 @@ pub async fn connect(
 
     let Some(sign_in) = sign_in else {
         let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
+        let keys_only = !offered.is_empty() && offered.iter().all(|m| m == "publickey");
         return Err(SshError::AuthFailed {
-            message: if password.is_some() {
-                format!("The server refused the login for {}. Check the username and password.", target.user)
-            } else {
-                format!("The server no longer accepts this device's login for {}. Set the server up again from Settings.", target.user)
+            message: match (password.is_some(), keys_only) {
+                (true, true) => format!(
+                    "The server only accepts SSH keys for {}, and this computer has none it trusts. Add this device's key below to the server, then press Set up server again.",
+                    target.user
+                ),
+                (true, false) => format!("The server refused the login for {}. Check the username and password.", target.user),
+                (false, _) => format!(
+                    "The server no longer accepts this device's login for {}. Set the server up again from Settings.",
+                    target.user
+                ),
             },
             methods: offered,
+            public_key: None,
         });
     };
 
@@ -398,13 +445,13 @@ mod tests {
         let password = std::env::var("MUSIC_TEST_SSH_PASSWORD").ok();
 
         tauri::async_runtime::block_on(async {
-            let session = connect(&target, None, None, password.as_deref()).await.unwrap();
+            let session = connect(&target, None, None, &[], password.as_deref()).await.unwrap();
             println!("signed in with {:?}; host key {}", session.sign_in, session.host_key);
             assert_eq!(session.run("echo hello", None).await.unwrap(), "hello");
             assert_eq!(session.run("cat", Some(b"via stdin")).await.unwrap(), "via stdin");
 
             // A wrong remembered identity is refused.
-            let wrong = connect(&target, Some("SHA256:not-it".into()), None, password.as_deref()).await;
+            let wrong = connect(&target, Some("SHA256:not-it".into()), None, &[], password.as_deref()).await;
             assert!(matches!(wrong, Err(SshError::HostKeyChanged { .. })));
 
             let key = new_device_key("music-app live-test").unwrap();
@@ -416,7 +463,7 @@ mod tests {
 
             // The key alone signs in (when the server accepts keys).
             if session.sign_in != SignIn::None {
-                let by_key = connect(&target, Some(session.host_key.clone()), Some(&key), None).await.unwrap();
+                let by_key = connect(&target, Some(session.host_key.clone()), Some(&key), &[], None).await.unwrap();
                 assert_eq!(by_key.sign_in, SignIn::DeviceKey);
                 by_key.close().await;
             }

@@ -27,7 +27,11 @@ export type ServerStatus =
     | { kind: "offline"; message: string };
 
 /** Setting a server up, from the form in Settings. */
-export type SetupState = { phase: "idle" } | { phase: "working"; step: string } | { phase: "error"; message: string };
+export type SetupState =
+    | { phase: "idle" }
+    | { phase: "working"; step: string }
+    /** `publicKey`: this device's key, for the user to add on the server. */
+    | { phase: "error"; message: string; publicKey?: string };
 
 interface ServerSessionState {
     connection: ServerConnection | null;
@@ -76,6 +80,8 @@ export function stepLabel(step: string): string {
 interface SshError {
     kind: "unreachable" | "hostKeyChanged" | "authFailed" | "unsupported" | "other";
     message: string;
+    /** authFailed while setting up: this device's key. */
+    publicKey?: string | null;
 }
 
 function isSshError(error: unknown): error is SshError {
@@ -328,7 +334,8 @@ export async function setUpServer(host: string, user: string, password: string, 
         await afterConnected();
         return true;
     } catch (error) {
-        set({ setup: { phase: "error", message: describeServerError(error) } });
+        const publicKey = isSshError(error) && error.kind === "authFailed" ? (error.publicKey ?? undefined) : undefined;
+        set({ setup: { phase: "error", message: describeServerError(error), publicKey } });
         return false;
     }
 }

@@ -808,6 +808,24 @@
     max-width: 100px;
 }
 
+.server-key-help {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.server-key-help__command {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: #0d0d0d;
+    color: #eee;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+}
+
 .server-remove {
     display: flex;
     flex-direction: column;

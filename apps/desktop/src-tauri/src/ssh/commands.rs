@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager, State};
 
 use super::{
-    authorized_line, connect, decode_key, encode_key, new_device_key, open_tunnel, Live,
-    SignIn, SshError, SshResult, SshState, Target, KEY_COMMENT_PREFIX,
+    authorized_line, connect, decode_key, encode_key, new_device_key, open_tunnel, user_keys,
+    Live, SignIn, SshError, SshResult, SshState, Target, KEY_COMMENT_PREFIX,
 };
 
 const KEY_SERVICE: &str = "com.selfhosted.musicplayer.ssh";
@@ -87,6 +87,17 @@ pub struct ConnectResult {
     sign_in: SignIn,
 }
 
+/// Labels this device's key in `authorized_keys`: the app's marker, then the
+/// device's name, kept to characters safe in a shell's single quotes.
+fn key_comment(device_name: &str) -> String {
+    let name: String = device_name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        .take(48)
+        .collect();
+    format!("{} {}", KEY_COMMENT_PREFIX, name.trim()).trim().to_string()
+}
+
 fn progress(app: &AppHandle, step: &str) {
     let _ = app.emit(PROGRESS_EVENT, step);
 }
@@ -107,28 +118,50 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
 
     progress(&app, "connecting");
 
+    // Setting up (the form sends a password, maybe empty); reconnects don't.
+    let setting_up = request.password.is_some();
+
     let saved = off_runtime({
         let target = target.clone();
         move || saved_key(&target)
     })
     .await?
-    .map(|pem| decode_key(&pem)).transpose()?;
-    let session = connect(&target, request.host_key.clone(), saved.as_ref(), request.password.as_deref()).await?;
+    .map(|pem| decode_key(&pem))
+    .transpose()?;
 
-    // Signed in with the password: give this device its own key, so the
-    // password is never needed (or kept) again.
-    if matches!(session.sign_in, SignIn::Password | SignIn::KeyboardInteractive) {
-        let key = match saved {
-            Some(key) => key,
-            None => new_device_key(&format!("{} {}", KEY_COMMENT_PREFIX, request.device_name.trim()))?,
-        };
-        session.authorize_key(&authorized_line(&key)?).await?;
-        let pem = encode_key(&key)?;
-        off_runtime({
-            let target = target.clone();
-            move || store_key(&target, &pem)
-        })
-        .await?;
+    // While setting up, this device's key exists (and is kept) before the
+    // first sign-in: on a server that only accepts keys, the user adds it to
+    // `authorized_keys` themselves, and the next try signs in with it.
+    let device_key = match saved {
+        Some(key) => Some(key),
+        None if setting_up => {
+            let key = new_device_key(&key_comment(&request.device_name))?;
+            let pem = encode_key(&key)?;
+            off_runtime({
+                let target = target.clone();
+                move || store_key(&target, &pem)
+            })
+            .await?;
+            Some(key)
+        }
+        None => None,
+    };
+
+    let user_keys = if setting_up { user_keys() } else { Vec::new() };
+    let session = match connect(&target, request.host_key.clone(), device_key.as_ref(), &user_keys, request.password.as_deref()).await {
+        Err(SshError::AuthFailed { message, methods, .. }) if setting_up => {
+            let public_key = device_key.as_ref().map(authorized_line).transpose()?;
+            return Err(SshError::AuthFailed { message, methods, public_key });
+        }
+        other => other?,
+    };
+
+    // Signed in some other way: give this device its own key, so neither
+    // the password nor the user's keys are needed again.
+    if matches!(session.sign_in, SignIn::Password | SignIn::KeyboardInteractive | SignIn::UserKey) {
+        if let Some(key) = &device_key {
+            session.authorize_key(&authorized_line(key)?).await?;
+        }
     }
 
     progress(&app, "installing");
@@ -266,4 +299,16 @@ pub fn ssh_forget(host: String, port: Option<u16>, user: String) {
 #[tauri::command]
 pub fn ssh_can_install(app: AppHandle) -> bool {
     program(&app).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_comment;
+
+    #[test]
+    fn key_comment_is_shell_safe() {
+        assert_eq!(key_comment("Josh's PC"), "music-app Joshs PC");
+        assert_eq!(key_comment("a'; rm -rf ~ #"), "music-app a rm -rf");
+        assert_eq!(key_comment(""), "music-app");
+    }
 }
