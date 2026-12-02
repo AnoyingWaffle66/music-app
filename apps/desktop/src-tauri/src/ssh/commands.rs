@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{path::BaseDirectory, AppHandle, Emitter, Manager, State};
 
 use super::{
-    authorized_line, connect, decode_key, encode_key, new_device_key, open_tunnel, user_keys,
+    authorized_line, connect, decode_key, encode_key, new_device_key, open_tunnel,
     Live, SignIn, SshError, SshResult, SshState, Target, KEY_COMMENT_PREFIX,
 };
 
@@ -147,8 +147,7 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
         None => None,
     };
 
-    let user_keys = if setting_up { user_keys() } else { Vec::new() };
-    let session = match connect(&target, request.host_key.clone(), device_key.as_ref(), &user_keys, request.password.as_deref()).await {
+    let session = match connect(&target, request.host_key.clone(), device_key.as_ref(), setting_up, request.password.as_deref()).await {
         Err(SshError::AuthFailed { message, methods, .. }) if setting_up => {
             let public_key = device_key.as_ref().map(authorized_line).transpose()?;
             return Err(SshError::AuthFailed { message, methods, public_key });

@@ -22,6 +22,7 @@ use russh::{
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse},
     keys::{
         ssh_key::{private::Ed25519Keypair, LineEnding},
+        agent::{client::AgentClient, AgentIdentity},
         HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
     },
     ChannelMsg,
@@ -46,7 +47,12 @@ pub enum SshError {
     /// While setting up, `public_key` is this device's key, for the user to
     /// add to the server's `authorized_keys` themselves (needed when the
     /// server only accepts keys and this computer has none it trusts).
-    AuthFailed { message: String, methods: Vec<String>, public_key: Option<String> },
+    AuthFailed {
+        message: String,
+        methods: Vec<String>,
+        #[serde(rename = "publicKey")]
+        public_key: Option<String>,
+    },
     /// The server isn't something the app can set up (e.g. not Linux x86_64).
     Unsupported { message: String },
     Other { message: String },
@@ -155,35 +161,106 @@ fn methods(remaining: &russh::MethodSet) -> Vec<String> {
     remaining.iter().map(|method| format!("{:?}", method).to_lowercase()).collect()
 }
 
-/// The user's own unencrypted keys in `~/.ssh`, as `ssh` would try them.
-/// (Passphrase-protected ones are skipped: there's nothing to unlock them with.)
-pub fn user_keys() -> Vec<PrivateKey> {
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-    let Some(home) = home.map(std::path::PathBuf::from) else { return Vec::new() };
+/// The user's own keys, as `ssh` would find them: every unencrypted
+/// private key in `~/.ssh` (whatever its name), plus how many were skipped
+/// for having a passphrase (those are reached through the agent instead).
+pub struct UserKeys {
+    pub keys: Vec<PrivateKey>,
+    pub with_passphrase: usize,
+}
 
-    ["id_ed25519", "id_ecdsa", "id_rsa"]
-        .iter()
-        .filter_map(|name| std::fs::read_to_string(home.join(".ssh").join(name)).ok())
-        .filter_map(|pem| PrivateKey::from_openssh(pem.trim()).ok())
-        .filter(|key| !key.is_encrypted())
-        .collect()
+pub fn user_keys() -> UserKeys {
+    let mut found = UserKeys { keys: Vec::new(), with_passphrase: 0 };
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let Some(dir) = home.map(|home| std::path::PathBuf::from(home).join(".ssh")) else { return found };
+    let Ok(entries) = std::fs::read_dir(dir) else { return found };
+
+    let mut paths: Vec<_> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    // `id_*` first, as `ssh` tries them.
+    paths.sort_by_key(|path| (!path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("id_")), path.clone()));
+
+    for path in paths.into_iter().take(64) {
+        let small = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() < 32 * 1024);
+        let Some(pem) = small.then(|| std::fs::read_to_string(&path).ok()).flatten() else { continue };
+        if !pem.contains("PRIVATE KEY") {
+            continue;
+        }
+        match PrivateKey::from_openssh(pem.trim()) {
+            Ok(key) if key.is_encrypted() => found.with_passphrase += 1,
+            Ok(key) => found.keys.push(key),
+            Err(_) => {}
+        }
+    }
+
+    found
+}
+
+fn is_rsa(key: &PublicKey) -> bool {
+    matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. })
+}
+
+/// Signs in with the keys the user's SSH agent holds (that's how a
+/// passphrase-protected key is used without asking for the passphrase).
+async fn sign_in_with_agent<R>(handle: &mut Handle<Client>, user: &str, mut agent: AgentClient<R>, offered: &mut Vec<String>) -> bool
+where
+    R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
+{
+    let Ok(identities) = agent.request_identities().await else { return false };
+
+    for identity in identities {
+        let AgentIdentity::PublicKey { key, .. } = identity else { continue };
+        let hash = is_rsa(&key).then_some(HashAlg::Sha512);
+
+        match handle.authenticate_publickey_with(user, key, hash, &mut agent).await {
+            Ok(AuthResult::Success) => return true,
+            Ok(AuthResult::Failure { remaining_methods, .. }) => *offered = methods(&remaining_methods),
+            Err(_) => {}
+        }
+    }
+
+    false
+}
+
+/// Tries the agent, if one is running.
+async fn try_agent(handle: &mut Handle<Client>, user: &str, offered: &mut Vec<String>) -> bool {
+    #[cfg(unix)]
+    {
+        if let Ok(agent) = AgentClient::connect_env().await {
+            return sign_in_with_agent(handle, user, agent, offered).await;
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        // Windows' own OpenSSH agent, then Pageant.
+        if let Ok(agent) = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
+            if sign_in_with_agent(handle, user, agent, offered).await {
+                return true;
+            }
+        }
+        if let Ok(agent) = AgentClient::connect_pageant().await {
+            return sign_in_with_agent(handle, user, agent, offered).await;
+        }
+    }
+
+    false
 }
 
 fn with_hash(key: &PrivateKey) -> PrivateKeyWithHashAlg {
     // RSA keys sign with SHA-512 (rsa-sha2-512), as current servers expect.
-    let hash = matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. }).then_some(HashAlg::Sha512);
+    let hash = is_rsa(key.public_key()).then_some(HashAlg::Sha512);
     PrivateKeyWithHashAlg::new(Arc::new(key.clone()), hash)
 }
 
-/// Connects and signs in: this device's key, then the user's own keys
-/// (`user_keys`, only passed while setting up), then no authentication,
-/// then the password (as typed, which may be empty), then
-/// keyboard-interactive.
+/// Connects and signs in: this device's key, then (only when `own_keys`,
+/// while setting up) the user's own keys from `~/.ssh` and their SSH agent,
+/// then no authentication, then the password (as typed, which may be
+/// empty), then keyboard-interactive.
 pub async fn connect(
     target: &Target,
     expected_host_key: Option<String>,
     device_key: Option<&PrivateKey>,
-    user_keys: &[PrivateKey],
+    own_keys: bool,
     password: Option<&str>,
 ) -> SshResult<Session> {
     let config = Arc::new(client::Config {
@@ -246,13 +323,19 @@ pub async fn connect(
         }
     }
 
-    for key in user_keys {
+    let user_keys = if own_keys { user_keys() } else { UserKeys { keys: Vec::new(), with_passphrase: 0 } };
+
+    for key in &user_keys.keys {
         if sign_in.is_some() {
             break;
         }
         if done(handle.authenticate_publickey(user, with_hash(key)).await?, &mut offered) {
             sign_in = Some(SignIn::UserKey);
         }
+    }
+
+    if sign_in.is_none() && own_keys && try_agent(&mut handle, user, &mut offered).await {
+        sign_in = Some(SignIn::UserKey);
     }
 
     if sign_in.is_none() && done(handle.authenticate_none(user).await?, &mut offered) {
@@ -292,6 +375,10 @@ pub async fn connect(
         let keys_only = !offered.is_empty() && offered.iter().all(|m| m == "publickey");
         return Err(SshError::AuthFailed {
             message: match (password.is_some(), keys_only) {
+                (true, true) if user_keys.with_passphrase > 0 => format!(
+                    "The server only accepts SSH keys for {}. Your key here has a passphrase and isn't loaded in an SSH agent: run ssh-add, then press Set up server again. Or add this device's key below to the server.",
+                    target.user
+                ),
                 (true, true) => format!(
                     "The server only accepts SSH keys for {}, and this computer has none it trusts. Add this device's key below to the server, then press Set up server again.",
                     target.user
@@ -445,13 +532,13 @@ mod tests {
         let password = std::env::var("MUSIC_TEST_SSH_PASSWORD").ok();
 
         tauri::async_runtime::block_on(async {
-            let session = connect(&target, None, None, &[], password.as_deref()).await.unwrap();
+            let session = connect(&target, None, None, false, password.as_deref()).await.unwrap();
             println!("signed in with {:?}; host key {}", session.sign_in, session.host_key);
             assert_eq!(session.run("echo hello", None).await.unwrap(), "hello");
             assert_eq!(session.run("cat", Some(b"via stdin")).await.unwrap(), "via stdin");
 
             // A wrong remembered identity is refused.
-            let wrong = connect(&target, Some("SHA256:not-it".into()), None, &[], password.as_deref()).await;
+            let wrong = connect(&target, Some("SHA256:not-it".into()), None, false, password.as_deref()).await;
             assert!(matches!(wrong, Err(SshError::HostKeyChanged { .. })));
 
             let key = new_device_key("music-app live-test").unwrap();
@@ -463,7 +550,7 @@ mod tests {
 
             // The key alone signs in (when the server accepts keys).
             if session.sign_in != SignIn::None {
-                let by_key = connect(&target, Some(session.host_key.clone()), Some(&key), &[], None).await.unwrap();
+                let by_key = connect(&target, Some(session.host_key.clone()), Some(&key), false, None).await.unwrap();
                 assert_eq!(by_key.sign_in, SignIn::DeviceKey);
                 by_key.close().await;
             }
@@ -473,6 +560,18 @@ mod tests {
             assert!(!gone.ok(), "revoked");
             session.close().await;
         });
+    }
+
+    #[test]
+    fn auth_errors_reach_the_frontend_in_its_shape() {
+        let error = SshError::AuthFailed {
+            message: "m".into(),
+            methods: vec!["publickey".into()],
+            public_key: Some("ssh-ed25519 AAAA music-app".into()),
+        };
+        let json = serde_json::to_value(&error).unwrap();
+        assert_eq!(json["kind"], "authFailed");
+        assert_eq!(json["publicKey"], "ssh-ed25519 AAAA music-app");
     }
 
     #[test]

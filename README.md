@@ -22,7 +22,7 @@ The app does the rest:
 - It installs the server program under `~/.music-server` on your account and runs it in the background.
 - It reaches the server through SSH only, so there are no ports to open.
 - It gives each device its own key, so the password is used once and never stored.
-- If the server only accepts SSH keys (no passwords), it signs in with your own key from `~/.ssh` when this computer has one. Otherwise it shows this device's key and a command to add it. Run that command on a computer that can already log in, then set up again.
+- If the server only accepts SSH keys (no passwords), it signs in with your own key: one in `~/.ssh` without a passphrase, or one loaded in your SSH agent (`ssh-add`). Otherwise it shows this device's key and a command to add it. Run that command on a computer that can already log in, then set up again.
 
 Other devices join by setting up with the same login. Removing the server from the app asks whether to copy everything back first.
 
