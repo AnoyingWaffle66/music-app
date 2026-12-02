@@ -57,6 +57,8 @@ struct Active {
 pub struct ServerCache {
     http: reqwest::Client,
     tracks_dir: PathBuf,
+    /// Songs of playlists marked for download: kept, outside the size limit.
+    pinned_dir: PathBuf,
     artwork_dir: PathBuf,
     library_dir: PathBuf,
     active: Mutex<Option<Active>>,
@@ -105,6 +107,7 @@ impl ServerCache {
                 .build()
                 .map_err(|error| error.to_string())?,
             tracks_dir: cache_dir.join("server-tracks"),
+            pinned_dir: cache_dir.join("server-pinned"),
             artwork_dir,
             library_dir: cache_dir.join("server-library"),
             active: Mutex::new(None),
@@ -128,6 +131,37 @@ impl ServerCache {
         self.tracks_dir.join(format!("{}.{}", id, extension))
     }
 
+    fn pinned_path(&self, id: &str, extension: &str) -> PathBuf {
+        self.pinned_dir.join(format!("{}.{}", id, extension))
+    }
+
+    /// Keeps server song `id` on this device for good (until unpinned):
+    /// moved from the cache if it's there, else downloaded.
+    async fn pin(&self, id: &str, extension: &str) -> Result<(), String> {
+        let pinned = self.pinned_path(id, extension);
+        if pinned.is_file() {
+            return Ok(());
+        }
+
+        let gate = self.downloads.lock().await.entry(id.to_string()).or_default().clone();
+        let result = {
+            let _downloading = gate.lock().await;
+            let cached = self.track_path(id, extension);
+
+            if pinned.is_file() {
+                Ok(())
+            } else if cached.is_file() {
+                tokio::fs::create_dir_all(&self.pinned_dir).await.map_err(|error| error.to_string())?;
+                tokio::fs::rename(&cached, &pinned).await.map_err(|error| error.to_string())
+            } else {
+                self.download_track(id, &pinned).await
+            }
+        };
+
+        self.downloads.lock().await.remove(id);
+        result
+    }
+
     /// The local path to play for `uri`: itself for local files, the cached
     /// copy (downloaded first if needed) for server songs.
     pub async fn resolve(&self, uri: &str) -> Result<String, String> {
@@ -144,6 +178,11 @@ impl ServerCache {
     }
 
     async fn ensure_track(&self, id: &str, extension: &str) -> Result<PathBuf, String> {
+        let pinned = self.pinned_path(id, extension);
+        if pinned.is_file() {
+            return Ok(pinned);
+        }
+
         let path = self.track_path(id, extension);
 
         if path.is_file() {
@@ -192,7 +231,9 @@ impl ServerCache {
             return Err(describe_status(response.status(), "song"));
         }
 
-        tokio::fs::create_dir_all(&self.tracks_dir).await.map_err(|error| error.to_string())?;
+        if let Some(folder) = path.parent() {
+            tokio::fs::create_dir_all(folder).await.map_err(|error| error.to_string())?;
+        }
 
         let partial = path.with_extension(format!("{}.part", uuid_suffix()));
         let io = |error: std::io::Error| format!("Couldn't save the song: {}", error);
@@ -389,21 +430,122 @@ pub fn server_prefetch(uris: Vec<String>, cache: Cache<'_>) {
 pub struct CacheUsage {
     bytes: u64,
     files: usize,
+    /// Songs of downloaded playlists.
+    pinned_bytes: u64,
+    pinned_files: usize,
 }
 
 #[tauri::command]
 pub async fn server_cache_usage(cache: Cache<'_>) -> Result<CacheUsage, String> {
-    let dir = cache.tracks_dir.clone();
+    let (dir, pinned) = (cache.tracks_dir.clone(), cache.pinned_dir.clone());
 
     tauri::async_runtime::spawn_blocking(move || {
         let files = cached_files(&dir);
-        CacheUsage { bytes: files.iter().map(|(_, size, _)| size).sum(), files: files.len() }
+        let pinned = cached_files(&pinned);
+        CacheUsage {
+            bytes: files.iter().map(|(_, size, _)| size).sum(),
+            files: files.len(),
+            pinned_bytes: pinned.iter().map(|(_, size, _)| size).sum(),
+            pinned_files: pinned.len(),
+        }
     })
     .await
     .map_err(|error| error.to_string())
 }
 
-/// Deletes every cached song (but not the one playing, which is in use).
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinProgress {
+    done: usize,
+    total: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PinSummary {
+    saved: usize,
+    failed: usize,
+}
+
+pub const PIN_EVENT: &str = "pin:progress";
+
+/// The id of a cached or pinned file (its name without the extension).
+fn file_id(path: &Path) -> Option<String> {
+    path.file_stem().map(|stem| stem.to_string_lossy().into_owned())
+}
+
+/// Makes the songs kept for good exactly `uris` (the songs of downloaded
+/// playlists): saves the missing ones (progress as `pin:progress` events)
+/// and hands the others back to the size-limited cache.
+#[tauri::command]
+pub async fn server_pin_sync(app: AppHandle, uris: Vec<String>, cache: Cache<'_>) -> Result<PinSummary, String> {
+    let wanted: Vec<(String, String)> = uris
+        .iter()
+        .filter_map(|uri| parse_server_uri(uri).map(|(id, ext)| (id.to_string(), ext.to_string())))
+        .collect();
+    let wanted_ids: HashSet<&str> = wanted.iter().map(|(id, _)| id.as_str()).collect();
+
+    // Unpinned first, so their space counts against the limit again.
+    for (path, _, _) in cached_files(&cache.pinned_dir) {
+        if file_id(&path).is_some_and(|id| !wanted_ids.contains(id.as_str())) {
+            let _ = fs::create_dir_all(&cache.tracks_dir);
+            if let Some(name) = path.file_name() {
+                let _ = fs::rename(&path, cache.tracks_dir.join(name));
+            }
+        }
+    }
+
+    let total = wanted.len();
+    let mut summary = PinSummary { saved: 0, failed: 0 };
+
+    for (index, (id, extension)) in wanted.iter().enumerate() {
+        match cache.pin(id, extension).await {
+            Ok(()) => summary.saved += 1,
+            Err(error) => {
+                summary.failed += 1;
+                // No connection: the rest would fail too.
+                if cache.active().is_err() {
+                    return Err(error);
+                }
+            }
+        }
+
+        let _ = app.emit(PIN_EVENT, PinProgress { done: index + 1, total });
+    }
+
+    let keep = PathBuf::new();
+    let (dir, max) = (cache.tracks_dir.clone(), cache.max_bytes.load(Ordering::Relaxed));
+    let _ = tauri::async_runtime::spawn_blocking(move || trim_cache(&dir, max, &keep)).await;
+
+    Ok(summary)
+}
+
+/// Server songs that play without a connection: kept, cached, or in the
+/// music folder.
+#[tauri::command]
+pub async fn server_offline_ids(cache: Cache<'_>) -> Result<Vec<String>, String> {
+    let (tracks, pinned) = (cache.tracks_dir.clone(), cache.pinned_dir.clone());
+    let local: Vec<String> = lock(&cache.local_files)
+        .iter()
+        .filter(|(_, path)| path.is_file())
+        .map(|(id, _)| id.clone())
+        .collect();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut ids: HashSet<String> = local.into_iter().collect();
+        for (path, _, _) in cached_files(&tracks).into_iter().chain(cached_files(&pinned)) {
+            if let Some(id) = file_id(&path) {
+                ids.insert(id);
+            }
+        }
+        ids.into_iter().collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Deletes every cached song (but not the one playing, which is in use, nor
+/// songs of downloaded playlists).
 #[tauri::command]
 pub async fn server_cache_clear(cache: Cache<'_>) -> Result<(), String> {
     let dir = cache.tracks_dir.clone();
@@ -712,6 +854,34 @@ mod tests {
         });
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinning_moves_cached_songs_and_keeps_them_out_of_trimming() {
+        let dir = std::env::temp_dir().join(format!("cache-pin-{}", uuid_suffix()));
+        let cache = ServerCache::in_dirs(&dir, dir.join("artwork")).unwrap();
+        fs::create_dir_all(&cache.tracks_dir).unwrap();
+        fs::write(cache.track_path("abc", "mp3"), vec![1u8; 100]).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            // Cached already: moved, not downloaded (there's no server).
+            cache.pin("abc", "mp3").await.unwrap();
+            assert!(cache.pinned_path("abc", "mp3").is_file());
+            assert!(!cache.track_path("abc", "mp3").exists());
+
+            // Playing it uses the kept copy.
+            let path = cache.resolve("musicserver:abc.mp3").await.unwrap();
+            assert_eq!(PathBuf::from(path), cache.pinned_path("abc", "mp3"));
+
+            // Not cached and no connection: a clear error.
+            assert!(cache.pin("missing", "mp3").await.is_err());
+        });
+
+        // Trimming the cache to nothing leaves kept songs alone.
+        trim_cache(&cache.tracks_dir, 0, Path::new(""));
+        assert!(cache.pinned_path("abc", "mp3").is_file());
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

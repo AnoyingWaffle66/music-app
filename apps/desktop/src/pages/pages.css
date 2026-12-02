@@ -363,3 +363,22 @@
     stroke: #cfe3f7;
     stroke-width: 1.5;
 }
+
+.collection-header__download {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.collection-header__download svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+}
+
+.collection-header__download--on {
+    border-color: #2fbf71;
+    color: #2fbf71;
+}

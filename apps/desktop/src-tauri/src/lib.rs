@@ -174,6 +174,8 @@ pub fn run() {
             server_cache::server_cache_configure,
             server_cache::server_prefetch,
             server_cache::server_set_local_files,
+            server_cache::server_pin_sync,
+            server_cache::server_offline_ids,
             server_cache::server_cache_usage,
             server_cache::server_cache_clear,
             server_cache::server_library_save,

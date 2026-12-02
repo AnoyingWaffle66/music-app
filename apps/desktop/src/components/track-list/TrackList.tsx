@@ -21,6 +21,7 @@ import { restoreDeletedSong, useRestoreStatus } from "../../deleted-song-actions
 import type { DeletedSong } from "../../stores/deleted-songs-store";
 import { navigate } from "../../stores/ui-store";
 import { useRowDrag } from "./use-row-drag";
+import { useUnplayableOffline } from "../../server/offline-playlists";
 import "./TrackList.css";
 
 export interface TrackListRow {
@@ -264,11 +265,13 @@ const TrackListRowView = memo(function TrackListRowView({
 }: TrackListRowViewProps) {
     const { track, deleted } = row;
     const unavailable = track === null;
+    const notSavedHere = useUnplayableOffline(track);
     const title = track?.title ?? deleted?.title ?? "Unavailable song";
 
     let subtitle = track?.artist ?? "Unknown Artist";
     if (deleted) subtitle = deleted.artist ? `Deleted · ${deleted.artist}` : "Deleted";
     else if (unavailable) subtitle = "No longer in your music folder";
+    else if (notSavedHere) subtitle = `Not saved on this device · ${subtitle}`;
 
     const album = track?.album ?? deleted?.album ?? "";
     const duration = track?.duration ?? deleted?.duration;
@@ -280,7 +283,7 @@ const TrackListRowView = memo(function TrackListRowView({
                 "track-list__grid",
                 isCurrent ? "track-list__row--current" : "",
                 isMenuOpen ? "track-list__row--menu-open" : "",
-                unavailable ? "track-list__row--unavailable" : "",
+                unavailable || notSavedHere ? "track-list__row--unavailable" : "",
                 deleted ? "track-list__row--deleted" : "",
                 onDragStart ? "track-list__row--reorderable" : "",
                 isDragging ? "track-list__row--dragging" : "",

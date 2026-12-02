@@ -327,13 +327,19 @@ function Storage() {
                         </dd>
                     </>
                 )}
-                <dt>On this device</dt>
+                <dt>Downloaded here</dt>
                 <dd>
                     {cache === null
                         ? "…"
-                        : cache.files === 0
-                          ? "No songs saved yet"
-                          : `${pluralize(cache.files, "song")} saved for playing · ${formatBytes(cache.bytes)}`}
+                        : cache.pinnedFiles === 0
+                          ? "None yet. Use Download on a playlist to play it without a connection."
+                          : `${pluralize(cache.pinnedFiles, "song")} · ${formatBytes(cache.pinnedBytes)}`}
+                </dd>
+                <dt>Saved from playing</dt>
+                <dd>
+                    {cache === null
+                        ? "…"
+                        : `${pluralize(cache.files, "song")} · ${formatBytes(cache.bytes)} (cleared as needed)`}
                 </dd>
             </dl>
         </div>

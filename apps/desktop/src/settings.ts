@@ -224,6 +224,9 @@ export interface UserSettings {
     // The user's server, or null when this device has none. With one, the
     // library is the server's (and this device's songs sync to it).
     server: ServerConnection | null;
+    // Playlists (and "liked" for Liked Songs) whose songs are kept on this
+    // device, to play without a connection.
+    downloadedPlaylists: string[];
 }
 
 export const IDLE_HIDE_MIN_SECONDS = 1;
@@ -247,6 +250,7 @@ const DEFAULTS: UserSettings = {
     visualizer: DEFAULT_VISUALIZER,
     showVisualizerPage: true,
     server: null,
+    downloadedPlaylists: [],
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -285,7 +289,9 @@ function isUserSettings(value: unknown): value is UserSettings {
         isIdleVisualizerSettings(settings.idleVisualizer) &&
         isVisualizerSettings(settings.visualizer) &&
         typeof settings.showVisualizerPage === 'boolean' &&
-        (settings.server === null || isServerConnection(settings.server))
+        (settings.server === null || isServerConnection(settings.server)) &&
+        Array.isArray(settings.downloadedPlaylists) &&
+        settings.downloadedPlaylists.every(id => typeof id === 'string')
     );
 }
 
@@ -342,6 +348,7 @@ export function loadSettings(): UserSettings {
         idleVisualizer: { ...settings.idleVisualizer },
         visualizer: { ...settings.visualizer },
         server: settings.server ? { ...settings.server } : null,
+        downloadedPlaylists: [...settings.downloadedPlaylists],
     };
 }
 

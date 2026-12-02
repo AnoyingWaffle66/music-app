@@ -12,7 +12,13 @@ import { formatTotalDuration, pluralize } from "../../format";
 import { usePlayback } from "../../playback-context";
 import { HISTORY_SOURCE, LIKED_SONGS_SOURCE, playlistSource } from "../../playback-sources";
 import { loadHistory, useHistoryStore } from "../../server/history-store";
-import { HistoryIcon } from "../../components/icons/icons";
+import { DownloadIcon, HistoryIcon } from "../../components/icons/icons";
+import {
+    LIKED_DOWNLOAD_ID,
+    toggleDownload,
+    useIsDownloaded,
+    useOfflineStore,
+} from "../../server/offline-playlists";
 import {
     movePlaylistEntry,
     removeFromPlaylist,
@@ -100,6 +106,33 @@ interface CollectionViewProps {
     onReorder?: (from: number, to: number) => void;
     /** Rows before the "Deleted songs" section; only these can be reordered. */
     mainCount: number;
+    /** Offers "Download" (keep its songs on this device), with a server. */
+    downloadId?: string;
+}
+
+/** Keeps a playlist's songs on this device, to play without a connection. */
+function DownloadToggle({ id, title }: { id: string; title: string }) {
+    const downloaded = useIsDownloaded(id);
+    const progress = useOfflineStore(state => state.progress);
+    const fromServer = useLibraryStore(state => state.source === "server");
+
+    if (!fromServer) return null;
+
+    return (
+        <button
+            className={`button button--secondary collection-header__download ${downloaded ? "collection-header__download--on" : ""}`}
+            onClick={() => toggleDownload(id)}
+            aria-pressed={downloaded}
+            title={
+                downloaded
+                    ? `${title} plays without a connection. Click to stop keeping its songs on this device.`
+                    : `Keep ${title}'s songs on this device, to play without a connection`
+            }
+        >
+            <DownloadIcon />
+            {downloaded ? (progress ? `Downloading ${progress.done}/${progress.total}` : "Downloaded") : "Download"}
+        </button>
+    );
 }
 
 /**
@@ -184,6 +217,7 @@ function CollectionView({
     onRename,
     onReorder,
     mainCount,
+    downloadId,
 }: CollectionViewProps) {
     const { actions } = usePlayback();
     const menu = useMenuAnchor();
@@ -250,6 +284,8 @@ function CollectionView({
                         >
                             <PlayFilledIcon />
                         </button>
+
+                        {downloadId && <DownloadToggle id={downloadId} title={title} />}
 
                         {menuItems.length > 0 && (
                             <button
@@ -393,6 +429,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             cover={<PlaylistCover playlist={playlist} size={168} className="collection-header__cover" />}
             rows={rows}
             source={playlistSource(playlist)}
+            downloadId={playlist.id}
             emptyMessage="This playlist is empty. Add songs from the Songs page."
             extraMenuItems={extraMenuItems}
             onRename={rename}
@@ -441,6 +478,7 @@ export function LikedSongsPage() {
             cover={<LikedSongsCover size={168} className="collection-header__cover" />}
             rows={rows}
             source={LIKED_SONGS_SOURCE}
+            downloadId={LIKED_DOWNLOAD_ID}
             emptyMessage="Songs you like will appear here. Tap the heart on any song."
             extraMenuItems={extraMenuItems}
             mainCount={mainCount}

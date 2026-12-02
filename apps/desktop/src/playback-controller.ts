@@ -91,6 +91,34 @@ export class PlaybackControllerDesktop implements PlaybackController {
         });
     }
 
+    /** Songs skipped in a row because they can't play offline. */
+    private offlineSkips = 0;
+
+    /**
+     * Offline, a server song that isn't saved on this device can't play:
+     * say so and go on to the next one (but not round the whole queue).
+     * Returns whether it skipped.
+     */
+    private async skipIfOffline(error: unknown, track: Track): Promise<boolean> {
+        const message = String(error);
+        const offline = message.includes("no connection to the server") || message.includes("Couldn't reach the server");
+
+        if (!offline || this.offlineSkips >= this.queue.getTracks().length) {
+            this.offlineSkips = 0;
+            return false;
+        }
+
+        this.offlineSkips++;
+        const { notify } = await import("./stores/ui-store");
+        notify(`“${track.title}” isn't saved on this device. Skipping it while offline.`);
+
+        const next = this.queue.next();
+        if (!next) return false;
+
+        await this.play();
+        return true;
+    }
+
     /**
      * Replaces the main queue with `tracks` (a playlist, the library, ...) and
      * starts playing at `startIndex`. "Add to queue" tracks stay queued.
@@ -136,9 +164,10 @@ export class PlaybackControllerDesktop implements PlaybackController {
                 status: "Fine"
             });
 
+            this.offlineSkips = 0;
             this.startProgressPolling();
         } catch (error) {
-            this.setError(error);
+            if (!(await this.skipIfOffline(error, track))) this.setError(error);
         }
     }
 

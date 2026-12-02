@@ -38,7 +38,8 @@ interface ServerSessionState {
     info: ServerInfo | null;
     devices: ServerDevice[] | null;
     library: LibraryStatus | null;
-    cacheUsage: { bytes: number; files: number } | null;
+    /** Songs kept on this device: from downloaded playlists, and from playing. */
+    cacheUsage: { bytes: number; files: number; pinnedBytes: number; pinnedFiles: number } | null;
     /** The last failed action, shown in the Server settings. */
     error: string | null;
 }
@@ -480,7 +481,7 @@ export async function rescanServerLibrary(): Promise<void> {
 
 export async function loadCacheUsage(): Promise<void> {
     try {
-        set({ cacheUsage: await invoke<{ bytes: number; files: number }>("server_cache_usage") });
+        set({ cacheUsage: await invoke<{ bytes: number; files: number; pinnedBytes: number; pinnedFiles: number }>("server_cache_usage") });
     } catch (error) {
         console.error(`Failed to read the song cache: ${error}`);
     }
