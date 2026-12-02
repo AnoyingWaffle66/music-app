@@ -271,6 +271,8 @@ async function afterConnected(): Promise<void> {
     restartEvents();
     void refreshServer();
     await reloadLibrary();
+    // Everything made or changed offline goes up now.
+    void import("./sync").then(sync => sync.runSync());
 }
 
 async function afterDisconnected(): Promise<void> {

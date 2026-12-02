@@ -31,6 +31,11 @@ export const useCollectionsStore = create<CollectionsState>(() => ({
 
 let store: UserLibraryStore = createUserLibraryStore();
 
+/** The store in use now (the server's or this device's). */
+export function currentUserLibraryStore(): UserLibraryStore {
+    return store;
+}
+
 const set = useCollectionsStore.setState;
 const get = useCollectionsStore.getState;
 

@@ -535,8 +535,9 @@ export class ApiClient {
         return this.request("GET", "/api/playlists", z.array(playlistSchema));
     }
 
-    createPlaylist(name: string, description?: string): Promise<Playlist> {
-        return this.request("POST", "/api/playlists", playlistSchema, { name, description });
+    /** `id`: chosen by the device for a playlist made offline (created once). */
+    createPlaylist(name: string, description?: string, id?: string): Promise<Playlist> {
+        return this.request("POST", "/api/playlists", playlistSchema, { name, description, id });
     }
 
     renamePlaylist(id: string, name: string): Promise<Playlist> {
