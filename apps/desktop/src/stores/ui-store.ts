@@ -16,6 +16,7 @@ export type Page =
     | { name: "playlists" }
     | { name: "playlist"; playlistId: string }
     | { name: "liked" }
+    | { name: "history" }
     | { name: "player" }
     | { name: "visualizer" }
     | { name: "downloads" }

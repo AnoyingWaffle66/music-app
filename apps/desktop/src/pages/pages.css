@@ -346,3 +346,20 @@
     line-height: 1.2;
     outline: none;
 }
+
+.history-cover {
+    display: grid;
+    place-items: center;
+    width: 168px;
+    height: 168px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #1d3b5c, #0d1a29);
+}
+
+.history-cover svg {
+    width: 72px;
+    height: 72px;
+    fill: none;
+    stroke: #cfe3f7;
+    stroke-width: 1.5;
+}

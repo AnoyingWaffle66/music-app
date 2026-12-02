@@ -91,6 +91,22 @@ const MIGRATIONS: &[&str] = &["
         position    INTEGER NOT NULL,
         PRIMARY KEY (playlist_id, track_id)
     );
+", "
+    -- What each device is playing, as it last reported it (JSON).
+    CREATE TABLE device_playback (
+        device_id     TEXT PRIMARY KEY REFERENCES devices (id) ON DELETE CASCADE,
+        state         TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+    );
+
+    CREATE TABLE listening_history (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        track_id     TEXT NOT NULL,
+        device_id    TEXT,
+        played_at    TEXT NOT NULL,
+        played_at_ms INTEGER NOT NULL
+    );
+    CREATE INDEX listening_history_time ON listening_history (played_at_ms);
 "];
 
 /// How long `last_seen_at` may lag, so every request doesn't write.

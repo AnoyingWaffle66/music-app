@@ -9,7 +9,7 @@ export interface TrackQueue {
  * Where the main queue's tracks came from, shown as "Playing from …" and
  * persisted so the queue can be restored.
  */
-export type PlaybackSourceKind = "library" | "search" | "playlist" | "liked";
+export type PlaybackSourceKind = "library" | "search" | "playlist" | "liked" | "history";
 
 export interface PlaybackSource {
     kind: PlaybackSourceKind;

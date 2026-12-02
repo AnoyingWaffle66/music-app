@@ -8,6 +8,7 @@ mod info;
 mod library;
 mod online;
 mod pairing;
+mod playback;
 mod settings;
 mod spotify;
 
@@ -68,6 +69,12 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/deleted-songs/{id}", delete(collections::forget))
         .route("/api/deleted-songs/{id}/restore", post(collections::restore))
         .route("/api/events", get(crate::events::connect))
+        .route(
+            "/api/playback",
+            get(playback::devices).put(playback::report).layer(DefaultBodyLimit::max(crate::playback::MAX_STATE_BYTES + 1024)),
+        )
+        .route("/api/devices/{id}/commands", post(playback::command))
+        .route("/api/history", get(playback::history).post(playback::record))
         .route("/api/spotify", get(spotify::status))
         .route("/api/spotify/session", post(spotify::connect).delete(spotify::disconnect))
         .route("/api/spotify/library", get(spotify::library))
@@ -569,7 +576,11 @@ mod tests {
                     .unwrap()
                     .unwrap();
                 if let WsMessage::Text(text) = message {
-                    return serde_json::from_str::<Value>(&text).unwrap();
+                    let event = serde_json::from_str::<Value>(&text).unwrap();
+                    // Devices coming and going aren't what these checks are about.
+                    if event["type"] != "presence" {
+                        return event;
+                    }
                 }
             }
         }
@@ -625,6 +636,103 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn now_playing_remote_control_and_history() {
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+        let (app, state) = app();
+        let (a_id, a_token) = pair(&app, &state, "Desktop").await;
+        let (b_id, b_token) = pair(&app, &state, "Laptop").await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = app.clone();
+        tokio::spawn(async move { axum::serve(listener, server).await });
+
+        // A is offline: commands to it are refused.
+        let (status, body) = call(&app, Method::POST, &format!("/api/devices/{}/commands", a_id), Some(&b_token), Some(json!({ "kind": "pause" }))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{}", body);
+
+        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{}/api/events", address)).await.unwrap();
+        socket.send(WsMessage::Text(json!({ "token": a_token }).to_string().into())).await.unwrap();
+
+        type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+        /// The next event of type `wanted`, skipping others.
+        async fn next_of(socket: &mut Socket, wanted: &str) -> Value {
+            loop {
+                let message = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next())
+                    .await
+                    .unwrap_or_else(|_| panic!("no {} event", wanted))
+                    .unwrap()
+                    .unwrap();
+                if let WsMessage::Text(text) = message {
+                    let event: Value = serde_json::from_str(&text).unwrap();
+                    if event["type"] == wanted {
+                        return event;
+                    }
+                }
+            }
+        }
+
+        next_of(&mut socket, "ready").await;
+
+        // B reports playing; A hears it.
+        let playing = json!({ "trackId": "t1", "playing": true, "position": 12.5, "queue": { "trackIds": ["t1", "t2"], "index": 0 } });
+        let (status, _) = call(&app, Method::PUT, "/api/playback", Some(&b_token), Some(playing.clone())).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let event = next_of(&mut socket, "playback").await;
+        assert_eq!(event["payload"]["deviceId"], b_id.as_str());
+        assert_eq!(event["payload"]["deviceName"], "Laptop");
+        assert_eq!(event["payload"]["state"]["position"], 12.5);
+
+        // B controls A, which is online now.
+        let (status, _) = call(&app, Method::POST, &format!("/api/devices/{}/commands", a_id), Some(&b_token), Some(json!({ "kind": "seek", "position": 30.0 }))).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        let event = next_of(&mut socket, "command").await;
+        assert_eq!(event["payload"]["target"], a_id.as_str());
+        assert_eq!(event["payload"]["from"], b_id.as_str());
+        assert_eq!(event["payload"]["command"], json!({ "kind": "seek", "position": 30.0 }));
+        let (status, _) = call(&app, Method::POST, &format!("/api/devices/{}/commands", a_id), Some(&b_token), Some(json!({ "kind": "seek", "position": -1 }))).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let unknown = Request::post(format!("/api/devices/{}/commands", a_id))
+            .header(header::AUTHORIZATION, format!("Bearer {}", b_token))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({ "kind": "explode" }).to_string()))
+            .unwrap();
+        let (status, _, _) = raw(&app, unknown).await;
+        assert!(status.is_client_error(), "unknown commands are refused");
+
+        // Everyone sees who's playing what, and who's online.
+        let (_, devices) = call(&app, Method::GET, "/api/playback", Some(&a_token), None).await;
+        let find = |id: &str| devices.as_array().unwrap().iter().find(|d| d["deviceId"] == id).unwrap().clone();
+        assert_eq!(find(&a_id)["online"], true);
+        assert_eq!(find(&a_id)["current"], true);
+        assert_eq!(find(&a_id)["state"], Value::Null);
+        assert_eq!(find(&b_id)["online"], false);
+        assert_eq!(find(&b_id)["state"], playing);
+
+        // Listening history, newest first, with the device's name.
+        for track in ["t1", "t2"] {
+            let (status, _) = call(&app, Method::POST, "/api/history", Some(&b_token), Some(json!({ "trackId": track }))).await;
+            assert_eq!(status, StatusCode::NO_CONTENT);
+        }
+        next_of(&mut socket, "history").await;
+        let (_, history) = call(&app, Method::GET, "/api/history?limit=10", Some(&a_token), None).await;
+        let plays: Vec<_> = history.as_array().unwrap().iter().map(|p| p["trackId"].clone()).collect();
+        assert_eq!(plays, [json!("t2"), json!("t1")]);
+        assert_eq!(history[0]["deviceName"], "Laptop");
+
+        // Leaving makes A offline again, for everyone.
+        drop(socket);
+        for _ in 0..50 {
+            if !state.presence.is_online(&a_id) { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(!state.presence.is_online(&a_id));
     }
 
     fn urlencode(value: &str) -> String {

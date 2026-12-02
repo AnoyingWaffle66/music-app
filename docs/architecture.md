@@ -411,6 +411,13 @@ In server mode the server also runs Spotify imports (`apps/server/src/spotify_im
 
 The desktop's import store mirrors the server's queue through `spotifyImport` events. Download events carry what's being downloaded, so every device shows downloads started elsewhere.
 
+Devices also share playback through the server (`apps/server/src/playback.rs`, `apps/desktop/src/server/playback-sync.ts`):
+
+- **Reporting:** each device in server mode reports what it plays (song, position, playing or paused, queue) when that changes, and every 30 seconds while playing. The other devices see it through `playback` events and know which devices are online through `presence` events.
+- **Handoff:** a device can take over another's playback ("Play here"). It rebuilds that queue, continues from the live position, and pauses the other device.
+- **Remote control:** a device can play, pause, skip or seek another online device. The server relays these as `command` events to that device only.
+- **History:** a song counts as listened to after 30 seconds, or half of a shorter song. The server keeps the last 10,000 listens, shown on the Recently played page.
+
 ```mermaid
 flowchart TD
     User["User Selects a Track"]

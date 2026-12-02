@@ -11,6 +11,10 @@
 //! - `cover`: `{ trackId }`, a song's cover changed.
 //! - `collections`: `{ by }`, playlists or likes changed by device `by`.
 //! - `deletedSongs`: the deleted-songs list changed.
+//! - `playback`: `{ deviceId, deviceName, state, updatedAt }`, what a device plays.
+//! - `presence`: `{ deviceId, online }`, a device connected or left.
+//! - `command`: `{ target, from, command }`, for device `target` to carry out.
+//! - `history`: `{ trackId }`, a song was listened to.
 //! - `resync`: this device fell behind and missed events; reload everything.
 
 use std::{sync::Arc, time::Duration};
@@ -91,6 +95,10 @@ async fn serve(mut socket: WebSocket, state: Arc<AppState>) {
         return;
     }
 
+    if state.presence.connect(&device_id) {
+        crate::playback::publish_presence(&state, &device_id, true);
+    }
+
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.tick().await;
 
@@ -127,4 +135,8 @@ async fn serve(mut socket: WebSocket, state: Arc<AppState>) {
     }
 
     let _ = socket.send(Message::Close(None)).await;
+
+    if state.presence.disconnect(&device_id) {
+        crate::playback::publish_presence(&state, &device_id, false);
+    }
 }

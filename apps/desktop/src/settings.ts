@@ -395,7 +395,7 @@ export interface QueueSnapshot {
     shuffleOrder?: number[] | null;
 }
 
-const SOURCE_KINDS = new Set(['library', 'search', 'playlist', 'liked']);
+const SOURCE_KINDS = new Set(['library', 'search', 'playlist', 'liked', 'history']);
 
 function isPlaybackSource(value: unknown): value is PlaybackSource {
     if (value === null || typeof value !== 'object') return false;

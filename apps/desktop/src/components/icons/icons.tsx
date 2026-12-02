@@ -195,6 +195,22 @@ export const SettingsIcon = ({ className }: IconProps) => (
     </svg>
 );
 
+export const HistoryIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M3 12a9 9 0 1 0 3-6.7" />
+        <path d="M3 4v5h5" />
+        <path d="M12 7v5l3 2" />
+    </svg>
+);
+
+export const DevicesIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <rect x="2" y="4" width="14" height="10" rx="1.5" />
+        <path d="M6 18h6" />
+        <rect x="17" y="8" width="5" height="12" rx="1" />
+    </svg>
+);
+
 export const ServerIcon = ({ className }: IconProps) => (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
         <rect x="3" y="4" width="18" height="7" rx="1.5" />

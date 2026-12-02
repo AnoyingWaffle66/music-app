@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PlaybackSource, Track } from "@music/shared-types";
 import {
     ContextMenu,
@@ -10,7 +10,9 @@ import { MoreIcon, PlayFilledIcon } from "../../components/icons/icons";
 import { TrackList, type TrackListRow } from "../../components/track-list/TrackList";
 import { formatTotalDuration, pluralize } from "../../format";
 import { usePlayback } from "../../playback-context";
-import { LIKED_SONGS_SOURCE, playlistSource } from "../../playback-sources";
+import { HISTORY_SOURCE, LIKED_SONGS_SOURCE, playlistSource } from "../../playback-sources";
+import { loadHistory, useHistoryStore } from "../../server/history-store";
+import { HistoryIcon } from "../../components/icons/icons";
 import {
     movePlaylistEntry,
     removeFromPlaylist,
@@ -442,6 +444,55 @@ export function LikedSongsPage() {
             emptyMessage="Songs you like will appear here. Tap the heart on any song."
             extraMenuItems={extraMenuItems}
             mainCount={mainCount}
+        />
+    );
+}
+
+const noExtraItems = () => [];
+
+/** What was listened to, on any device paired with the server, newest first. */
+export function HistoryPage() {
+    const plays = useHistoryStore(state => state.plays);
+    const status = useHistoryStore(state => state.status);
+    const error = useHistoryStore(state => state.error);
+    const byId = useLibraryStore(state => state.byId);
+    const fromServer = useLibraryStore(state => state.source === "server");
+    const deletedById = useDeletedSongsStore(state => state.byId);
+
+    useEffect(() => {
+        if (fromServer) void loadHistory();
+    }, [fromServer]);
+
+    // A song played twice in a row shows once.
+    const { rows, mainCount } = useMemo(() => {
+        const listed = plays.filter((play, index) => index === 0 || plays[index - 1].trackId !== play.trackId);
+        return withDeletedSection(
+            listed.map((play, index) => rowFor(`${index}-${play.playedAt}`, play.trackId, byId, deletedById))
+        );
+    }, [plays, byId, deletedById]);
+
+    const emptyMessage = !fromServer
+        ? "Recently played is kept by the server. Play from the server's library (Settings > Server) to see it."
+        : status === "error"
+          ? `Couldn't load the history: ${error}`
+          : status === "ready"
+            ? "Songs you listen to, on any of your devices, appear here."
+            : "Loading…";
+
+    return (
+        <CollectionView
+            kind="History"
+            title="Recently played"
+            cover={
+                <div className="collection-header__cover history-cover" aria-hidden="true">
+                    <HistoryIcon />
+                </div>
+            }
+            rows={fromServer ? rows : []}
+            source={HISTORY_SOURCE}
+            emptyMessage={emptyMessage}
+            extraMenuItems={noExtraItems}
+            mainCount={fromServer ? mainCount : 0}
         />
     );
 }

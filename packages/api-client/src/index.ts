@@ -9,6 +9,7 @@ import type {
     LikedTrack,
     OnlineError,
     OnlineTrack,
+    PlaybackSource,
     Playlist,
     SpotifyError,
     SpotifyLibrary,
@@ -175,6 +176,70 @@ const errorBodySchema = z.object({
         spotify: z.object({ kind: z.string(), message: z.string().optional() }).optional(),
     }),
 });
+
+// ---------- Now playing on other devices ----------
+
+/** What a device is playing, as it reports it to the server (in server mode). */
+export interface PlaybackReport {
+    /** The song loaded, if any. */
+    trackId: string | null;
+    playing: boolean;
+    /** Seconds into the song, as of `positionAt`. */
+    position: number;
+    /** Unix ms when `position` was read, to work out where it is now. */
+    positionAt: number;
+    duration: number;
+    /** The main queue in play order, and where in it the song is. */
+    queue: {
+        source: PlaybackSource | null;
+        trackIds: string[];
+        index: number;
+    };
+}
+
+export interface DevicePlayback {
+    deviceId: string;
+    deviceName: string;
+    /** This device. */
+    current: boolean;
+    /** Connected for live updates, so it can be controlled remotely. */
+    online: boolean;
+    state: PlaybackReport | null;
+    /** Unix ms of its last report. */
+    updatedAt: number | null;
+}
+
+/** What one device can ask another to do. */
+export type RemoteCommand =
+    | { kind: "play" }
+    | { kind: "pause" }
+    | { kind: "toggle" }
+    | { kind: "next" }
+    | { kind: "previous" }
+    | { kind: "seek"; position: number };
+
+/** One listen, from the server's history. */
+export interface Play {
+    trackId: string;
+    /** ISO 8601. */
+    playedAt: string;
+    deviceName: string | null;
+}
+
+const devicePlaybackSchema = z.array(
+    z.object({
+        deviceId: z.string(),
+        deviceName: z.string(),
+        current: z.boolean(),
+        online: z.boolean(),
+        state: z.looseObject({ trackId: z.string().nullable() }).nullable(),
+        updatedAt: z.number().nullable(),
+    })
+).transform(devices => devices as unknown as DevicePlayback[]);
+
+const historySchema = z.array(
+    z.object({ trackId: z.string(), playedAt: z.string(), deviceName: z.string().nullable() })
+);
 
 /** Reading Spotify for an import can take minutes for big libraries. */
 const SPOTIFY_TIMEOUT_MS = 10 * 60 * 1000;
@@ -701,6 +766,32 @@ export class ApiClient {
 
     cancelAllImports(): Promise<void> {
         return this.request("POST", "/api/spotify/import/cancel-all", null);
+    }
+
+    // ---------- Now playing, remote control, history ----------
+
+    /** Tells the server (and so the other devices) what this device plays. */
+    reportPlayback(report: PlaybackReport): Promise<void> {
+        return this.request("PUT", "/api/playback", null, report);
+    }
+
+    /** Every paired device with what it last reported playing. */
+    devicePlayback(): Promise<DevicePlayback[]> {
+        return this.request("GET", "/api/playback", devicePlaybackSchema);
+    }
+
+    /** Asks another (online) device to play, pause, skip or seek. */
+    sendCommand(deviceId: string, command: RemoteCommand): Promise<void> {
+        return this.request("POST", `/api/devices/${encodeURIComponent(deviceId)}/commands`, null, command);
+    }
+
+    recordPlay(trackId: string): Promise<void> {
+        return this.request("POST", "/api/history", null, { trackId });
+    }
+
+    /** Recent listens, newest first. */
+    history(limit = 100): Promise<Play[]> {
+        return this.request("GET", `/api/history?limit=${limit}`, historySchema);
     }
 
     /** The WebSocket address for live events (see apps/server/src/events.rs). */

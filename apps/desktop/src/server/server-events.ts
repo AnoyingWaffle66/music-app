@@ -62,6 +62,7 @@ function catchUp(): void {
     void reloadCollections();
     void reloadDeletedSongs();
     void reloadImports();
+    void import("./playback-sync").then(({ loadDevices }) => loadDevices());
 }
 
 async function handle(event: ServerEvent): Promise<void> {
@@ -117,6 +118,30 @@ async function handle(event: ServerEvent): Promise<void> {
         case "spotifyImport": {
             const { applyServerImportEvent } = await import("../spotify/import-store");
             applyServerImportEvent(event.payload as Parameters<typeof applyServerImportEvent>[0]);
+            return;
+        }
+
+        case "playback": {
+            const { applyPlaybackEvent } = await import("./playback-sync");
+            applyPlaybackEvent(event.payload as Parameters<typeof applyPlaybackEvent>[0]);
+            return;
+        }
+
+        case "presence": {
+            const { applyPresenceEvent } = await import("./playback-sync");
+            applyPresenceEvent(event.payload as Parameters<typeof applyPresenceEvent>[0]);
+            return;
+        }
+
+        case "command": {
+            const { applyCommandEvent } = await import("./playback-sync");
+            applyCommandEvent(event.payload as Parameters<typeof applyCommandEvent>[0], myDeviceId);
+            return;
+        }
+
+        case "history": {
+            const { refreshHistory } = await import("./history-store");
+            refreshHistory();
             return;
         }
 

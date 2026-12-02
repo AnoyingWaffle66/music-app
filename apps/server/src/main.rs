@@ -13,6 +13,7 @@ mod error;
 mod events;
 mod library;
 mod online;
+mod playback;
 mod routes;
 mod settings;
 mod spotify_import;
@@ -39,6 +40,8 @@ pub struct AppState {
     pub spotify: music_core::spotify::SpotifyClient,
     pub importer: spotify_import::Importer,
     pub events: Events,
+    /// Devices connected for live updates.
+    pub presence: playback::Presence,
     /// The latest progress of recent download jobs, for devices that
     /// connect midway: job id → (update, when).
     pub downloads: Mutex<std::collections::HashMap<String, (serde_json::Value, i64)>>,
@@ -110,6 +113,7 @@ impl AppState {
             spotify,
             importer: spotify_import::Importer::default(),
             events,
+            presence: playback::Presence::default(),
             downloads: Mutex::new(std::collections::HashMap::new()),
             server_id,
             started_at: now_ms(),

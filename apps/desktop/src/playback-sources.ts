@@ -10,3 +10,5 @@ export const LIKED_SONGS_SOURCE: PlaybackSource = { kind: "liked", name: "Liked 
 export function playlistSource(playlist: Playlist): PlaybackSource {
     return { kind: "playlist", id: playlist.id, name: playlist.name };
 }
+
+export const HISTORY_SOURCE: PlaybackSource = { kind: "history", name: "Recently played" };

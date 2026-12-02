@@ -18,6 +18,7 @@ import { LikeButton } from "../like-button/LikeButton";
 import { PlaybackButton } from "../playback-button/PlaybackButton";
 import { LivePlaybackProgress } from "../playback-progress/LivePlaybackProgress";
 import { VolumeControl } from "../player-controls/VolumeControl";
+import { DevicesButton } from "../devices/DevicesButton";
 import "./BottomBar.css";
 
 const selectBarState = (snapshot: PlaybackSnapshot) => ({
@@ -135,6 +136,8 @@ export function BottomBar() {
             </div>
 
             <div className="bottom-bar__right">
+                <DevicesButton />
+
                 <IconButton
                     label="Queue"
                     className="queue-button"

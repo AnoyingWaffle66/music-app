@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { usePlayback } from "../../playback-context";
+import { useLibraryStore } from "../../stores/library-store";
 import { useCollectionsStore } from "../../stores/collections-store";
 import {
     samePage,
@@ -23,6 +24,7 @@ import {
     DiscIcon,
     DownloadIcon,
     HeartFilledIcon,
+    HistoryIcon,
     LibraryIcon,
     MusicNoteIcon,
     PlusIcon,
@@ -186,6 +188,7 @@ export function Sidebar() {
     const sectionMenu = useMenuAnchor();
     const showVisualizer = useVisualizerSettingStore(state => state.showVisualizerPage);
     const settingsOpen = useNavigationStore(state => state.page.name === "settings");
+    const fromServer = useLibraryStore(state => state.source === "server");
     const activeDownloadCount = useActiveDownloadCount();
 
     return (
@@ -197,6 +200,9 @@ export function Sidebar() {
                     <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
                     <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
                     <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
+                    {fromServer && (
+                        <NavItem page={{ name: "history" }} icon={<HistoryIcon />} label="Recently played" />
+                    )}
                     {showVisualizer && (
                         <NavItem
                             page={{ name: "visualizer" }}

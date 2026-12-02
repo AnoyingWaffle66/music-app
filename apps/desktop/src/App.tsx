@@ -5,7 +5,7 @@ import { DialogHost } from "./components/dialogs/DialogHost";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { DownloadsPage } from "./pages/downloads/DownloadsPage";
 import { PlayerPage } from "./pages/player/PlayerPage";
-import { LikedSongsPage, PlaylistPage } from "./pages/playlist/CollectionPage";
+import { HistoryPage, LikedSongsPage, PlaylistPage } from "./pages/playlist/CollectionPage";
 import { PlaylistsPage } from "./pages/playlists/PlaylistsPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { SongsPage } from "./pages/songs/SongsPage";
@@ -27,6 +27,7 @@ import { refreshCollectionsQuietly } from "./stores/collections-store";
 import { refreshDeletedSongs } from "./stores/deleted-songs-store";
 import { loadSettings } from "./settings";
 import { startServerEvents, stopServerEvents } from "./server/server-events";
+import { handleRemoteCommands, useServerPlaybackSync } from "./server/playback-sync";
 import { setUpTrackEditing } from "./track-edit-actions";
 import { setUpDeletedSongs } from "./deleted-song-actions";
 
@@ -45,6 +46,8 @@ function MainView() {
             return <PlaylistPage key={page.playlistId} playlistId={page.playlistId} />;
         case "liked":
             return <LikedSongsPage />;
+        case "history":
+            return <HistoryPage />;
         case "player":
             return <PlayerPage />;
         case "visualizer":
@@ -88,6 +91,9 @@ function App() {
     useKeyboardShortcuts(controller, actions);
     useMediaSession(controller, actions);
     useServerPrefetch(controller);
+    // Server mode: share what plays here, and take commands from other devices.
+    useServerPlaybackSync(controller);
+    useEffect(() => handleRemoteCommands(controller, actions.player.togglePlayback), [controller, actions]);
     // Live updates from the server, once the library is loaded.
     useEffect(() => {
         if (!initialized) return;
