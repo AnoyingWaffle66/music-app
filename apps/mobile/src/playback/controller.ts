@@ -91,21 +91,38 @@ export class PlayerController implements SyncedPlayer {
     }
 
     private onStatus(status: AudioPlaylistStatus): void {
+        // Calls on the playlist take effect at once, but its events arrive
+        // later: an event sent before the last add/remove/skip describes a
+        // window that's gone, and its index points at the wrong song. Only
+        // events that match the playlist as it is now are used.
+        const playlist = this.playlist;
+        if (!playlist || this.loading) return;
+        if (status.trackCount !== this.windowIds.length || status.currentIndex !== playlist.currentIndex) return;
+
         const before = this.nativeStatus;
         this.nativeStatus = status;
 
         const playingId = this.windowIds[status.currentIndex];
         const current = this.queue.getCurrentTrack();
 
-        if (playingId && current && playingId !== current.id && !this.loading) {
+        if (playingId && current && playingId !== current.id) {
             // The native side moved on: the song ended, or the lock screen's buttons.
-            if (playingId === this.peekNext()?.id) this.queue.next();
-            else if (playingId === this.peekPrevious()?.id) this.queue.previous();
-            this.afterTrackChange();
+            if (playingId === this.peekNext()?.id) {
+                this.queue.next();
+                this.afterTrackChange();
+            } else if (playingId === this.peekPrevious()?.id) {
+                this.queue.previous();
+                this.afterTrackChange();
+            } else {
+                // Out of step with the queue: play the queue's song.
+                void this.loadCurrent(this.wantsPlaying);
+                return;
+            }
         } else if (
             before?.playing &&
             !status.playing &&
             this.wantsPlaying &&
+            before.currentIndex === status.currentIndex &&
             status.duration > 0 &&
             status.currentTime >= status.duration - 0.5 &&
             status.currentIndex === this.windowIds.length - 1
@@ -246,7 +263,8 @@ export class PlayerController implements SyncedPlayer {
         let uri: string;
         try {
             uri = await ensureSong(track);
-        } catch {
+        } catch (error) {
+            console.warn(`Couldn't fetch "${track.title}" (${track.id}):`, error);
             if (token !== this.loadToken) return;
             const total = this.queue.getTracks().length + this.queue.getPriorityEntries().length;
             if (skipped < total && this.queue.next()) {
@@ -267,6 +285,7 @@ export class PlayerController implements SyncedPlayer {
         playlist.clear();
         playlist.add({ uri, name: track.title });
         this.windowIds = [track.id];
+        this.nativeStatus = null;
         playlist.skipTo(0);
         if (startAt > 0) await playlist.seekTo(startAt);
         if (autoplay) playlist.play();

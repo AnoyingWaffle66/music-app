@@ -62,6 +62,7 @@ async function download(track: Track, target: File, onProgress?: (fraction: numb
             idempotent: true,
             onProgress: onProgress ? ({ bytesWritten, totalBytes }) => totalBytes > 0 && onProgress(bytesWritten / totalBytes) : undefined,
         });
+        if (part.size === 0) throw new Error(`The server sent an empty file for ${track.id}`);
         if (target.exists) target.delete();
         part.moveSync(target);
     } catch (error) {

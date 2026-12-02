@@ -20,7 +20,7 @@ function coverFile(trackId: string): File {
 /** The cover's file uri if it's on the phone already. */
 export function cachedCover(trackId: string): string | null {
     const file = coverFile(trackId);
-    return file.exists ? file.uri : null;
+    return file.exists && file.size > 0 ? file.uri : null;
 }
 
 /** The cover's file uri, fetching it if needed; null when the song has none. */
@@ -40,6 +40,12 @@ export function ensureCover(trackId: string): Promise<string | null> {
                     headers: client.authHeaders(),
                     idempotent: true,
                 });
+                if (file.size === 0) {
+                    // An empty answer: the song has no cover.
+                    file.delete();
+                    missing.add(trackId);
+                    return null;
+                }
                 return file.uri;
             } catch (error) {
                 // No cover (404) or offline: try again next session.
