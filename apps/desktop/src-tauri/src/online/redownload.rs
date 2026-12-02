@@ -29,7 +29,7 @@ use tokio::sync::watch;
 use super::{download::DownloadState, Cancel, OnlineError};
 use crate::{
     commands::{
-        music::{create_track, track_id},
+        music::create_track,
         track_edit::{rename_with_retry, sibling_temp},
     },
     models::track::Track,
@@ -240,9 +240,9 @@ fn swap_in(original: &Path, staged: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// Swaps the downloaded audio in. Returns the re-read song and its old id.
-pub fn commit(original: &Path, staged: &Path) -> Result<RedownloadResult, String> {
-    let old_id = track_id(&original.to_string_lossy());
+/// Swaps the downloaded audio in for the song `old_id`. Returns the re-read
+/// song and its old id.
+pub fn commit(original: &Path, staged: &Path, old_id: String) -> Result<RedownloadResult, String> {
     let target = swap_in(original, staged)?;
     let track = create_track(&target).ok_or("The new audio couldn't be read back.")?;
 

@@ -81,6 +81,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
             addedDuringScan = [];
             removedDuringScan = new Set();
 
+            // Before the library is published, so nothing (e.g. restoring the
+            // saved queue) reads ids in the old scheme. Imported lazily, as
+            // it depends on stores that depend on this one.
+            const { migrateLegacyTrackIds } = await import("../track-id-migration");
+            await migrateLegacyTrackIds(tracks);
+
             set({
                 tracks,
                 byId: new Map(tracks.map(track => [track.id, track])),

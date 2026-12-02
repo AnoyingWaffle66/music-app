@@ -288,33 +288,43 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
     }
 
     replaceTrackId(oldId: string, newId: string): Promise<boolean> {
+        return this.replaceTrackIds(new Map([[oldId, newId]]));
+    }
+
+    replaceTrackIds(changes: ReadonlyMap<string, string>): Promise<boolean> {
         return this.mutate(document => {
-            if (oldId === newId) return false;
+            const newIdOf = (id: string) => {
+                const newId = changes.get(id);
+                return newId !== undefined && newId !== id ? newId : null;
+            };
 
             let changed = false;
 
             for (const playlist of document.playlists) {
                 for (const entry of playlist.entries) {
-                    if (entry.trackId !== oldId) continue;
+                    const newId = newIdOf(entry.trackId);
+                    if (newId === null) continue;
                     entry.trackId = newId;
                     changed = true;
                 }
             }
 
-            const alreadyLiked = document.likedTracks.some(l => l.trackId === newId);
+            // A song liked under both ids keeps one like, the earliest seen.
+            const liked = new Set<string>();
+            const likedTracks: LikedTrack[] = [];
 
-            if (alreadyLiked) {
-                // Keep the existing like rather than liking the song twice.
-                const before = document.likedTracks.length;
-                document.likedTracks = document.likedTracks.filter(l => l.trackId !== oldId);
-                changed ||= document.likedTracks.length !== before;
-            } else {
-                for (const like of document.likedTracks) {
-                    if (like.trackId !== oldId) continue;
-                    like.trackId = newId;
-                    changed = true;
-                }
+            for (const like of document.likedTracks) {
+                const newId = newIdOf(like.trackId);
+                const trackId = newId ?? like.trackId;
+
+                if (newId !== null) changed = true;
+                if (liked.has(trackId)) continue;
+
+                liked.add(trackId);
+                likedTracks.push(newId === null ? like : { ...like, trackId });
             }
+
+            document.likedTracks = likedTracks;
 
             return changed;
         });

@@ -330,6 +330,7 @@ pub fn cancel_download(job_id: String, state: State<'_, Arc<OnlineState>>) -> bo
 #[tauri::command]
 pub async fn redownload_prepare(
     app: AppHandle,
+    track_id: String,
     path: String,
     url: String,
     music_folder: String,
@@ -339,7 +340,6 @@ pub async fn redownload_prepare(
     let original = std::path::PathBuf::from(&path);
     redownload::check_song_path(&original, std::path::Path::new(&music_folder))?;
 
-    let track_id = crate::commands::music::track_id(&path);
     let job_dir = state.downloads.job_dir(&format!("redl-{}", uuid::Uuid::new_v4()));
     let mut cancel = state.redownloads.register(&track_id, job_dir.clone())?;
 
@@ -400,23 +400,23 @@ pub async fn redownload_prepare(
     }
 }
 
-/// Swaps the audio downloaded by `redownload_prepare` in for the song at
-/// `path`, keeping its tags. When the song wasn't an m4a its id changes, and
-/// every user's playlists and likes are updated to match.
+/// Swaps the audio downloaded by `redownload_prepare` in for the song
+/// `track_id` at `path`, keeping its tags. Ids come from the audio, so the
+/// id changes, and every user's playlists and likes are updated to match.
 #[tauri::command]
 pub async fn redownload_commit(
     app: AppHandle,
+    track_id: String,
     path: String,
     state: State<'_, Arc<OnlineState>>,
 ) -> Result<RedownloadResult, OnlineError> {
-    let track_id = crate::commands::music::track_id(&path);
     let (staged, job_dir) = state
         .redownloads
         .take_staged(&track_id)
         .ok_or_else(|| OnlineError::Other("No re-download is ready for this song.".into()))?;
 
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let result = redownload::commit(std::path::Path::new(&path), &staged);
+        let result = redownload::commit(std::path::Path::new(&path), &staged, track_id);
         let _ = std::fs::remove_dir_all(&job_dir);
         result
     })
@@ -442,8 +442,7 @@ pub async fn redownload_commit(
 /// Cancels a re-download in progress, or discards one that's ready but not
 /// committed. Returns false if there was none.
 #[tauri::command]
-pub fn cancel_redownload(path: String, state: State<'_, Arc<OnlineState>>) -> bool {
-    let track_id = crate::commands::music::track_id(&path);
+pub fn cancel_redownload(track_id: String, state: State<'_, Arc<OnlineState>>) -> bool {
     let existed = state.redownloads.take_staged(&track_id).map(|(_, dir)| {
         let _ = std::fs::remove_dir_all(dir);
     });

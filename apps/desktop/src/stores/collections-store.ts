@@ -237,7 +237,17 @@ export async function appendToPlaylist(playlistId: string, trackIds: string[]): 
 export async function replaceTrackId(oldId: string, newId: string): Promise<void> {
     if (oldId === newId) return;
 
-    const changed = await run("update playlists", () => store.replaceTrackId(oldId, newId));
+    await run("update playlists", () => replaceTrackIds(new Map([[oldId, newId]])));
+}
+
+/**
+ * {@link replaceTrackId} for many tracks in one write. Resolves once the
+ * change is saved; rejects if it couldn't be, so callers can retry.
+ */
+export async function replaceTrackIds(changes: ReadonlyMap<string, string>): Promise<void> {
+    if (changes.size === 0) return;
+
+    const changed = await store.replaceTrackIds(changes);
 
     if (!changed) return;
 

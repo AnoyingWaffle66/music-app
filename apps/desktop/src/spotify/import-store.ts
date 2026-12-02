@@ -485,3 +485,22 @@ export function resumeSpotifyImport(): () => void {
 
     return unsubscribe;
 }
+
+/** Re-keys the saved Spotify positions from old track ids to new ones. */
+export function remapImportTrackIds(changes: ReadonlyMap<string, string>): void {
+    const { positions } = get();
+    let changed = false;
+    const remapped: ImportState["positions"] = {};
+
+    for (const [playlistId, byTrack] of Object.entries(positions)) {
+        remapped[playlistId] = {};
+
+        for (const [trackId, position] of Object.entries(byTrack)) {
+            const newId = changes.get(trackId) ?? trackId;
+            if (newId !== trackId) changed = true;
+            remapped[playlistId][newId] ??= position;
+        }
+    }
+
+    if (changed) set({ positions: remapped });
+}

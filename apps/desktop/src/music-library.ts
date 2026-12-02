@@ -6,3 +6,7 @@ export async function scanMusicFolder(path: string): Promise<Track[]> {
         path
     });
 }
+/** Each uri's path-based id from before ids came from the audio. */
+export async function legacyTrackIds(uris: string[]): Promise<Record<string, string>> {
+    return await invoke<Record<string, string>>("legacy_track_ids", { uris });
+}

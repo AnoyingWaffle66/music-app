@@ -37,4 +37,10 @@ export interface UserLibraryStore {
      * deleted song downloaded again). Resolves to whether anything changed.
      */
     replaceTrackId(oldId: string, newId: string): Promise<boolean>;
+
+    /**
+     * {@link replaceTrackId} for many tracks at once (e.g. migrating every id
+     * to a new scheme), as one write. Maps old ids to new ids.
+     */
+    replaceTrackIds(changes: ReadonlyMap<string, string>): Promise<boolean>;
 }

@@ -27,6 +27,20 @@ rodio = { version = "0.23", default-features = false, features = [
     "symphonia-aiff",
     "symphonia-pcm",
 ] }
+# Track ids hash the encoded audio packets (not the tags), so demuxers only.
+# Same version and formats as rodio's copy, so it's one build of symphonia.
+symphonia = { version = "0.5.5", default-features = false, features = [
+    "mp3",
+    "flac",
+    "isomp4",
+    "aac",
+    "alac",
+    "ogg",
+    "vorbis",
+    "wav",
+    "aiff",
+    "pcm",
+] }
 walkdir = "2.5.1"
 lofty = "0.22"
 uuid = { version = "1", features = ["v4"] }

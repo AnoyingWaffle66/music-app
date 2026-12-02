@@ -114,8 +114,14 @@ async function changeCover(track: Track, source: CoverSource): Promise<void> {
     }
 
     try {
+        // A cover lives in the tags, outside the audio the id comes from, so
+        // the song keeps its id. Kept explicitly: a copy of another song has
+        // an id the scan derived from its path, which a re-read doesn't know.
         const result = await replaceFile(track.id, () =>
-            invoke<CoverResult>("set_track_cover", { path: track.uri, source })
+            invoke<CoverResult>("set_track_cover", { path: track.uri, source }).then(result => ({
+                ...result,
+                track: { ...result.track, id: track.id },
+            }))
         );
 
         useLibraryStore.getState().addTracks([result.track]);
@@ -226,7 +232,7 @@ export async function redownloadTrack(track: Track): Promise<void> {
     }));
 
     try {
-        await invoke("redownload_prepare", { path: track.uri, url, musicFolder });
+        await invoke("redownload_prepare", { trackId: track.id, path: track.uri, url, musicFolder });
     } catch (error) {
         removeJob(track.id);
 
@@ -240,7 +246,7 @@ export async function redownloadTrack(track: Track): Promise<void> {
 
     try {
         const result = await replaceFile(track.id, () =>
-            invoke<RedownloadResult>("redownload_commit", { path: track.uri })
+            invoke<RedownloadResult>("redownload_commit", { trackId: track.id, path: track.uri })
         );
 
         const library = useLibraryStore.getState();
@@ -264,14 +270,14 @@ export async function redownloadTrack(track: Track): Promise<void> {
     } catch (error) {
         console.error(`Failed to replace song file: ${describeOnlineError(error)}`);
         notify(`Couldn't replace “${track.title}”: ${describeOnlineError(error)}`);
-        void invoke("cancel_redownload", { path: track.uri }).catch(() => {});
+        void invoke("cancel_redownload", { trackId: track.id }).catch(() => {});
     } finally {
         removeJob(track.id);
     }
 }
 
-export function cancelRedownload(track: Pick<Track, "uri">): void {
-    void invoke("cancel_redownload", { path: track.uri }).catch(error =>
+export function cancelRedownload(track: Pick<Track, "id">): void {
+    void invoke("cancel_redownload", { trackId: track.id }).catch(error =>
         console.error(`Failed to cancel re-download: ${error}`)
     );
 }

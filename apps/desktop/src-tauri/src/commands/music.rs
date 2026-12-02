@@ -54,10 +54,124 @@ fn get_metadata_string(
 // Music scanning
 // ------------------------------------------------------------
 
-/// Stable across rescans and restarts, so React keys and anything that refers
-/// to a track by id (e.g. future playlists) survive a rescan.
-pub(crate) fn track_id(uri: &str) -> String {
-    blake3::hash(uri.as_bytes()).to_hex().as_str()[..32].to_string()
+/// How much encoded audio a track id covers. Enough to tell any two
+/// recordings or encodes apart, while reading only the start of each file.
+const CONTENT_ID_BYTES: usize = 1024 * 1024;
+
+fn short_hash(hash: blake3::Hash) -> String {
+    hash.to_hex().as_str()[..32].to_string()
+}
+
+/// The id tracks had before ids were based on content: a hash of the file's
+/// path. Still used for files whose audio can't be read, and to migrate
+/// playlists, likes and the saved queue from old ids.
+pub(crate) fn legacy_track_id(uri: &str) -> String {
+    short_hash(blake3::hash(uri.as_bytes()))
+}
+
+/// Identifies a song by its encoded audio: a hash of the first
+/// [`CONTENT_ID_BYTES`] of the default track's packets, plus its sample rate
+/// and length. Tags and embedded covers live outside the packets, so editing
+/// them keeps the id; moving, renaming or copying the file to another device
+/// keeps it too. Replacing the audio (a re-download) changes it.
+///
+/// None when the file can't be demuxed.
+pub(crate) fn content_track_id(path: &Path) -> Option<String> {
+    use symphonia::core::{
+        formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
+    };
+
+    let file = fs::File::open(path).ok()?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|ext| ext.to_str()) {
+        hint.with_extension(extension);
+    }
+
+    let mut format = symphonia::default::get_probe()
+        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+        .ok()?
+        .format;
+
+    let track = format.default_track()?;
+    let audio_track = track.id;
+
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"music-track-v1\0");
+    hasher.update(&track.codec_params.sample_rate.unwrap_or(0).to_le_bytes());
+    hasher.update(&track.codec_params.n_frames.unwrap_or(0).to_le_bytes());
+
+    let mut hashed = 0;
+
+    while hashed < CONTENT_ID_BYTES {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            // End of stream, or data past the audio that isn't a packet.
+            Err(_) => break,
+        };
+
+        if packet.track_id() != audio_track {
+            continue;
+        }
+
+        hasher.update(&packet.data);
+        hashed += packet.data.len();
+    }
+
+    // A file with no audio packets has nothing to identify it by.
+    (hashed > 0).then(|| short_hash(hasher.finalize()))
+}
+
+/// The id for the file at `path`: its content id, or the path-based id when
+/// the audio can't be read.
+pub(crate) fn track_id_for(path: &Path) -> String {
+    content_track_id(path).unwrap_or_else(|| legacy_track_id(&path.to_string_lossy()))
+}
+
+/// Copies of the same audio share a content id, but ids must be unique. The
+/// copy whose path (relative to `root`) sorts first keeps the content id; the
+/// others get one derived from it and their relative path, which is the same
+/// on every device that has the same folder layout.
+fn disambiguate_duplicate_ids(tracks: &mut [Track], root: &Path) {
+    let relative = |track: &Track| -> String {
+        let path = Path::new(&track.uri);
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+
+    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+
+    for (index, track) in tracks.iter().enumerate() {
+        by_id.entry(track.id.clone()).or_default().push(index);
+    }
+
+    for (id, mut indices) in by_id {
+        if indices.len() < 2 {
+            continue;
+        }
+
+        indices.sort_by_cached_key(|&index| relative(&tracks[index]));
+
+        for &index in &indices[1..] {
+            let key = format!("{}\0{}", id, relative(&tracks[index]));
+            tracks[index].id = short_hash(blake3::hash(key.as_bytes()));
+        }
+    }
+}
+
+/// Maps each uri to the path-based id it had before content ids, so the
+/// frontend can migrate ids it saved.
+#[tauri::command]
+pub fn legacy_track_ids(uris: Vec<String>) -> HashMap<String, String> {
+    uris.into_iter()
+        .map(|uri| {
+            let id = legacy_track_id(&uri);
+            (uri, id)
+        })
+        .collect()
 }
 
 pub(crate) fn create_track(path: &Path) -> Option<Track> {
@@ -109,7 +223,7 @@ pub(crate) fn create_track(path: &Path) -> Option<Track> {
     let uri = path.to_string_lossy().into_owned();
 
     Some(Track {
-        id: track_id(&uri),
+        id: track_id_for(path),
         title,
         artist,
         album,
@@ -135,7 +249,8 @@ pub(crate) fn create_track(path: &Path) -> Option<Track> {
 
 /// Bump when `Track` or the extraction logic changes so stale indexes are
 /// discarded instead of serving outdated metadata.
-const LIBRARY_INDEX_VERSION: u32 = 2;
+/// Version 3: ids are content ids instead of path hashes.
+const LIBRARY_INDEX_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct FileFingerprint {
@@ -265,7 +380,11 @@ fn scan_music_folder_blocking(
         eprintln!("Failed to save library index: {}", error);
     }
 
+    // The index keeps each file's own content id; duplicates are resolved
+    // per scan, since which copy keeps the id depends on the others.
     let mut tracks: Vec<Track> = scanned.into_iter().map(|(_, track)| track).collect();
+
+    disambiguate_duplicate_ids(&mut tracks, &root);
 
     tracks.sort_by_cached_key(|track| track.title.to_lowercase());
 
@@ -414,4 +533,140 @@ pub async fn get_track_artwork(
     .map_err(|error| {
         format!("Artwork extraction task failed: {}", error)
     })?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::{
+        config::WriteOptions,
+        tag::{Accessor, Tag, TagType},
+    };
+
+    /// A mono 16-bit WAV whose samples follow `seed`, long enough to span
+    /// several packets.
+    fn write_wav(path: &Path, seed: u16) {
+        let samples: Vec<u8> = (0..44_100u32)
+            .flat_map(|i| ((i as u16).wrapping_mul(seed)).to_le_bytes())
+            .collect();
+
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&44_100u32.to_le_bytes());
+        bytes.extend_from_slice(&(44_100u32 * 2).to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&samples);
+
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("track-id-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn content_id_survives_tag_edits_and_moves() {
+        let dir = temp_dir();
+        let path = dir.join("song.wav");
+        write_wav(&path, 7);
+
+        let before = content_track_id(&path).expect("wav should be readable");
+        let size_before = fs::metadata(&path).unwrap().len();
+
+        let mut tagged = lofty::read_from_path(&path).unwrap();
+        let mut tag = Tag::new(TagType::Id3v2);
+        tag.set_title("A new title".into());
+        tag.set_artist("Someone".into());
+        tagged.insert_tag(tag);
+        tagged.save_to_path(&path, WriteOptions::default()).unwrap();
+
+        // The tag really was written, so the file's bytes changed.
+        assert!(fs::metadata(&path).unwrap().len() > size_before);
+        assert_eq!(content_track_id(&path).as_deref(), Some(before.as_str()));
+
+        let moved = dir.join("elsewhere").join("renamed.wav");
+        fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        fs::rename(&path, &moved).unwrap();
+        assert_eq!(content_track_id(&moved).as_deref(), Some(before.as_str()));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn different_audio_gets_a_different_id() {
+        let dir = temp_dir();
+        write_wav(&dir.join("a.wav"), 7);
+        write_wav(&dir.join("b.wav"), 11);
+
+        assert_ne!(
+            content_track_id(&dir.join("a.wav")),
+            content_track_id(&dir.join("b.wav"))
+        );
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unreadable_files_fall_back_to_the_path_id() {
+        let dir = temp_dir();
+        let path = dir.join("broken.mp3");
+        fs::write(&path, b"not audio").unwrap();
+
+        assert_eq!(content_track_id(&path), None);
+        assert_eq!(track_id_for(&path), legacy_track_id(&path.to_string_lossy()));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn duplicate_copies_get_unique_stable_ids() {
+        let root = Path::new("/music");
+        let track = |uri: &str| create_track_stub("same", uri);
+        let mut tracks = vec![
+            track("/music/b/copy.wav"),
+            track("/music/a/original.wav"),
+            create_track_stub("other", "/music/c.wav"),
+        ];
+
+        disambiguate_duplicate_ids(&mut tracks, root);
+
+        // The copy whose relative path sorts first keeps the content id.
+        assert_eq!(tracks[1].id, "same");
+        assert_ne!(tracks[0].id, "same");
+        assert_eq!(tracks[2].id, "other");
+
+        // The same layout gives the same ids, whatever order the scan found them in.
+        let mut again = vec![track("/music/a/original.wav"), track("/music/b/copy.wav")];
+        disambiguate_duplicate_ids(&mut again, root);
+        assert_eq!(again[1].id, tracks[0].id);
+    }
+
+    fn create_track_stub(id: &str, uri: &str) -> Track {
+        Track {
+            id: id.into(),
+            title: "t".into(),
+            artist: None,
+            album: None,
+            genre: None,
+            year: None,
+            track_number: None,
+            disc_number: None,
+            duration: None,
+            isrc: None,
+            musicbrainz_recording_id: None,
+            cover_art: None,
+            source_id: "local".into(),
+            uri: uri.into(),
+        }
+    }
 }

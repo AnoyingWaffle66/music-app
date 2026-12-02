@@ -149,6 +149,7 @@ pub fn run() {
             online::online_preview_url,
             online::redownload_prepare,
             online::redownload_commit,
+            commands::music::legacy_track_ids,
             online::cancel_redownload,
             spotify::spotify_status,
             spotify::spotify_connect,
