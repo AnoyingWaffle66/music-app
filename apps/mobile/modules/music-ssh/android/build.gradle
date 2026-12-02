@@ -11,6 +11,8 @@ android {
   defaultConfig {
     versionCode 1
     versionName "0.1.0"
+    // Applied to the app's release build.
+    consumerProguardFiles "proguard-rules.pro"
   }
 }
 
