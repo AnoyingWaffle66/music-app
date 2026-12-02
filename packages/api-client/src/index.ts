@@ -79,25 +79,13 @@ export const serverInfoSchema = z.object({
 });
 export type ServerInfo = z.infer<typeof serverInfoSchema>;
 
+/** The little a device can change on the server; everything else is fixed. */
 export const serverSettingsSchema = z.object({
-    libraryPath: z.string().nullable(),
-    watchLibrary: z.boolean(),
-    namingTemplate: z.string(),
-    maxConcurrentDownloads: z.number(),
-    trashPath: z.string().nullable(),
-    trashRetentionDays: z.number(),
-    ytDlpAutoUpdate: z.boolean(),
     spotifyClientId: z.string().nullable(),
 });
 export type ServerSettings = z.infer<typeof serverSettingsSchema>;
 export type ServerSettingsPatch = Partial<ServerSettings>;
 
-export const dirListingSchema = z.object({
-    path: z.string().nullable(),
-    parent: z.string().nullable(),
-    entries: z.array(z.object({ name: z.string(), path: z.string() })),
-});
-export type DirListing = z.infer<typeof dirListingSchema>;
 
 /**
  * A song as the server lists it: `uri` is its path inside the server's
@@ -804,9 +792,4 @@ export class ApiClient {
         return this.token;
     }
 
-    /** Subfolders of `path` on the server; omit it for the roots (drives). */
-    listDirs(path?: string | null): Promise<DirListing> {
-        const query = path ? `?path=${encodeURIComponent(path)}` : "";
-        return this.request("GET", `/api/fs/dirs${query}`, dirListingSchema);
-    }
 }

@@ -21,11 +21,9 @@ pub async fn update(
 ) -> ApiResult<Json<ServerSettings>> {
     // Validating folders touches the disk; keep it off the async workers.
     let db_state = state.clone();
-    let settings = tokio::task::spawn_blocking(move || settings::update(&db_state.db, patch, &db_state.config.data_dir))
+    let settings = tokio::task::spawn_blocking(move || settings::update(&db_state.db, patch))
         .await
         .map_err(|error| crate::error::ApiError::Internal(error.to_string()))??;
-
-    state.apply_library_settings(&settings);
 
     Ok(Json(settings))
 }

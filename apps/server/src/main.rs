@@ -15,6 +15,7 @@ mod library;
 mod online;
 mod playback;
 mod routes;
+mod service;
 mod settings;
 mod spotify_import;
 mod trash;
@@ -53,35 +54,28 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Points the library at the library folder setting. Call within a
-    /// Tokio runtime, at startup and whenever the settings change.
-    pub fn apply_library_settings(&self, settings: &settings::ServerSettings) {
-        let library = settings.library_path.as_ref().map(PathBuf::from);
-        // Saved before the check existed: refuse it rather than scan the
-        // server's own files.
-        let conflict = library.as_deref().and_then(|library| {
-            settings::folder_conflict(
-                library,
-                &self.config.data_dir,
-                &settings::trash_dir(settings, &self.config.data_dir),
-            )
-        });
+    /// Starts the library (folder from the boot config) and downloads with
+    /// the app's fixed behaviour. Call once, within a Tokio runtime.
+    pub fn start_library(&self) {
+        let library = &self.config.library_dir;
 
-        match conflict {
-            Some(conflict) => {
-                eprintln!("Not using the library folder: {}", conflict);
-                self.library.configure(None, false);
-                self.library.set_problem(Some(conflict));
-            }
-            None => {
-                self.library.set_problem(None);
-                self.library.configure(library, settings.watch_library);
-            }
+        if let Some(conflict) = settings::folder_conflict(library, &self.config.data_dir) {
+            eprintln!("Not using the library folder: {}", conflict);
+            self.library.set_problem(Some(conflict));
+            self.library.configure(None, false);
+        } else if let Err(error) = std::fs::create_dir_all(library) {
+            let problem = format!("Couldn't create the library folder {}: {}", library.display(), error);
+            eprintln!("{}", problem);
+            self.library.set_problem(Some(problem));
+        } else {
+            self.library.set_problem(None);
+            self.library.configure(Some(library.clone()), true);
         }
+
         self.online.configure(
-            Some(settings.naming_template.clone()),
-            settings.max_concurrent_downloads as usize,
-            settings.yt_dlp_auto_update,
+            Some(settings::NAMING_TEMPLATE.to_string()),
+            settings::MAX_CONCURRENT_DOWNLOADS,
+            true,
         );
     }
 }
@@ -177,14 +171,18 @@ mod tests {
 
 enum Command {
     Serve,
-    PairingCode,
+    PairingCode { json: bool },
+    Service(String),
     Help,
     Version,
 }
 
+const SERVICE_ACTIONS: &[&str] = &["install", "start", "stop", "status", "uninstall"];
+
 fn parse_args() -> Result<(Command, Option<PathBuf>), String> {
     let mut command = None;
     let mut config = None;
+    let mut json = false;
     let mut args = std::env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -192,15 +190,45 @@ fn parse_args() -> Result<(Command, Option<PathBuf>), String> {
             "--config" | "-c" => {
                 config = Some(PathBuf::from(args.next().ok_or("--config needs a path")?));
             }
+            "--json" => json = true,
             "--help" | "-h" | "help" => command = Some(Command::Help),
             "--version" | "-V" => command = Some(Command::Version),
             "serve" if command.is_none() => command = Some(Command::Serve),
-            "pairing-code" if command.is_none() => command = Some(Command::PairingCode),
+            "pairing-code" if command.is_none() => command = Some(Command::PairingCode { json: false }),
+            "service" if command.is_none() => {
+                let action = args.next().ok_or("service needs an action: install, start, stop, status or uninstall")?;
+                if !SERVICE_ACTIONS.contains(&action.as_str()) {
+                    return Err(format!("Unknown service action: {}", action));
+                }
+                command = Some(Command::Service(action));
+            }
             other => return Err(format!("Unknown argument: {}", other)),
         }
     }
 
-    Ok((command.unwrap_or(Command::Serve), config))
+    let command = match command.unwrap_or(Command::Serve) {
+        Command::PairingCode { .. } => Command::PairingCode { json },
+        other => other,
+    };
+
+    Ok((command, config))
+}
+
+/// Runs a `service` action and prints its outcome as JSON, for the app.
+fn run_service(action: &str, config: Option<PathBuf>) -> Result<(), String> {
+    let config = config.unwrap_or_else(|| PathBuf::from("server.toml"));
+    let paths = service::Paths::new(&config)?;
+
+    let status = match action {
+        "install" => service::install(&paths)?,
+        "start" => service::start(&paths)?,
+        "stop" => service::stop(&paths)?,
+        "uninstall" => service::uninstall(&paths)?,
+        _ => service::status(&paths),
+    };
+
+    println!("{}", serde_json::to_string(&status).map_err(|error| error.to_string())?);
+    Ok(())
 }
 
 const HELP: &str = "\
@@ -208,14 +236,22 @@ music-server: the self-hosted server for the music app
 
 Usage:
   music-server [serve] [--config PATH]          Run the server
-  music-server pairing-code [--config PATH]     Print a code to pair a device
+  music-server pairing-code [--json] [--config PATH]
+                                                Print a code to pair a device
+  music-server service install|start|stop|status|uninstall [--config PATH]
+                                                Run in the background (Linux)
 
 The config file defaults to ./server.toml (see server.example.toml).
 ";
 
-fn print_pairing_code(state: &AppState) -> Result<(), String> {
-    let (code, _) = auth::create_pairing_code(state).map_err(|error| format!("{:?}", error))?;
+fn print_pairing_code(state: &AppState, json: bool) -> Result<(), String> {
+    let (code, expires_at) = auth::create_pairing_code(state).map_err(|error| format!("{:?}", error))?;
     let minutes = auth::PAIRING_CODE_TTL_MS / 60_000;
+
+    if json {
+        println!("{}", serde_json::json!({ "code": code, "expiresAt": expires_at }));
+        return Ok(());
+    }
 
     println!();
     println!("  Pairing code: {}   (valid for {} minutes, single use)", code, minutes);
@@ -243,12 +279,8 @@ async fn serve(state: AppState) -> Result<(), String> {
     println!("  Listening on http://{}", config.listen);
     println!("  Data: {}", config.data_dir.display());
 
-    let settings = settings::load(&state.db).map_err(|error| format!("{:?}", error))?;
-    match &settings.library_path {
-        Some(path) => println!("  Library: {}", path),
-        None => println!("  Library: not set yet (choose it in the app: Settings > Server)"),
-    }
-    state.apply_library_settings(&settings);
+    println!("  Library: {}", config.library_dir.display());
+    state.start_library();
     trash::spawn_purger(state.clone());
     // Imports interrupted by a restart carry on.
     spotify_import::resume(&state);
@@ -257,7 +289,7 @@ async fn serve(state: AppState) -> Result<(), String> {
 
     if paired == 0 {
         println!("  No devices are paired yet.");
-        print_pairing_code(&state)?;
+        print_pairing_code(&state, false)?;
     } else {
         println!("  {} paired device(s). For a pairing code, run: music-server pairing-code", paired);
     }
@@ -281,7 +313,8 @@ fn main() -> ExitCode {
             println!("music-server {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Command::PairingCode => open_state(config).and_then(|state| print_pairing_code(&state)),
+        Command::PairingCode { json } => open_state(config).and_then(|state| print_pairing_code(&state, json)),
+        Command::Service(action) => run_service(&action, config),
         Command::Serve => {
             let state = open_state(config)?;
             tokio::runtime::Runtime::new()

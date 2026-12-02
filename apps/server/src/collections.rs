@@ -173,13 +173,31 @@ fn touch(tx: &Transaction, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub fn create_playlist(db: &Db, name: &str, description: Option<String>) -> ApiResult<Playlist> {
+/// Creates a playlist. A device may choose its `id` (playlists made
+/// offline, sent later): if that playlist exists already, it's returned
+/// as it is, so sending the same creation twice is harmless.
+pub fn create_playlist(db: &Db, name: &str, description: Option<String>, id: Option<String>) -> ApiResult<Playlist> {
     let name = check_name(name)?;
     let description = check_description(description)?;
-    let id = uuid::Uuid::new_v4().to_string();
+    let id = match id {
+        Some(id) => {
+            check_id("id", &id)?;
+            id
+        }
+        None => uuid::Uuid::new_v4().to_string(),
+    };
     let now = iso_now();
 
     db.transaction(|tx| {
+        let exists = tx
+            .query_row("SELECT 1 FROM playlists WHERE id = ?1", params![id], |_| Ok(()))
+            .optional()?
+            .is_some();
+
+        if exists {
+            return playlist_in(tx, &id);
+        }
+
         tx.execute(
             "INSERT INTO playlists (id, name, description, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
             params![id, name, description, now],
@@ -430,7 +448,7 @@ mod tests {
     #[test]
     fn playlists_add_move_remove_like_the_local_store() {
         let db = Db::open_in_memory();
-        let playlist = create_playlist(&db, "  Road trip ", None).unwrap();
+        let playlist = create_playlist(&db, "  Road trip ", None, None).unwrap();
         assert_eq!(playlist.name, "Road trip");
         assert_eq!(playlist.owner_id, OWNER_ID);
 
@@ -478,7 +496,7 @@ mod tests {
         // An existing like keeps its date.
         assert_ne!(liked.iter().find(|l| l.track_id == "a").unwrap().liked_at, "1999-01-01T00:00:00.000Z");
 
-        let playlist = create_playlist(&db, "P", None).unwrap();
+        let playlist = create_playlist(&db, "P", None, None).unwrap();
         add_tracks(&db, &playlist.id, &["a".to_string(), "x".to_string()]).unwrap();
 
         // a → b: b is already liked, so a's like goes; the entry moves.
@@ -490,6 +508,21 @@ mod tests {
 
         let liked = set_liked(&db, "b", false).unwrap();
         assert!(liked.is_empty());
+    }
+
+    #[test]
+    fn playlists_can_be_created_with_a_chosen_id_once() {
+        let db = Db::open_in_memory();
+        let id = "33333333-3333-3333-3333-333333333333".to_string();
+        let made = create_playlist(&db, "Offline", None, Some(id.clone())).unwrap();
+        assert_eq!(made.id, id);
+
+        // Sent again (an offline change replayed twice): the same playlist.
+        let again = create_playlist(&db, "Other name", None, Some(id.clone())).unwrap();
+        assert_eq!(again.name, "Offline");
+        assert_eq!(playlists(&db).unwrap().len(), 1);
+
+        assert!(create_playlist(&db, "Bad", None, Some("../x".into())).is_err());
     }
 
     #[test]

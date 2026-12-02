@@ -11,9 +11,8 @@ import {
     type ServerHealth,
     type ServerInfo,
     type ServerSettings,
-    type ServerSettingsPatch,
 } from "@music/api-client";
-import type { DownloaderStatus, Track } from "@music/shared-types";
+import type { Track } from "@music/shared-types";
 import { scanMusicFolder } from "../music-library";
 import { notify } from "../stores/ui-store";
 import { loadSettings, mergeSettings, type LibraryMode, type ServerConnection } from "../settings";
@@ -44,8 +43,6 @@ interface ServerSessionState {
     settings: ServerSettings | null;
     library: LibraryStatus | null;
     cacheUsage: { bytes: number; files: number } | null;
-    /** yt-dlp and friends on the server, once loaded. */
-    tools: DownloaderStatus | null;
     upload: UploadState;
     copyCollections: CopyCollectionsState;
 }
@@ -98,7 +95,6 @@ export const useServerSession = create<ServerSessionState>(() => ({
     settings: null,
     library: null,
     cacheUsage: null,
-    tools: null,
     upload: { phase: "idle" },
     copyCollections: { phase: "idle" },
 }));
@@ -399,35 +395,6 @@ export function clearPairingCode(): void {
 
 // ---------- The server's library ----------
 
-/**
- * Saves server settings. Resolves with the field and message of a
- * validation error (to show by its input), or null when saved.
- */
-export async function updateServerSettings(
-    patch: ServerSettingsPatch
-): Promise<{ field: string | null; message: string } | null> {
-    try {
-        const client = await serverClient();
-        const settings = await client.updateSettings(patch);
-        set({ settings, error: null });
-
-        // Changing the folder starts a scan on the server.
-        if ("libraryPath" in patch) {
-            set({ library: await client.libraryStatus() });
-            void waitForScan();
-        }
-
-        return null;
-    } catch (error) {
-        if (error instanceof ApiError && error.kind === "invalid") {
-            return { field: error.field ?? null, message: error.message };
-        }
-
-        handleError(error, "save the server settings");
-        return { field: null, message: describeServerError(error) };
-    }
-}
-
 let watchingScan = false;
 
 /** Follows a server scan to its end, then reloads the songs in server mode. */
@@ -460,11 +427,6 @@ export async function rescanServerLibrary(): Promise<void> {
     } catch (error) {
         handleError(error, "rescan the server's library");
     }
-}
-
-/** Subfolders of `path` on the server (the drives when null). */
-export async function listServerFolders(path: string | null) {
-    return (await serverClient()).listDirs(path);
 }
 
 // ---------- Offline cache ----------
@@ -607,21 +569,3 @@ export function resetCopyCollections(): void {
     set({ copyCollections: { phase: "idle" } });
 }
 
-// ---------- yt-dlp on the server ----------
-
-export async function loadTools(): Promise<void> {
-    try {
-        set({ tools: await (await serverClient()).tools() });
-    } catch (error) {
-        handleError(error, "check yt-dlp on the server");
-    }
-}
-
-export async function updateTools(): Promise<void> {
-    try {
-        set({ tools: await (await serverClient()).updateTools(), error: null });
-        notify("yt-dlp is up to date");
-    } catch (error) {
-        handleError(error, "update yt-dlp on the server");
-    }
-}

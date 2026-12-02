@@ -3,7 +3,6 @@ import {
     ApiError,
     isLocalNetworkUrl,
     normalizeServerUrl,
-    type DirListing,
     type ServerDevice,
 } from "@music/api-client";
 import { FolderIcon } from "../../components/icons/icons";
@@ -11,19 +10,15 @@ import { pluralize } from "../../format";
 import {
     cancelUpload,
     clearCache,
-    loadTools,
-    updateTools,
     copyCollectionsToServer,
     resetCopyCollections,
     findSongsToUpload,
-    listServerFolders,
     loadCacheUsage,
     rescanServerLibrary,
     resetUpload,
     setCacheLimit,
     setLibraryMode,
     startUpload,
-    updateServerSettings,
     checkServerAddress,
     clearPairingCode,
     createPairingCode,
@@ -362,9 +357,6 @@ function PairedServer() {
 
             {status.kind === "online" && (
                 <>
-                    <ServerLibrary />
-                    <ServerDownloads />
-                    <ServerTrash />
                     <UploadSongs />
                 </>
             )}
@@ -581,10 +573,8 @@ const LIBRARY_MODE_OPTIONS: readonly { value: LibraryMode; label: string }[] = [
 
 function LibraryModeChoice() {
     const mode = useServerSession(state => state.libraryMode);
-    const settings = useServerSession(state => state.settings);
-    const status = useServerSession(state => state.status);
     const offline = useLibraryStore(state => state.offline);
-    const noServerLibrary = status.kind === "online" && settings !== null && settings.libraryPath === null;
+    const noServerLibrary = false;
 
     return (
         <div className="server-group">
@@ -605,205 +595,6 @@ function LibraryModeChoice() {
                       ? "Choose the server's library folder below to play from the server."
                       : "Songs, playlists and likes are this device's own. Switching shows the server's instead; copy this device's to the server below to keep them."}
             </p>
-        </div>
-    );
-}
-
-function formatScanned(ms: number | null): string {
-    return ms === null ? "not scanned yet" : `scanned ${formatAgo(ms)}`;
-}
-
-function ServerLibrary() {
-    const settings = useServerSession(state => state.settings);
-    const library = useServerSession(state => state.library);
-    const [path, setPath] = useState(settings?.libraryPath ?? "");
-    const [browsing, setBrowsing] = useState(false);
-    const [saving, setSaving] = useState(false);
-    const [fieldError, setFieldError] = useState<string | null>(null);
-
-    useEffect(() => setPath(settings?.libraryPath ?? ""), [settings?.libraryPath]);
-
-    if (!settings) return null;
-
-    const changed = path.trim() !== (settings.libraryPath ?? "");
-
-    const save = async (value: string) => {
-        setSaving(true);
-        const error = await updateServerSettings({ libraryPath: value.trim() || null });
-        setSaving(false);
-        setFieldError(error?.message ?? null);
-
-        if (error) return;
-
-        notify(value.trim() ? "Library folder saved; the server is scanning it" : "Library folder cleared");
-
-        // Setting the server's library doesn't change where this device plays
-        // and downloads from; offer to, so it isn't missed.
-        if (value.trim() && useServerSession.getState().libraryMode === "local") {
-            const confirmed = await confirmDialog({
-                title: "Use the server's library on this device?",
-                message:
-                    "This device still plays from, and downloads into, its own music folder. Switch it to the server's library? You can switch back any time under “Play music from”.",
-                confirmLabel: "Use the server's library",
-            });
-
-            if (confirmed) await setLibraryMode("server");
-        }
-    };
-
-    return (
-        <div className="server-group">
-            <h3 className="settings-card__subtitle">Server's library</h3>
-            <p className="settings-card__text">
-                The folder on the server that songs are read from. Downloads made through the server will
-                be saved here too.
-            </p>
-            <form
-                className="settings-row"
-                onSubmit={event => {
-                    event.preventDefault();
-                    if (changed && !saving) void save(path);
-                }}
-            >
-                <input
-                    className="text-input settings-row__input"
-                    value={path}
-                    placeholder="Folder on the server, e.g. D:\Music or /srv/music"
-                    spellCheck={false}
-                    aria-label="Server library folder"
-                    onChange={event => {
-                        setPath(event.target.value);
-                        setFieldError(null);
-                    }}
-                />
-                <button
-                    type="button"
-                    className="button button--secondary page__icon-button"
-                    onClick={() => setBrowsing(open => !open)}
-                >
-                    <FolderIcon />
-                    Browse…
-                </button>
-                {changed && (
-                    <button type="submit" className="button button--primary" disabled={saving}>
-                        {saving ? "Saving…" : "Save"}
-                    </button>
-                )}
-            </form>
-            {fieldError && <p className="page__error">{fieldError}</p>}
-
-            {browsing && (
-                <ServerFolderBrowser
-                    start={path.trim() || settings.libraryPath}
-                    onPick={picked => {
-                        setBrowsing(false);
-                        setPath(picked);
-                        void save(picked);
-                    }}
-                    onClose={() => setBrowsing(false)}
-                />
-            )}
-
-            {settings.libraryPath && library && (
-                <div className="settings-row">
-                    <span className="settings-row__status">
-                        {library.scanning ? (
-                            <>
-                                <span className="spinner" aria-hidden="true" />
-                                Scanning… {library.trackCount > 0 && pluralize(library.trackCount, "song")}
-                            </>
-                        ) : (
-                            <>
-                                {pluralize(library.trackCount, "song")} · {formatScanned(library.scannedAt)}
-                            </>
-                        )}
-                    </span>
-                    <button
-                        className="button button--secondary"
-                        disabled={library.scanning}
-                        onClick={() => void rescanServerLibrary()}
-                    >
-                        Rescan
-                    </button>
-                </div>
-            )}
-            {library?.error && <p className="page__error">{library.error}</p>}
-
-            <label className="settings-check">
-                <input
-                    type="checkbox"
-                    checked={settings.watchLibrary}
-                    onChange={event => void updateServerSettings({ watchLibrary: event.target.checked })}
-                />
-                Rescan automatically when files in the folder change
-            </label>
-        </div>
-    );
-}
-
-function ServerFolderBrowser({
-    start,
-    onPick,
-    onClose,
-}: {
-    start: string | null;
-    onPick: (path: string) => void;
-    onClose: () => void;
-}) {
-    const [listing, setListing] = useState<DirListing | null>(null);
-    const [error, setError] = useState<string | null>(null);
-
-    const open = async (path: string | null) => {
-        try {
-            setListing(await listServerFolders(path));
-            setError(null);
-        } catch (failure) {
-            // A typed path that doesn't exist: start from the drives instead.
-            if (path !== null && failure instanceof ApiError && failure.kind === "notFound") return open(null);
-            setError(describeServerError(failure));
-        }
-    };
-
-    useEffect(() => {
-        void open(start);
-        // Only the starting folder; navigation happens through `open`.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    return (
-        <div className="server-browser">
-            <div className="server-browser__bar">
-                <code className="server-browser__path">{listing?.path ?? "This server"}</code>
-                {listing?.path && (
-                    <button className="button button--primary" onClick={() => onPick(listing.path!)}>
-                        Use this folder
-                    </button>
-                )}
-                <button className="button button--secondary" onClick={onClose}>
-                    Cancel
-                </button>
-            </div>
-            {error && <p className="page__error">{error}</p>}
-            <ul className="server-browser__list">
-                {listing?.path && (
-                    <li>
-                        <button className="server-browser__item" onClick={() => void open(listing.parent)}>
-                            ↑ Up
-                        </button>
-                    </li>
-                )}
-                {listing?.entries.map(entry => (
-                    <li key={entry.path}>
-                        <button className="server-browser__item" onClick={() => void open(entry.path)}>
-                            <FolderIcon />
-                            {entry.name}
-                        </button>
-                    </li>
-                ))}
-                {listing && listing.entries.length === 0 && (
-                    <li className="server-browser__empty">No folders here</li>
-                )}
-            </ul>
         </div>
     );
 }
@@ -846,10 +637,7 @@ function CopyCollections() {
 }
 
 function UploadSongs() {
-    const settings = useServerSession(state => state.settings);
     const musicFolder = useLibraryStore(state => state.musicFolder) ?? loadSettings().musicFolder;
-
-    if (!settings?.libraryPath) return null;
 
     return (
         <div className="server-group">
@@ -956,214 +744,6 @@ function UploadSongFiles({ musicFolder }: { musicFolder: string }) {
                 </div>
             )}
         </>
-    );
-}
-
-/* ---------- Downloads and trash ---------- */
-
-/** What a naming template makes of an example song, for the hint. */
-function exampleName(template: string): string {
-    const values: Record<string, string> = {
-        albumArtist: "Queen",
-        artist: "Queen",
-        album: "A Night at the Opera",
-        title: "Bohemian Rhapsody",
-        year: "1975",
-    };
-
-    return template.replace(/\{(\w+)(?::0(\d))?\}/g, (_, name: string, width?: string) => {
-        if (name === "track") return width ? "11".padStart(Number(width), "0") : "11";
-        if (name === "disc") return width ? "1".padStart(Number(width), "0") : "1";
-        return values[name] ?? `{${name}}`;
-    });
-}
-
-const CONCURRENCY_OPTIONS = Array.from({ length: 8 }, (_, i) => ({ value: i + 1, label: String(i + 1) }));
-
-function ServerDownloads() {
-    const settings = useServerSession(state => state.settings);
-    const tools = useServerSession(state => state.tools);
-    const [template, setTemplate] = useState(settings?.namingTemplate ?? "");
-    const [templateError, setTemplateError] = useState<string | null>(null);
-    const [updating, setUpdating] = useState(false);
-
-    useEffect(() => setTemplate(settings?.namingTemplate ?? ""), [settings?.namingTemplate]);
-    useEffect(() => {
-        void loadTools();
-    }, []);
-
-    if (!settings) return null;
-
-    const changed = template.trim() !== settings.namingTemplate;
-
-    return (
-        <div className="server-group">
-            <h3 className="settings-card__subtitle">Downloads</h3>
-            <p className="settings-card__text">
-                Songs downloaded on any device are saved in the server's library, named like this:
-            </p>
-            <form
-                className="settings-row"
-                onSubmit={event => {
-                    event.preventDefault();
-                    if (!changed) return;
-                    void updateServerSettings({ namingTemplate: template.trim() }).then(error => {
-                        setTemplateError(error?.message ?? null);
-                        if (!error) notify("Naming saved");
-                    });
-                }}
-            >
-                <input
-                    className="text-input settings-row__input"
-                    value={template}
-                    spellCheck={false}
-                    aria-label="Download naming template"
-                    onChange={event => {
-                        setTemplate(event.target.value);
-                        setTemplateError(null);
-                    }}
-                />
-                {changed && (
-                    <button type="submit" className="button button--primary">
-                        Save
-                    </button>
-                )}
-            </form>
-            {templateError ? (
-                <p className="page__error">{templateError}</p>
-            ) : (
-                <p className="settings-card__text settings-card__text--muted">
-                    e.g. <code>{exampleName(template)}.m4a</code>. Use {"{albumArtist}"}, {"{artist}"},{" "}
-                    {"{album}"}, {"{title}"}, {"{track:02}"}, {"{disc}"} and {"{year}"}; / makes folders.
-                </p>
-            )}
-
-            <div className="server-field">
-                <span className="server-field__label">At a time</span>
-                <Segmented
-                    label="Downloads at a time"
-                    options={CONCURRENCY_OPTIONS}
-                    value={settings.maxConcurrentDownloads}
-                    onChange={value => void updateServerSettings({ maxConcurrentDownloads: value })}
-                />
-            </div>
-
-            <div className="settings-row">
-                <span className="settings-row__value">
-                    {tools === null
-                        ? "…"
-                        : tools.ytdlpInstalled
-                          ? `yt-dlp ${tools.ytdlpVersion ?? ""} on the server`
-                          : "yt-dlp is installed on the server with the first download"}
-                    {tools && !tools.jsRuntime && " · no JavaScript runtime (deno or node) on the server; some videos may fail"}
-                </span>
-                <button
-                    className="button button--secondary"
-                    disabled={updating}
-                    onClick={() => {
-                        setUpdating(true);
-                        void updateTools().finally(() => setUpdating(false));
-                    }}
-                >
-                    {updating ? "Updating…" : tools?.ytdlpInstalled ? "Update now" : "Install now"}
-                </button>
-            </div>
-            <label className="settings-check">
-                <input
-                    type="checkbox"
-                    checked={settings.ytDlpAutoUpdate}
-                    onChange={event => void updateServerSettings({ ytDlpAutoUpdate: event.target.checked })}
-                />
-                Keep yt-dlp up to date automatically (YouTube changes often break older versions)
-            </label>
-        </div>
-    );
-}
-
-const RETENTION_OPTIONS = [7, 30, 90, 365].map(days => ({ value: days, label: `${days} days` }));
-
-function ServerTrash() {
-    const settings = useServerSession(state => state.settings);
-    const info = useServerSession(state => state.info);
-    const [path, setPath] = useState(settings?.trashPath ?? "");
-    const [browsing, setBrowsing] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-
-    useEffect(() => setPath(settings?.trashPath ?? ""), [settings?.trashPath]);
-
-    if (!settings) return null;
-
-    const changed = path.trim() !== (settings.trashPath ?? "");
-    const save = (value: string) =>
-        void updateServerSettings({ trashPath: value.trim() || null }).then(failure => {
-            setError(failure?.message ?? null);
-            if (!failure) notify("Trash folder saved");
-        });
-    const retention = RETENTION_OPTIONS.some(option => option.value === settings.trashRetentionDays)
-        ? RETENTION_OPTIONS
-        : [...RETENTION_OPTIONS, { value: settings.trashRetentionDays, label: `${settings.trashRetentionDays} days` }];
-
-    return (
-        <div className="server-group">
-            <h3 className="settings-card__subtitle">Deleted songs</h3>
-            <p className="settings-card__text">
-                Songs deleted from the server's library go to its trash folder, where they can be restored
-                until they're removed for good.
-            </p>
-            <form
-                className="settings-row"
-                onSubmit={event => {
-                    event.preventDefault();
-                    if (changed) save(path);
-                }}
-            >
-                <input
-                    className="text-input settings-row__input"
-                    value={path}
-                    placeholder={info?.defaultTrashPath ?? "Default: in the server's data folder"}
-                    spellCheck={false}
-                    aria-label="Server trash folder"
-                    onChange={event => {
-                        setPath(event.target.value);
-                        setError(null);
-                    }}
-                />
-                <button
-                    type="button"
-                    className="button button--secondary page__icon-button"
-                    onClick={() => setBrowsing(open => !open)}
-                >
-                    <FolderIcon />
-                    Browse…
-                </button>
-                {changed && (
-                    <button type="submit" className="button button--primary">
-                        Save
-                    </button>
-                )}
-            </form>
-            {error && <p className="page__error">{error}</p>}
-            {browsing && (
-                <ServerFolderBrowser
-                    start={path.trim() || settings.trashPath || settings.libraryPath}
-                    onPick={picked => {
-                        setBrowsing(false);
-                        setPath(picked);
-                        save(picked);
-                    }}
-                    onClose={() => setBrowsing(false)}
-                />
-            )}
-            <div className="server-field">
-                <span className="server-field__label">Keep for</span>
-                <Segmented
-                    label="Keep deleted songs for"
-                    options={retention}
-                    value={settings.trashRetentionDays}
-                    onChange={value => void updateServerSettings({ trashRetentionDays: value })}
-                />
-            </div>
-        </div>
     );
 }
 

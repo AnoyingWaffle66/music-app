@@ -10,7 +10,7 @@ import type { PlaybackControllerDesktop } from "./playback-controller";
 import { replaceTrackId } from "./stores/collections-store";
 import { useDeletedSongsStore } from "./stores/deleted-songs-store";
 import { isServerTrack, serverTrackUri, useLibraryStore } from "./stores/library-store";
-import { describeServerError, serverClient, useServerSession } from "./server/server-session";
+import { describeServerError, serverClient } from "./server/server-session";
 import { fromServerDeletedSong } from "./stores/deleted-songs-store";
 import { confirmDialog, notify, promptDialog } from "./stores/ui-store";
 
@@ -414,6 +414,9 @@ export function redownloadMenuItem(track: Track): ContextMenuItem {
 
 /* ---------- Deleting ---------- */
 
+/** Matches TRASH_RETENTION_DAYS in apps/server/src/settings.rs. */
+const SERVER_TRASH_DAYS = 30;
+
 /** Matches `DeleteError` in src-tauri/src/commands/track_delete.rs. */
 interface DeleteError {
     kind: "trash" | "other";
@@ -507,12 +510,9 @@ export async function deleteTrack(track: Track): Promise<void> {
 async function deleteServerTrack(track: Track): Promise<void> {
     if (deleting.has(track.id)) return;
 
-    const days = useServerSession.getState().settings?.trashRetentionDays;
     const confirmed = await confirmDialog({
         title: `Delete “${track.title}” from the server?`,
-        message: `It's removed for every device and moved to the server's trash${
-            days ? `, where it's kept for ${days} days` : ""
-        }. Playlists and Liked list it under “Deleted songs”, where you can restore it.`,
+        message: `It's removed for every device and moved to the server's trash, where it's kept for ${SERVER_TRASH_DAYS} days. Playlists and Liked list it under “Deleted songs”, where you can restore it.`,
         confirmLabel: "Delete",
         destructive: true,
     });

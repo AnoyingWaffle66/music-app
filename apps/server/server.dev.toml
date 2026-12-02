@@ -2,4 +2,5 @@
 # server.toml instead.
 listen = "0.0.0.0:4600"
 data_dir = "dev-data"
+library_dir = "dev-library"
 name = "Dev server"

@@ -19,6 +19,7 @@ const DATABASE_FILE: &str = "music-server.db";
 struct FileConfig {
     listen: Option<String>,
     data_dir: Option<PathBuf>,
+    library_dir: Option<PathBuf>,
     name: Option<String>,
     behind_proxy: Option<bool>,
 }
@@ -26,8 +27,10 @@ struct FileConfig {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub listen: SocketAddr,
-    /// Holds the database; the default trash folder lives here too.
+    /// Holds the database, yt-dlp, the artwork cache and the trash.
     pub data_dir: PathBuf,
+    /// The music. Separate from `data_dir`, which a scan must not see.
+    pub library_dir: PathBuf,
     /// What devices show for this server.
     pub name: String,
     /// Reached through a reverse proxy that adds HTTPS.
@@ -77,6 +80,11 @@ impl Config {
             None => base.join(file.data_dir.unwrap_or_else(|| PathBuf::from("data"))),
         };
 
+        let library_dir = match env_string("MUSIC_SERVER_LIBRARY_DIR") {
+            Some(dir) => PathBuf::from(dir),
+            None => base.join(file.library_dir.unwrap_or_else(|| PathBuf::from("library"))),
+        };
+
         let name = env_string("MUSIC_SERVER_NAME")
             .or(file.name)
             .or_else(|| env_string("COMPUTERNAME"))
@@ -94,6 +102,7 @@ impl Config {
         Ok(Self {
             listen,
             data_dir: absolute(data_dir),
+            library_dir: absolute(library_dir),
             name,
             behind_proxy,
             config_path: path.map(absolute),
@@ -104,8 +113,8 @@ impl Config {
         self.data_dir.join(DATABASE_FILE)
     }
 
-    /// Where deleted songs go when no trash folder is set.
-    pub fn default_trash_dir(&self) -> PathBuf {
+    /// Where deleted songs go.
+    pub fn trash_dir(&self) -> PathBuf {
         self.data_dir.join("trash")
     }
 }

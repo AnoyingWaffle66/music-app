@@ -64,11 +64,13 @@ pub async fn playlists(_d: CurrentDevice, State(state): AppStateRef) -> ApiResul
 pub struct NewPlaylist {
     name: String,
     description: Option<String>,
+    /// Chosen by the device for playlists made offline.
+    id: Option<String>,
 }
 
 pub async fn create(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, Json(body): Json<NewPlaylist>) -> ApiResult<(StatusCode, Json<Playlist>)> {
     let db = state.clone();
-    let result = blocking(move || collections::create_playlist(&db.db, &body.name, body.description)).await;
+    let result = blocking(move || collections::create_playlist(&db.db, &body.name, body.description, body.id)).await;
     changed(&state, &d.id, result).map(|playlist| (StatusCode::CREATED, Json(playlist)))
 }
 

@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use axum::{extract::State, Json};
 use serde::Serialize;
 
-use crate::{auth::CurrentDevice, error::ApiResult, now_ms, settings, AppState};
+use crate::{auth::CurrentDevice, error::ApiResult, now_ms, AppState};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,14 +56,8 @@ pub struct Info {
 }
 
 pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) -> ApiResult<Json<Info>> {
-    let settings = settings::load(&state.db)?;
     let config = &state.config;
-
-    let space_at = settings
-        .library_path
-        .as_ref()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| config.data_dir.clone());
+    let space_at = config.library_dir.clone();
 
     let free_space_bytes = tokio::task::spawn_blocking(move || fs4::available_space(space_at).ok())
         .await
@@ -76,10 +70,10 @@ pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) ->
         version: env!("CARGO_PKG_VERSION"),
         started_at: state.started_at,
         uptime_seconds: ((now_ms() - state.started_at).max(0) / 1000) as u64,
-        library_path: settings.library_path,
+        library_path: state.library.root().map(|root| root.to_string_lossy().into_owned()),
         free_space_bytes,
         track_count: settings_library_count(&state),
-        default_trash_path: config.default_trash_dir(),
+        default_trash_path: config.trash_dir(),
         boot: BootSettings {
             listen: config.listen.to_string(),
             data_dir: config.data_dir.clone(),
@@ -92,4 +86,11 @@ pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) ->
 
 fn settings_library_count(state: &AppState) -> Option<u64> {
     state.library.root().map(|_| state.library.status().track_count as u64)
+}
+
+/// A device is about to remove this server's data: tell the others, so
+/// they forget the server instead of waiting for it to come back.
+pub async fn retire(CurrentDevice(me): CurrentDevice, State(state): State<Arc<AppState>>) -> axum::http::StatusCode {
+    state.events.publish("serverRemoved", serde_json::json!({ "by": me.id }));
+    axum::http::StatusCode::NO_CONTENT
 }

@@ -35,7 +35,7 @@ pub async fn connect(_d: CurrentDevice, State(state): AppStateRef, Json(grant): 
 
     // Remembered for the next login, on any device.
     let patch = SettingsPatch { spotify_client_id: Some(Some(client_id)), ..SettingsPatch::default() };
-    let _ = settings::update(&state.db, patch, &state.config.data_dir);
+    let _ = settings::update(&state.db, patch);
 
     Ok(Json(user))
 }

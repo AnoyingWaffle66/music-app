@@ -280,7 +280,7 @@ fn playlist_for(state: &AppState, playlist: &SpotifyPlaylist) -> ApiResult<Strin
         .find(|name| !taken.contains(&name.to_lowercase()))
         .expect("some name is free");
 
-    let created = collections::create_playlist(&state.db, &name, None)?;
+    let created = collections::create_playlist(&state.db, &name, None, None)?;
 
     state.db.with(|db| {
         db.execute(
@@ -616,6 +616,7 @@ mod tests {
         let config = crate::config::Config {
             listen: crate::config::DEFAULT_LISTEN.parse().unwrap(),
             data_dir: std::env::temp_dir().join(format!("import-test-{}", uuid::Uuid::new_v4())),
+            library_dir: std::env::temp_dir().join(format!("import-library-{}", uuid::Uuid::new_v4())),
             name: "Test".into(),
             behind_proxy: false,
             config_path: None,
@@ -642,7 +643,7 @@ mod tests {
     #[tokio::test]
     async fn late_songs_land_in_their_spotify_place_and_downloads_finish_items() {
         let state = state();
-        let playlist = collections::create_playlist(&state.db, "Mix", None).unwrap().id;
+        let playlist = collections::create_playlist(&state.db, "Mix", None, None).unwrap().id;
 
         // Spotify order: a(0) b(1) c(2) d(3). a and d were in the library.
         remember_positions(&state, &playlist, &HashMap::from([("a".to_string(), 0), ("d".to_string(), 3)])).unwrap();

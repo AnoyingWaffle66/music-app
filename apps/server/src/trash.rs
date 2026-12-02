@@ -26,12 +26,8 @@ use crate::{
 const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
-/// The trash folder the settings name, or the default.
 pub fn trash_dir(state: &AppState) -> ApiResult<PathBuf> {
-    Ok(settings::load(&state.db)?
-        .trash_path
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state.config.default_trash_dir()))
+    Ok(state.config.trash_dir())
 }
 
 /// Moves a file, copying across disks when a rename can't.
@@ -216,7 +212,7 @@ pub fn restore(state: &AppState, id: &str) -> ApiResult<Track> {
 /// Removes trash files older than the retention period for good. The songs
 /// stay on the deleted list (playlists still show them).
 pub fn purge(state: &AppState) -> ApiResult<usize> {
-    let days = settings::load(&state.db)?.trash_retention_days as i64;
+    let days = settings::TRASH_RETENTION_DAYS;
     let cutoff = now_ms() - days * DAY_MS;
 
     let expired: Vec<(String, String)> = state.db.with(|db| {

@@ -3,7 +3,6 @@
 
 mod collections;
 mod devices;
-mod files;
 mod info;
 mod library;
 mod online;
@@ -39,11 +38,11 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/pair", post(pairing::pair))
         .route("/api/pairing-codes", post(pairing::create_code))
         .route("/api/info", get(info::info))
+        .route("/api/server/retire", post(info::retire))
         .route("/api/devices", get(devices::list))
         .route("/api/devices/current", patch(devices::rename_current))
         .route("/api/devices/{id}", delete(devices::remove))
         .route("/api/settings", get(settings::get).patch(settings::update))
-        .route("/api/fs/dirs", get(files::list_dirs))
         .route("/api/library", get(library::list))
         .route("/api/library/status", get(library::status))
         .route("/api/library/scan", post(library::scan))
@@ -118,6 +117,7 @@ mod tests {
             listen: crate::config::DEFAULT_LISTEN.parse().unwrap(),
             // Its own folder: libraries elsewhere in the temp dir mustn't be inside it.
             data_dir: std::env::temp_dir().join(format!("server-data-{}", uuid::Uuid::new_v4())),
+            library_dir: std::env::temp_dir().join(format!("server-library-{}", uuid::Uuid::new_v4())),
             name: "Test server".into(),
             behind_proxy: false,
             config_path: None,
@@ -186,40 +186,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_saved_library_inside_the_data_folder_is_refused_at_start() {
+    async fn a_library_inside_the_data_folder_is_refused_at_start() {
         let (app, state) = app();
         let (_, token) = pair(&app, &state, "Desktop").await;
 
-        // Saved by a server from before the check: the data folder itself.
-        std::fs::create_dir_all(&state.config.data_dir).unwrap();
-        let saved = json!({ "libraryPath": state.config.data_dir.to_string_lossy() });
-        state.db.set_setting("server", &saved.to_string()).unwrap();
+        let mut config = state.config.clone();
+        config.library_dir = config.data_dir.join("library");
+        let bad = Arc::new(AppState::new(config, crate::db::Db::open_in_memory()).unwrap());
+        bad.start_library();
 
-        state.apply_library_settings(&crate::settings::load(&state.db).unwrap());
+        assert!(bad.library.status().error.unwrap().contains("data folder"));
+        assert!(bad.library.root().is_none(), "not scanned");
 
-        let (_, status) = call(&app, Method::GET, "/api/library/status", Some(&token), None).await;
-        assert!(status["error"].as_str().unwrap().contains("data folder"), "{}", status);
-        assert_eq!(status["libraryPath"], Value::Null, "not scanned");
-        assert!(state.library.root().is_none());
-
-        // Choosing a proper folder clears the problem.
-        let music = std::env::temp_dir().join(format!("music-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&music).unwrap();
-        let (status_code, _) = call(&app, Method::PATCH, "/api/settings", Some(&token),
-            Some(json!({ "libraryPath": music.to_string_lossy(), "watchLibrary": false }))).await;
-        assert_eq!(status_code, StatusCode::OK);
+        // The normal layout is fine, and its folder is created.
+        state.start_library();
+        assert!(state.config.library_dir.is_dir());
         let (_, status) = call(&app, Method::GET, "/api/library/status", Some(&token), None).await;
         assert_eq!(status["error"], Value::Null);
-
-        std::fs::remove_dir_all(music).unwrap();
-        let _ = std::fs::remove_dir_all(&state.config.data_dir);
     }
 
     #[tokio::test]
     async fn everything_else_needs_a_paired_device() {
         let (app, _) = app();
 
-        for uri in ["/api/info", "/api/devices", "/api/settings", "/api/fs/dirs"] {
+        for uri in ["/api/info", "/api/devices", "/api/settings", "/api/library"] {
             let (status, body) = call(&app, Method::GET, uri, None, None).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", uri);
             assert_eq!(body["error"]["kind"], "unauthorized");
@@ -297,41 +287,18 @@ mod tests {
 
         let (status, body) = call(&app, Method::GET, "/api/settings", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["maxConcurrentDownloads"], 2);
+        assert_eq!(body["spotifyClientId"], Value::Null);
 
         let (status, body) =
-            call(&app, Method::PATCH, "/api/settings", Some(&token), Some(json!({ "trashRetentionDays": 0 }))).await;
+            call(&app, Method::PATCH, "/api/settings", Some(&token), Some(json!({ "spotifyClientId": "nope" }))).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(body["error"]["field"], "trashRetentionDays");
+        assert_eq!(body["error"]["field"], "spotifyClientId");
 
+        let id = "0123456789abcdef0123456789abcdef";
         let (status, body) =
-            call(&app, Method::PATCH, "/api/settings", Some(&token), Some(json!({ "trashRetentionDays": 7 }))).await;
+            call(&app, Method::PATCH, "/api/settings", Some(&token), Some(json!({ "spotifyClientId": id }))).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["trashRetentionDays"], 7);
-    }
-
-    #[tokio::test]
-    async fn folder_browser_lists_subfolders() {
-        let (app, state) = app();
-        let (_, token) = pair(&app, &state, "Desktop").await;
-
-        let root = std::env::temp_dir().join(format!("fs-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("Music")).unwrap();
-        std::fs::create_dir_all(root.join(".hidden")).unwrap();
-        std::fs::write(root.join("file.txt"), b"").unwrap();
-
-        let uri = format!("/api/fs/dirs?path={}", urlencode(&root.to_string_lossy()));
-        let (status, body) = call(&app, Method::GET, &uri, Some(&token), None).await;
-        assert_eq!(status, StatusCode::OK, "{}", body);
-        let names: Vec<_> = body["entries"].as_array().unwrap().iter().map(|e| e["name"].clone()).collect();
-        assert_eq!(names, vec![json!("Music")]);
-        assert!(body["parent"].is_string());
-
-        let (status, body) = call(&app, Method::GET, "/api/fs/dirs", Some(&token), None).await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(!body["entries"].as_array().unwrap().is_empty());
-
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(body["spotifyClientId"], id);
     }
 
     /// A short mono 16-bit WAV whose samples follow `seed`.
@@ -365,7 +332,7 @@ mod tests {
         let (app, state) = app();
         let (_, token) = pair(&app, &state, "Desktop").await;
 
-        let root = std::env::temp_dir().join(format!("library-test-{}", uuid::Uuid::new_v4()));
+        let root = state.config.library_dir.clone();
         std::fs::create_dir_all(root.join("Artist")).unwrap();
         std::fs::write(root.join("Artist").join("Song.wav"), wav(7)).unwrap();
 
@@ -373,11 +340,8 @@ mod tests {
         let (status, _) = call(&app, Method::POST, "/api/library/scan", Some(&token), None).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-        let (status, body) = call(&app, Method::PATCH, "/api/settings", Some(&token),
-            Some(json!({ "libraryPath": root.to_string_lossy(), "watchLibrary": false }))).await;
-        assert_eq!(status, StatusCode::OK, "{}", body);
-
-        // Setting the folder starts a scan; wait for it.
+        // Starting the library scans it; wait for that.
+        state.start_library();
         let mut listing = Value::Null;
         for _ in 0..100 {
             listing = call(&app, Method::GET, "/api/library", Some(&token), None).await.1;
@@ -450,18 +414,11 @@ mod tests {
         let (_, token) = pair(&app, &state, "Desktop").await;
         let t = Some(token.as_str());
 
-        let root = std::env::temp_dir().join(format!("trash-test-{}", uuid::Uuid::new_v4()));
-        let trash = root.join("trash");
-        std::fs::create_dir_all(root.join("lib").join("Artist").join("Album")).unwrap();
-        std::fs::create_dir_all(&trash).unwrap();
-        std::fs::write(root.join("lib").join("Artist").join("Album").join("Song.wav"), wav(5)).unwrap();
-
-        let (status, _) = call(&app, Method::PATCH, "/api/settings", t, Some(json!({
-            "libraryPath": root.join("lib").to_string_lossy(),
-            "watchLibrary": false,
-            "trashPath": trash.to_string_lossy(),
-        }))).await;
-        assert_eq!(status, StatusCode::OK);
+        let library = state.config.library_dir.clone();
+        let trash = state.config.trash_dir();
+        std::fs::create_dir_all(library.join("Artist").join("Album")).unwrap();
+        std::fs::write(library.join("Artist").join("Album").join("Song.wav"), wav(5)).unwrap();
+        state.start_library();
 
         let mut id = String::new();
         for _ in 0..100 {
@@ -496,7 +453,7 @@ mod tests {
         assert_eq!(deleted["inTrash"], true);
         assert!(deleted["deletedAt"].as_str().unwrap().ends_with('Z'));
         assert!(trash.join(&id).join("Song.wav").is_file());
-        assert!(!root.join("lib").join("Artist").exists(), "empty album/artist folders are removed");
+        assert!(!library.join("Artist").exists(), "empty album/artist folders are removed");
         let (_, listing) = call(&app, Method::GET, "/api/library", t, None).await;
         assert!(listing["tracks"].as_array().unwrap().is_empty());
         let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
@@ -508,7 +465,7 @@ mod tests {
         let (status, track) = call(&app, Method::POST, &format!("/api/deleted-songs/{}/restore", id), t, None).await;
         assert_eq!(status, StatusCode::OK, "{}", track);
         assert_eq!(track["uri"], "Artist/Album/Song.wav");
-        assert!(root.join("lib").join("Artist").join("Album").join("Song.wav").is_file());
+        assert!(library.join("Artist").join("Album").join("Song.wav").is_file());
         let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
         assert!(list.as_array().unwrap().is_empty());
 
@@ -528,7 +485,7 @@ mod tests {
         let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
         assert!(list.as_array().unwrap().is_empty());
 
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(&library);
     }
 
     /// A 1×1 PNG.
@@ -592,11 +549,10 @@ mod tests {
         assert_eq!(event["payload"]["by"], device_id.as_str());
 
         // A cover change keeps the song's id and is announced.
-        let root = std::env::temp_dir().join(format!("cover-test-{}", uuid::Uuid::new_v4()));
+        let root = state.config.library_dir.clone();
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("Song.wav"), wav(9)).unwrap();
-        call(&app, Method::PATCH, "/api/settings", t,
-            Some(json!({ "libraryPath": root.to_string_lossy(), "watchLibrary": false }))).await;
+        state.start_library();
 
         let event = loop {
             let event = next_event(&mut socket).await;
