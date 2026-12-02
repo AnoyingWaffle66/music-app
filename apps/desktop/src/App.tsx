@@ -22,6 +22,7 @@ import { useMediaSession } from "./use-media-session";
 import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
+import { useServerPrefetch } from "./use-server-prefetch";
 import { setUpTrackEditing } from "./track-edit-actions";
 import { setUpDeletedSongs } from "./deleted-song-actions";
 
@@ -82,6 +83,7 @@ function App() {
     useHistoryShortcuts();
     useKeyboardShortcuts(controller, actions);
     useMediaSession(controller, actions);
+    useServerPrefetch(controller);
     const idle = useIdleMode(controller);
 
     return (

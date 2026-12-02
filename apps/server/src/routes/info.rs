@@ -47,7 +47,7 @@ pub struct Info {
     library_path: Option<String>,
     /// Free space where songs are stored: the library, else the data dir.
     free_space_bytes: Option<u64>,
-    /// Songs in the library; None until the server scans one.
+    /// Songs in the library; None while no library folder is set.
     track_count: Option<u64>,
     /// Where deleted songs go when no trash folder is set.
     default_trash_path: PathBuf,
@@ -78,7 +78,7 @@ pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) ->
         uptime_seconds: ((now_ms() - state.started_at).max(0) / 1000) as u64,
         library_path: settings.library_path,
         free_space_bytes,
-        track_count: None,
+        track_count: settings_library_count(&state),
         default_trash_path: config.default_trash_dir(),
         boot: BootSettings {
             listen: config.listen.to_string(),
@@ -88,4 +88,8 @@ pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) ->
             behind_proxy: config.behind_proxy,
         },
     }))
+}
+
+fn settings_library_count(state: &AppState) -> Option<u64> {
+    state.library.root().map(|_| state.library.status().track_count as u64)
 }

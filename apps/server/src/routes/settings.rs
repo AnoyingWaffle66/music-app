@@ -25,5 +25,7 @@ pub async fn update(
         .await
         .map_err(|error| crate::error::ApiError::Internal(error.to_string()))??;
 
+    state.apply_library_settings(&settings);
+
     Ok(Json(settings))
 }

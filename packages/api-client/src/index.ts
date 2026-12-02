@@ -4,6 +4,7 @@
  * Responses are validated, so pointing a device at something that isn't a
  * music server fails with a clear error instead of odd behaviour later.
  */
+import type { Track } from "@music/shared-types";
 import { z } from "zod";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -84,6 +85,37 @@ export const dirListingSchema = z.object({
     entries: z.array(z.object({ name: z.string(), path: z.string() })),
 });
 export type DirListing = z.infer<typeof dirListingSchema>;
+
+/**
+ * A song as the server lists it: `uri` is its path inside the server's
+ * library and `sourceId` is "server". Checks what the apps rely on and
+ * passes the rest of the tags through.
+ */
+const trackSchema = z
+    .looseObject({
+        id: z.string(),
+        title: z.string(),
+        uri: z.string(),
+        sourceId: z.string(),
+        duration: z.number().nullish(),
+    })
+    .transform(track => track as unknown as Track);
+
+export const libraryStatusSchema = z.object({
+    libraryPath: z.string().nullable(),
+    scanning: z.boolean(),
+    trackCount: z.number(),
+    /** Unix ms of the last finished scan. */
+    scannedAt: z.number().nullable(),
+    error: z.string().nullable(),
+});
+export type LibraryStatus = z.infer<typeof libraryStatusSchema>;
+
+export const libraryListingSchema = z.object({
+    status: libraryStatusSchema,
+    tracks: z.array(trackSchema),
+});
+export type LibraryListing = z.infer<typeof libraryListingSchema>;
 
 const errorBodySchema = z.object({
     error: z.object({
@@ -332,6 +364,20 @@ export class ApiClient {
     /** Changes the given settings; `null` clears a nullable one. */
     updateSettings(patch: ServerSettingsPatch): Promise<ServerSettings> {
         return this.request("PATCH", "/api/settings", serverSettingsSchema, patch);
+    }
+
+    /** Every song in the server's library, sorted by title. */
+    library(): Promise<LibraryListing> {
+        return this.request("GET", "/api/library", libraryListingSchema);
+    }
+
+    libraryStatus(): Promise<LibraryStatus> {
+        return this.request("GET", "/api/library/status", libraryStatusSchema);
+    }
+
+    /** Starts a rescan of the server's library; poll the status for the end. */
+    scanLibrary(): Promise<LibraryStatus> {
+        return this.request("POST", "/api/library/scan", libraryStatusSchema);
     }
 
     /** Subfolders of `path` on the server; omit it for the roots (drives). */

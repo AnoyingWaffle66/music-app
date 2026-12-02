@@ -4,14 +4,16 @@
 mod devices;
 mod files;
 mod info;
+mod library;
 mod pairing;
 mod settings;
 
 use std::sync::Arc;
 
 use axum::{
+    extract::DefaultBodyLimit,
     http::header,
-    routing::{delete, get, patch, post},
+    routing::{delete, get, patch, post, put},
     Router,
 };
 use tower_http::cors::{Any, CorsLayer};
@@ -38,6 +40,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/devices/{id}", delete(devices::remove))
         .route("/api/settings", get(settings::get).patch(settings::update))
         .route("/api/fs/dirs", get(files::list_dirs))
+        .route("/api/library", get(library::list))
+        .route("/api/library/status", get(library::status))
+        .route("/api/library/scan", post(library::scan))
+        .route(
+            "/api/library/files",
+            put(library::upload).layer(DefaultBodyLimit::max(library::MAX_UPLOAD_BYTES)),
+        )
+        .route("/api/tracks/{id}/file", get(library::file))
+        .route("/api/tracks/{id}/artwork", get(library::artwork))
         .layer(cors)
         .with_state(state)
 }
@@ -241,6 +252,116 @@ mod tests {
         let (status, body) = call(&app, Method::GET, "/api/fs/dirs", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);
         assert!(!body["entries"].as_array().unwrap().is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A short mono 16-bit WAV whose samples follow `seed`.
+    fn wav(seed: u16) -> Vec<u8> {
+        let samples: Vec<u8> = (0..22_050u32).flat_map(|i| ((i as u16).wrapping_mul(seed)).to_le_bytes()).collect();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&22_050u32.to_le_bytes());
+        bytes.extend_from_slice(&44_100u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&samples);
+        bytes
+    }
+
+    async fn raw(app: &Router, request: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+        let response = app.clone().oneshot(request).await.unwrap();
+        let (status, headers) = (response.status(), response.headers().clone());
+        (status, headers, response.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
+    #[tokio::test]
+    async fn library_scan_stream_and_upload() {
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Desktop").await;
+
+        let root = std::env::temp_dir().join(format!("library-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("Artist")).unwrap();
+        std::fs::write(root.join("Artist").join("Song.wav"), wav(7)).unwrap();
+
+        // No library yet: scanning is refused.
+        let (status, _) = call(&app, Method::POST, "/api/library/scan", Some(&token), None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        let (status, body) = call(&app, Method::PATCH, "/api/settings", Some(&token),
+            Some(json!({ "libraryPath": root.to_string_lossy(), "watchLibrary": false }))).await;
+        assert_eq!(status, StatusCode::OK, "{}", body);
+
+        // Setting the folder starts a scan; wait for it.
+        let mut listing = Value::Null;
+        for _ in 0..100 {
+            listing = call(&app, Method::GET, "/api/library", Some(&token), None).await.1;
+            if listing["status"]["scanning"] == false && listing["status"]["scannedAt"].is_number() { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let tracks = listing["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 1, "{}", listing);
+        assert_eq!(tracks[0]["uri"], "Artist/Song.wav");
+        assert_eq!(tracks[0]["sourceId"], "server");
+        let id = tracks[0]["id"].as_str().unwrap().to_string();
+
+        // The file streams with Range support, and only for paired devices.
+        let ranged = Request::get(format!("/api/tracks/{}/file", id))
+            .header(header::AUTHORIZATION, format!("Bearer {}", token))
+            .header(header::RANGE, "bytes=0-3")
+            .body(Body::empty()).unwrap();
+        let (status, _, bytes) = raw(&app, ranged).await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(bytes, b"RIFF");
+        let (status, _) = call(&app, Method::GET, &format!("/api/tracks/{}/file", id), None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+        let (status, body) = call(&app, Method::GET, &format!("/api/tracks/{}/artwork", id), Some(&token), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{}", body);
+        let (status, _) = call(&app, Method::GET, "/api/tracks/nope/file", Some(&token), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let upload = |path: &str, bytes: Vec<u8>| Request::put(format!("/api/library/files?path={}", urlencode(path)))
+            .header(header::AUTHORIZATION, format!("Bearer {}", token))
+            .body(Body::from(bytes)).unwrap();
+
+        // New audio is stored at the asked path; a name clash gets numbered.
+        let (status, _, body) = raw(&app, upload("Artist/Song.wav", wav(11))).await;
+        assert_eq!(status, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["created"], true);
+        assert_eq!(body["track"]["uri"], "Artist/Song (2).wav");
+        assert!(root.join("Artist").join("Song (2).wav").is_file());
+
+        // Audio the server already has isn't stored twice.
+        let (status, _, body) = raw(&app, upload("Elsewhere/Copy.wav", wav(7))).await;
+        assert_eq!(status, StatusCode::OK);
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["created"], false);
+        assert_eq!(body["track"]["id"], id);
+        assert!(!root.join("Elsewhere").exists());
+
+        for bad in ["../escape.wav", "Artist/notes.txt", "/abs.wav", "Artist/.hidden.wav"] {
+            let (status, _, _) = raw(&app, upload(bad, wav(3))).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{}", bad);
+        }
+        let (status, _, _) = raw(&app, upload("Artist/Noise.mp3", b"not audio at all".to_vec())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // No temp files are left behind.
+        let leftovers: Vec<_> = std::fs::read_dir(&root).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(crate::library::UPLOAD_TEMP_PREFIX)).collect();
+        assert!(leftovers.is_empty());
+
+        let (_, body) = call(&app, Method::GET, "/api/info", Some(&token), None).await;
+        assert_eq!(body["trackCount"], 2);
 
         std::fs::remove_dir_all(root).unwrap();
     }

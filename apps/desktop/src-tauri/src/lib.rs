@@ -2,6 +2,7 @@ mod audio;
 mod commands;
 mod media_controls;
 mod online;
+mod server_cache;
 mod server_credentials;
 mod spotify;
 
@@ -29,21 +30,27 @@ where
         .map_err(|error| format!("Audio task failed: {}", error))?
 }
 
-/// Loads a track paused. Returns its duration in seconds, if known.
+/// Loads a track paused. Returns its duration in seconds, if known. A
+/// server song is fetched into the cache first.
 #[tauri::command]
 async fn load_file(
     path: String,
     player: State<'_, AudioPlayer>,
+    cache: State<'_, Arc<server_cache::ServerCache>>,
 ) -> Result<Option<f64>, String> {
+    let path = cache.resolve(&path).await?;
     with_player(player, move |player| player.load(path)).await
 }
 
-/// Starts playing a track. Returns its duration in seconds, if known.
+/// Starts playing a track. Returns its duration in seconds, if known. A
+/// server song is fetched into the cache first.
 #[tauri::command]
 async fn play_file(
     path: String,
     player: State<'_, AudioPlayer>,
+    cache: State<'_, Arc<server_cache::ServerCache>>,
 ) -> Result<Option<f64>, String> {
+    let path = cache.resolve(&path).await?;
     with_player(player, move |player| player.play(path)).await
 }
 
@@ -124,6 +131,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(Arc::new(online::create_service(app.handle())?));
             app.manage(spotify::create_client(app.handle())?);
+            app.manage(Arc::new(server_cache::ServerCache::new(app.handle())?));
             media_controls::init(app.handle());
             Ok(())
         })
@@ -159,6 +167,15 @@ pub fn run() {
             server_credentials::server_token_set,
             server_credentials::server_token_delete,
             server_credentials::default_device_name,
+            server_cache::server_set_active,
+            server_cache::server_cache_configure,
+            server_cache::server_prefetch,
+            server_cache::server_cache_usage,
+            server_cache::server_cache_clear,
+            server_cache::server_library_save,
+            server_cache::server_library_load,
+            server_cache::server_upload,
+            server_cache::server_upload_cancel,
             load_file,
             play_file,
             pause_file,

@@ -9,7 +9,7 @@ import { describeOnlineError, YOUTUBE_LINK } from "./online/online-api";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import { replaceTrackId } from "./stores/collections-store";
 import { useDeletedSongsStore } from "./stores/deleted-songs-store";
-import { useLibraryStore } from "./stores/library-store";
+import { isServerTrack, useLibraryStore } from "./stores/library-store";
 import { confirmDialog, notify, promptDialog } from "./stores/ui-store";
 
 /** Matches `REDOWNLOAD_EVENT` in src-tauri/src/online/redownload.rs. */
@@ -166,7 +166,8 @@ export async function changeCoverFromUrl(track: Track): Promise<void> {
 
 /** "Change cover" entries, shared by every song menu. */
 export function coverMenuItems(track: Track): ContextMenuItem[] {
-    const busy = isRedownloading(track.id);
+    // Server songs are edited on the server (not available yet).
+    const busy = isRedownloading(track.id) || isServerTrack(track);
 
     return [
         {
@@ -297,7 +298,7 @@ export function redownloadMenuItem(track: Track): ContextMenuItem {
     return {
         label: "Re-download from YouTube…",
         onSelect: () => void redownloadTrack(track),
-        disabled: !useLibraryStore.getState().musicFolder,
+        disabled: !useLibraryStore.getState().musicFolder || isServerTrack(track),
     };
 }
 
@@ -391,6 +392,6 @@ export function deleteMenuItem(track: Track): ContextMenuItem {
     return {
         label: "Delete from library…",
         onSelect: () => void deleteTrack(track),
-        disabled: !useLibraryStore.getState().musicFolder || isRedownloading(track.id),
+        disabled: !useLibraryStore.getState().musicFolder || isRedownloading(track.id) || isServerTrack(track),
     };
 }

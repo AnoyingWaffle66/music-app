@@ -5,6 +5,7 @@ import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
 import { resolveTracks, useLibraryStore } from "./stores/library-store";
 import { loadCollections } from "./stores/collections-store";
 import { ALL_SONGS_SOURCE } from "./playback-sources";
+import { syncActiveServer } from "./server/server-session";
 
 
 /**
@@ -101,9 +102,14 @@ export async function restorePlayback(
         console.error(`Failed to restore volume: ${error}`);
     }
 
-    if (settings.musicFolder) {
+    // Before any song loads: server songs are fetched by the native side.
+    await syncActiveServer();
+
+    const serverLibrary = settings.libraryMode === "server" && settings.server !== null;
+
+    if (settings.musicFolder || serverLibrary) {
         try {
-            const library = await useLibraryStore.getState().scan(settings.musicFolder);
+            const library = await useLibraryStore.getState().refresh();
             const byUri = new Map(library.map(track => [track.uri, track]));
             const { byId } = useLibraryStore.getState();
             const { tracks, source, shuffleOrder } = restoreMainQueue(library, byId);
@@ -156,7 +162,7 @@ export async function restorePlayback(
                 }
             }
         } catch (error) {
-            console.error(`Failed to restore music folder: ${error}`);
+            console.error(`Failed to restore the library: ${error}`);
         }
     }
 

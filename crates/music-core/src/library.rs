@@ -25,12 +25,12 @@ use crate::storage::atomic_write;
 /// Must match the decoders enabled on `rodio` in Cargo.toml: a listed format
 /// that can't be decoded shows up in the library but fails to play. Opus and
 /// WMA are left out because symphonia has no decoder for them.
-const SUPPORTED_EXTENSIONS: &[&str] = &[
+pub const SUPPORTED_EXTENSIONS: &[&str] = &[
     "mp3", "flac", "wav", "ogg", "oga",
     "m4a", "aac", "aiff", "aif",
 ];
 
-fn is_supported_audio_file(path: &Path) -> bool {
+pub fn is_supported_audio_file(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| {

@@ -1,0 +1,646 @@
+//! Playing from the paired server.
+//!
+//! Server songs have uris like `musicserver:<track id>.<ext>`. Before one is
+//! played, its file is downloaded into a local cache and the player gets that
+//! path, so playback itself works exactly as for local files (and keeps
+//! working offline for cached songs). Covers are downloaded into the artwork
+//! cache the asset protocol already serves. The cache is trimmed to a size
+//! limit, least recently played first.
+
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, SystemTime},
+};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::server_credentials::server_token_get;
+
+pub const SERVER_URI_PREFIX: &str = "musicserver:";
+pub const UPLOAD_EVENT: &str = "upload:update";
+
+const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp"];
+
+/// `(track id, extension)` of a server uri.
+pub fn parse_server_uri(uri: &str) -> Option<(&str, &str)> {
+    let (id, extension) = uri.strip_prefix(SERVER_URI_PREFIX)?.rsplit_once('.')?;
+    let safe = |part: &str, max: usize| {
+        !part.is_empty() && part.len() <= max && part.chars().all(|c| c.is_ascii_alphanumeric())
+    };
+
+    (safe(id, 64) && safe(extension, 5)).then_some((id, extension))
+}
+
+#[derive(Clone)]
+struct Active {
+    url: String,
+    token: String,
+}
+
+pub struct ServerCache {
+    http: reqwest::Client,
+    tracks_dir: PathBuf,
+    artwork_dir: PathBuf,
+    library_dir: PathBuf,
+    active: Mutex<Option<Active>>,
+    max_bytes: AtomicU64,
+    /// One lock per track being downloaded, so concurrent requests for the
+    /// same song share one download.
+    downloads: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Songs the server said have no cover, for this session.
+    no_artwork: Mutex<HashSet<String>>,
+    upload_cancelled: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Marks a cached file as just used, for least-recently-used trimming.
+fn touch(path: &Path) {
+    if let Ok(file) = fs::File::options().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+fn describe_status(status: reqwest::StatusCode, what: &str) -> String {
+    match status.as_u16() {
+        401 => "This device isn't paired with the server anymore.".into(),
+        404 => format!("This {} isn't on the server anymore.", what),
+        code => format!("The server failed to send the {} (HTTP {}).", what, code),
+    }
+}
+
+impl ServerCache {
+    pub fn new(app: &AppHandle) -> Result<Self, String> {
+        let cache_dir = app.path().app_cache_dir().map_err(|error| error.to_string())?;
+        Self::in_dirs(&cache_dir, crate::commands::artwork_cache_dir(app)?)
+    }
+
+    /// Songs go in `<cache_dir>/server-tracks`, covers in `artwork_dir`.
+    fn in_dirs(cache_dir: &Path, artwork_dir: PathBuf) -> Result<Self, String> {
+        Ok(Self {
+            http: reqwest::Client::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .build()
+                .map_err(|error| error.to_string())?,
+            tracks_dir: cache_dir.join("server-tracks"),
+            artwork_dir,
+            library_dir: cache_dir.join("server-library"),
+            active: Mutex::new(None),
+            max_bytes: AtomicU64::new(DEFAULT_MAX_BYTES),
+            downloads: tokio::sync::Mutex::new(HashMap::new()),
+            no_artwork: Mutex::new(HashSet::new()),
+            upload_cancelled: AtomicBool::new(false),
+        })
+    }
+
+    fn active(&self) -> Result<Active, String> {
+        lock(&self.active).clone().ok_or_else(|| "This device isn't connected to a server.".to_string())
+    }
+
+    fn track_path(&self, id: &str, extension: &str) -> PathBuf {
+        self.tracks_dir.join(format!("{}.{}", id, extension))
+    }
+
+    /// The local path to play for `uri`: itself for local files, the cached
+    /// copy (downloaded first if needed) for server songs.
+    pub async fn resolve(&self, uri: &str) -> Result<String, String> {
+        match parse_server_uri(uri) {
+            Some((id, extension)) => self
+                .ensure_track(id, extension)
+                .await
+                .map(|path| path.to_string_lossy().into_owned()),
+            None => Ok(uri.to_string()),
+        }
+    }
+
+    async fn ensure_track(&self, id: &str, extension: &str) -> Result<PathBuf, String> {
+        let path = self.track_path(id, extension);
+
+        if path.is_file() {
+            touch(&path);
+            return Ok(path);
+        }
+
+        let gate = self.downloads.lock().await.entry(id.to_string()).or_default().clone();
+        let result = {
+            let _downloading = gate.lock().await;
+
+            // Another request may have finished it while we waited.
+            if path.is_file() {
+                Ok(())
+            } else {
+                self.download_track(id, &path).await
+            }
+        };
+
+        self.downloads.lock().await.remove(id);
+        result?;
+
+        let keep = path.clone();
+        let cache = (self.tracks_dir.clone(), self.max_bytes.load(Ordering::Relaxed));
+        let _ = tokio::task::spawn_blocking(move || trim_cache(&cache.0, cache.1, &keep)).await;
+
+        Ok(path)
+    }
+
+    async fn download_track(&self, id: &str, path: &Path) -> Result<(), String> {
+        use tokio::io::AsyncWriteExt;
+
+        let active = self.active().map_err(|_| {
+            "This song isn't saved on this device, and there's no connection to the server.".to_string()
+        })?;
+
+        let mut response = self
+            .http
+            .get(format!("{}/api/tracks/{}/file", active.url, id))
+            .bearer_auth(&active.token)
+            .send()
+            .await
+            .map_err(|_| "Couldn't reach the server to play this song.".to_string())?;
+
+        if !response.status().is_success() {
+            return Err(describe_status(response.status(), "song"));
+        }
+
+        tokio::fs::create_dir_all(&self.tracks_dir).await.map_err(|error| error.to_string())?;
+
+        let partial = path.with_extension(format!("{}.part", uuid_suffix()));
+        let io = |error: std::io::Error| format!("Couldn't save the song: {}", error);
+
+        let written: Result<(), String> = async {
+            let mut file = tokio::fs::File::create(&partial).await.map_err(io)?;
+
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| "The connection to the server dropped while loading the song.".to_string())?
+            {
+                file.write_all(&chunk).await.map_err(io)?;
+            }
+
+            file.flush().await.map_err(io)?;
+            drop(file);
+            tokio::fs::rename(&partial, path).await.map_err(io)
+        }
+        .await;
+
+        if written.is_err() {
+            let _ = tokio::fs::remove_file(&partial).await;
+        }
+
+        written
+    }
+
+    /// The cached cover of server song `id`, downloading it if needed. None
+    /// when it has none, or when the server can't be reached.
+    pub async fn artwork(&self, id: &str) -> Result<Option<String>, String> {
+        let base = self.artwork_dir.join(format!("server-{}", id));
+
+        for extension in ARTWORK_EXTENSIONS {
+            let path = base.with_extension(extension);
+            if path.is_file() {
+                return Ok(Some(path.to_string_lossy().into_owned()));
+            }
+        }
+
+        if lock(&self.no_artwork).contains(id) {
+            return Ok(None);
+        }
+
+        let Ok(active) = self.active() else { return Ok(None) };
+
+        let response = match self
+            .http
+            .get(format!("{}/api/tracks/{}/artwork", active.url, id))
+            .bearer_auth(&active.token)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            // Offline: show the placeholder, try again next time.
+            Err(_) => return Ok(None),
+        };
+
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            lock(&self.no_artwork).insert(id.to_string());
+            return Ok(None);
+        }
+
+        if !response.status().is_success() {
+            return Ok(None);
+        }
+
+        let extension = match response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+        {
+            "image/png" => "png",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            "image/bmp" => "bmp",
+            _ => "jpg",
+        };
+
+        let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+        let path = base.with_extension(extension);
+
+        music_core::storage::atomic_write(&path, &bytes)?;
+
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }
+
+    /// Downloads `uris` one after another in the background, so the next
+    /// songs in the queue play instantly (and offline).
+    pub fn prefetch(self: &Arc<Self>, uris: Vec<String>) {
+        let cache = Arc::clone(self);
+
+        tauri::async_runtime::spawn(async move {
+            for uri in uris {
+                if let Some((id, extension)) = parse_server_uri(&uri) {
+                    if let Err(error) = cache.ensure_track(id, extension).await {
+                        eprintln!("Prefetch of {} failed: {}", uri, error);
+                        break;
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn uuid_suffix() -> String {
+    format!("{:x}", SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0))
+}
+
+/// Cached song files with their size and last use, skipping partial ones.
+fn cached_files(dir: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+
+    entries
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().ends_with(".part"))
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            metadata.is_file().then(|| {
+                (entry.path(), metadata.len(), metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH))
+            })
+        })
+        .collect()
+}
+
+/// Deletes the least recently used files until the cache fits `max_bytes`.
+/// `keep` (the song about to play) is never deleted; files in use by the
+/// player can't be deleted on Windows and are skipped.
+fn trim_cache(dir: &Path, max_bytes: u64, keep: &Path) {
+    let mut files = cached_files(dir);
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+
+    if total <= max_bytes {
+        return;
+    }
+
+    files.sort_by_key(|(_, _, used)| *used);
+
+    for (path, size, _) in files {
+        if total <= max_bytes {
+            break;
+        }
+
+        if path != keep && fs::remove_file(&path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
+// ------------------------------------------------------------
+// Commands
+// ------------------------------------------------------------
+
+type Cache<'a> = State<'a, Arc<ServerCache>>;
+
+/// Sets the server that songs are fetched from (its token is read from the
+/// credential store), or none.
+#[tauri::command]
+pub fn server_set_active(url: Option<String>, server_id: Option<String>, cache: Cache<'_>) -> Result<(), String> {
+    let active = match (url, server_id) {
+        (Some(url), Some(server_id)) => server_token_get(server_id)?.map(|token| Active {
+            url: url.trim_end_matches('/').to_string(),
+            token,
+        }),
+        _ => None,
+    };
+
+    *lock(&cache.active) = active;
+    lock(&cache.no_artwork).clear();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn server_cache_configure(max_bytes: u64, cache: Cache<'_>) {
+    cache.max_bytes.store(max_bytes.max(1), Ordering::Relaxed);
+
+    let (dir, max) = (cache.tracks_dir.clone(), max_bytes);
+    std::thread::spawn(move || trim_cache(&dir, max, Path::new("")));
+}
+
+#[tauri::command]
+pub fn server_prefetch(uris: Vec<String>, cache: Cache<'_>) {
+    cache.prefetch(uris);
+}
+
+#[derive(Serialize)]
+pub struct CacheUsage {
+    bytes: u64,
+    files: usize,
+}
+
+#[tauri::command]
+pub async fn server_cache_usage(cache: Cache<'_>) -> Result<CacheUsage, String> {
+    let dir = cache.tracks_dir.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let files = cached_files(&dir);
+        CacheUsage { bytes: files.iter().map(|(_, size, _)| size).sum(), files: files.len() }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Deletes every cached song (but not the one playing, which is in use).
+#[tauri::command]
+pub async fn server_cache_clear(cache: Cache<'_>) -> Result<(), String> {
+    let dir = cache.tracks_dir.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        for (path, _, _) in cached_files(&dir) {
+            let _ = fs::remove_file(path);
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+fn library_file(cache: &ServerCache, server_id: &str) -> Result<PathBuf, String> {
+    if server_id.is_empty() || !server_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err("Invalid server id".into());
+    }
+
+    Ok(cache.library_dir.join(format!("{}.json", server_id)))
+}
+
+/// Keeps the server's song list on this device, for browsing offline.
+#[tauri::command]
+pub async fn server_library_save(server_id: String, contents: String, cache: Cache<'_>) -> Result<(), String> {
+    let path = library_file(&cache, &server_id)?;
+
+    tauri::async_runtime::spawn_blocking(move || music_core::storage::atomic_write(&path, contents.as_bytes()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn server_library_load(server_id: String, cache: Cache<'_>) -> Result<Option<String>, String> {
+    let path = library_file(&cache, &server_id)?;
+
+    tauri::async_runtime::spawn_blocking(move || fs::read_to_string(path).ok())
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadFile {
+    /// The local file.
+    path: String,
+    /// Where it goes in the server's library, e.g. `Artist/Album/Song.mp3`.
+    relative_path: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadProgress {
+    done: usize,
+    total: usize,
+    uploaded: usize,
+    /// Already on the server, so not stored again.
+    existing: usize,
+    failed: usize,
+    /// The file being sent, relative.
+    current: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadFailure {
+    relative_path: String,
+    error: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadSummary {
+    uploaded: usize,
+    existing: usize,
+    failures: Vec<UploadFailure>,
+    cancelled: bool,
+}
+
+/// Sends local songs to the server's library one by one, reporting progress
+/// as `upload:update` events. Stops early on a lost connection or when
+/// cancelled with `server_upload_cancel`.
+#[tauri::command]
+pub async fn server_upload(app: AppHandle, files: Vec<UploadFile>, cache: Cache<'_>) -> Result<UploadSummary, String> {
+    let active = cache.active()?;
+    cache.upload_cancelled.store(false, Ordering::SeqCst);
+
+    let mut progress = UploadProgress {
+        done: 0,
+        total: files.len(),
+        uploaded: 0,
+        existing: 0,
+        failed: 0,
+        current: None,
+    };
+    let mut failures = Vec::new();
+    let emit = |progress: &UploadProgress| {
+        let _ = app.emit(UPLOAD_EVENT, progress.clone());
+    };
+
+    for file in files {
+        if cache.upload_cancelled.load(Ordering::SeqCst) {
+            return Ok(UploadSummary { uploaded: progress.uploaded, existing: progress.existing, failures, cancelled: true });
+        }
+
+        progress.current = Some(file.relative_path.clone());
+        emit(&progress);
+
+        let outcome: Result<bool, (String, bool)> = async {
+            let bytes = tokio::fs::read(&file.path)
+                .await
+                .map_err(|error| (format!("Couldn't read the file: {}", error), false))?;
+
+            let response = cache
+                .http
+                .put(format!("{}/api/library/files", active.url))
+                .query(&[("path", file.relative_path.as_str())])
+                .bearer_auth(&active.token)
+                .body(bytes)
+                .send()
+                .await
+                .map_err(|_| ("Lost the connection to the server.".to_string(), true))?;
+
+            match response.status().as_u16() {
+                201 => Ok(true),
+                200 => Ok(false),
+                401 => Err(("This device isn't paired with the server anymore.".to_string(), true)),
+                _ => {
+                    let message = response
+                        .json::<serde_json::Value>()
+                        .await
+                        .ok()
+                        .and_then(|body| body["error"]["message"].as_str().map(String::from))
+                        .unwrap_or_else(|| "The server refused the file.".into());
+                    Err((message, false))
+                }
+            }
+        }
+        .await;
+
+        progress.done += 1;
+
+        match outcome {
+            Ok(true) => progress.uploaded += 1,
+            Ok(false) => progress.existing += 1,
+            Err((error, fatal)) => {
+                progress.failed += 1;
+                failures.push(UploadFailure { relative_path: file.relative_path, error: error.clone() });
+
+                if fatal {
+                    progress.current = None;
+                    emit(&progress);
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    progress.current = None;
+    emit(&progress);
+
+    Ok(UploadSummary { uploaded: progress.uploaded, existing: progress.existing, failures, cancelled: false })
+}
+
+#[tauri::command]
+pub fn server_upload_cancel(cache: Cache<'_>) {
+    cache.upload_cancelled.store(true, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_server_uris() {
+        assert_eq!(parse_server_uri("musicserver:abc123.m4a"), Some(("abc123", "m4a")));
+        assert_eq!(parse_server_uri("C:\\Music\\a.mp3"), None);
+        assert_eq!(parse_server_uri("musicserver:../x.mp3"), None);
+        assert_eq!(parse_server_uri("musicserver:abc"), None);
+    }
+
+    /// Against a running music-server whose library holds at least one song:
+    /// MUSIC_TEST_SERVER=http://127.0.0.1:4613 MUSIC_TEST_TOKEN=<device token>
+    /// cargo test -p music-player -- --ignored live_server
+    #[test]
+    #[ignore]
+    fn live_server_round_trip() {
+        let url = std::env::var("MUSIC_TEST_SERVER").expect("MUSIC_TEST_SERVER");
+        let token = std::env::var("MUSIC_TEST_TOKEN").expect("MUSIC_TEST_TOKEN");
+        let dir = std::env::temp_dir().join(format!("cache-live-{}", uuid_suffix()));
+
+        tauri::async_runtime::block_on(async {
+            let cache = Arc::new(ServerCache::in_dirs(&dir, dir.join("artwork")).unwrap());
+
+            // Not connected: a clear error, not a hang.
+            let offline = cache.resolve("musicserver:abc.mp3").await.unwrap_err();
+            assert!(offline.contains("connection"), "{}", offline);
+
+            *lock(&cache.active) = Some(Active { url: url.clone(), token: token.clone() });
+
+            let listing: serde_json::Value = cache.http.get(format!("{}/api/library", url))
+                .bearer_auth(&token).send().await.unwrap().json().await.unwrap();
+            let track = &listing["tracks"][0];
+            let id = track["id"].as_str().expect("the server library needs a song").to_string();
+            let extension = track["uri"].as_str().unwrap().rsplit_once('.').unwrap().1.to_lowercase();
+            let uri = format!("{}{}.{}", SERVER_URI_PREFIX, id, extension);
+
+            // Two plays at once share one download.
+            let (a, b) = tokio::join!(cache.resolve(&uri), cache.resolve(&uri));
+            let (a, b) = (a.unwrap(), b.unwrap());
+            assert_eq!(a, b);
+            assert!(Path::new(&a).is_file());
+            assert_eq!(cached_files(&cache.tracks_dir).len(), 1, "no stray partial files");
+
+            // Local paths pass through untouched.
+            assert_eq!(cache.resolve("C:/music/x.mp3").await.unwrap(), "C:/music/x.mp3");
+
+            // The server's own bytes, unchanged.
+            let original = cache.http.get(format!("{}/api/tracks/{}/file", url, id))
+                .bearer_auth(&token).send().await.unwrap().bytes().await.unwrap();
+            assert_eq!(fs::read(&a).unwrap(), original.to_vec());
+
+            // A song without a cover: None, and remembered.
+            let _ = cache.artwork(&id).await.unwrap();
+
+            // Cached songs still play once the server is gone.
+            *lock(&cache.active) = None;
+            assert_eq!(cache.resolve(&uri).await.unwrap(), a);
+
+            // A revoked/wrong token explains itself.
+            *lock(&cache.active) = Some(Active { url: url.clone(), token: "wrong".into() });
+            let error = cache.resolve(&format!("{}other.mp3", SERVER_URI_PREFIX)).await.unwrap_err();
+            assert!(error.contains("paired"), "{}", error);
+        });
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trims_least_recently_used_first() {
+        let dir = std::env::temp_dir().join(format!("cache-trim-{}", uuid_suffix()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let old = dir.join("old.mp3");
+        let mid = dir.join("mid.mp3");
+        let new = dir.join("new.mp3");
+
+        for (path, age) in [(&old, 300), (&mid, 200), (&new, 100)] {
+            fs::write(path, vec![0u8; 100]).unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now() - Duration::from_secs(age)).unwrap();
+        }
+        fs::write(dir.join("x.mp3.part"), vec![0u8; 1000]).unwrap();
+
+        // Fits 2 of 3; the oldest goes, partial downloads don't count.
+        trim_cache(&dir, 200, &new);
+        assert!(!old.exists() && mid.exists() && new.exists());
+
+        // `keep` survives even when it's the oldest.
+        touch(&mid);
+        trim_cache(&dir, 100, &new);
+        assert!(new.exists() && !mid.exists());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

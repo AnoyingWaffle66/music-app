@@ -32,6 +32,10 @@ export function SongsPage() {
     const deletedSongs = useDeletedSongsStore(state => state.songs);
     const status = useLibraryStore(state => state.status);
     const musicFolder = useLibraryStore(state => state.musicFolder);
+    const source = useLibraryStore(state => state.source);
+    const offline = useLibraryStore(state => state.offline);
+    const loadError = useLibraryStore(state => state.error);
+    const fromServer = source === "server";
     const selectMusicFolder = useLibraryStore(state => state.selectMusicFolder);
     const query = useSearchStore(state => state.query);
     const setQuery = useSearchStore(state => state.setQuery);
@@ -126,7 +130,11 @@ export function SongsPage() {
 
     let emptyMessage = "No songs match your search.";
 
-    if (!musicFolder) emptyMessage = "Choose a music folder to see your songs.";
+    if (fromServer) {
+        if (status === "scanning") emptyMessage = "Loading the server's library…";
+        else if (status === "error") emptyMessage = `Couldn't load the server's library: ${loadError}`;
+        else if (tracks.length === 0) emptyMessage = "The server's library is empty. Choose its folder in Settings > Server.";
+    } else if (!musicFolder) emptyMessage = "Choose a music folder to see your songs.";
     else if (status === "scanning") emptyMessage = "Scanning your music folder…";
     else if (status === "error") emptyMessage = "Couldn't read your music folder.";
     else if (tracks.length === 0) emptyMessage = "No songs found in your music folder.";
@@ -141,6 +149,7 @@ export function SongsPage() {
                             ? `${pluralize(filtered.length, "result")}`
                             : pluralize(tracks.length, "song")}
                         {filteredDeleted.length > 0 && ` · ${filteredDeleted.length.toLocaleString()} deleted`}
+                        {fromServer && (offline ? " · server offline, saved songs only" : " · from the server")}
                     </p>
                 </div>
 
@@ -157,14 +166,16 @@ export function SongsPage() {
                         />
                     </label>
 
-                    <button
-                        className="button button--secondary page__icon-button"
-                        onClick={() => void selectMusicFolder()}
-                        title={musicFolder ?? "Select music folder"}
-                    >
-                        <FolderIcon />
-                        {musicFolder ? "Change folder" : "Select music folder"}
-                    </button>
+                    {!fromServer && (
+                        <button
+                            className="button button--secondary page__icon-button"
+                            onClick={() => void selectMusicFolder()}
+                            title={musicFolder ?? "Select music folder"}
+                        >
+                            <FolderIcon />
+                            {musicFolder ? "Change folder" : "Select music folder"}
+                        </button>
+                    )}
                 </div>
             </header>
 

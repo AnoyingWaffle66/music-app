@@ -1,10 +1,14 @@
 import { create } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Track } from "@music/shared-types";
+import { invoke } from "@tauri-apps/api/core";
 import { scanMusicFolder } from "../music-library";
-import { mergeSettings } from "../settings";
+import { loadSettings, mergeSettings } from "../settings";
 
 type ScanStatus = "idle" | "scanning" | "ready" | "error";
+
+/** Where the library in the store came from. */
+export type LibrarySource = "local" | "server";
 
 interface LibraryState {
     /** Every scanned track, sorted by title. */
@@ -13,9 +17,19 @@ interface LibraryState {
     musicFolder: string | null;
     status: ScanStatus;
     error: string | null;
+    source: LibrarySource;
+    /** Server mode, but the server couldn't be reached: the list is the
+     *  copy saved last time, and only cached songs play. */
+    offline: boolean;
 
     /** Scans `folder` and replaces the library. Does not touch the queue. */
     scan: (folder: string) => Promise<Track[]>;
+    /**
+     * Reloads the library from where the settings say it comes from: the
+     * server in server mode, else the music folder. Resolves with the tracks
+     * (empty when there's no library yet).
+     */
+    refresh: () => Promise<Track[]>;
     /**
      * Adds or replaces tracks (e.g. a finished download) without rescanning,
      * keeping the title order.
@@ -57,12 +71,57 @@ let addedDuringScan: Track[] = [];
  */
 let removedDuringScan = new Set<string>();
 
+/** The uri a server song is played by; see src-tauri/src/server_cache.rs. */
+export function serverTrackUri(id: string, serverPath: string): string {
+    const extension = serverPath.match(/\.([A-Za-z0-9]{1,5})$/)?.[1]?.toLowerCase() ?? "mp3";
+    return `musicserver:${id}.${extension}`;
+}
+
+export function isServerTrack(track: Pick<Track, "uri">): boolean {
+    return track.uri.startsWith("musicserver:");
+}
+
+/** Whether the library is the server's (so songs can't be edited here yet). */
+export function isServerLibrary(): boolean {
+    return useLibraryStore.getState().source === "server";
+}
+
+async function loadServerTracks(): Promise<{ tracks: Track[]; offline: boolean }> {
+    const connection = loadSettings().server;
+    if (!connection) return { tracks: [], offline: false };
+
+    // Lazy: the server session imports stores that import this one.
+    const { serverClient } = await import("../server/server-session");
+    const { ApiError } = await import("@music/api-client");
+
+    try {
+        const listing = await (await serverClient()).library();
+        const tracks = listing.tracks.map(track => ({ ...track, uri: serverTrackUri(track.id, track.uri) }));
+
+        void invoke("server_library_save", {
+            serverId: connection.serverId,
+            contents: JSON.stringify(tracks),
+        }).catch(error => console.error(`Failed to save the server library for offline use: ${error}`));
+
+        return { tracks, offline: false };
+    } catch (error) {
+        if (!(error instanceof ApiError && error.kind === "network")) throw error;
+
+        const saved = await invoke<string | null>("server_library_load", { serverId: connection.serverId });
+        if (saved === null) throw error;
+
+        return { tracks: JSON.parse(saved) as Track[], offline: true };
+    }
+}
+
 export const useLibraryStore = create<LibraryState>((set, get) => ({
     tracks: [],
     byId: new Map(),
     musicFolder: null,
     status: "idle",
     error: null,
+    source: "local",
+    offline: false,
 
     scan: async folder => {
         set({ status: "scanning", error: null, musicFolder: folder });
@@ -91,6 +150,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
                 tracks,
                 byId: new Map(tracks.map(track => [track.id, track])),
                 status: "ready",
+                source: "local",
+                offline: false,
             });
 
             return tracks;
@@ -98,6 +159,41 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
             set({ status: "error", error: String(error) });
             throw error;
         }
+    },
+
+    refresh: async () => {
+        const settings = loadSettings();
+
+        if (settings.libraryMode === "server" && settings.server) {
+            set({ status: "scanning", error: null, musicFolder: settings.musicFolder });
+
+            try {
+                const { tracks, offline } = await loadServerTracks();
+
+                set({
+                    tracks,
+                    byId: new Map(tracks.map(track => [track.id, track])),
+                    status: "ready",
+                    source: "server",
+                    offline,
+                });
+
+                return tracks;
+            } catch (error) {
+                const { describeServerError } = await import("../server/server-session");
+                set({ status: "error", error: describeServerError(error), source: "server" });
+                throw error;
+            }
+        }
+
+        const folder = settings.musicFolder ?? get().musicFolder;
+
+        if (!folder) {
+            set({ tracks: [], byId: new Map(), status: "idle", source: "local", offline: false });
+            return [];
+        }
+
+        return get().scan(folder);
     },
 
     addTracks: added => {

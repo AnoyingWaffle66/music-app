@@ -38,6 +38,7 @@ export function OnlineResults({ search }: OnlineResultsProps) {
 
     const tracks = useLibraryStore(store => store.tracks);
     const musicFolder = useLibraryStore(store => store.musicFolder);
+    const fromServer = useLibraryStore(store => store.source === "server");
     const jobs = useDownloadStore(store => store.jobs);
     const startDownload = useDownloadStore(store => store.start);
     const cancelDownload = useDownloadStore(store => store.cancel);
@@ -77,8 +78,13 @@ export function OnlineResults({ search }: OnlineResultsProps) {
                 {status}
             </div>
 
-            {!musicFolder && (
-                <p className="page__error">Choose a music folder to download songs into.</p>
+            {fromServer ? (
+                <p className="page__error">
+                    Downloading to the server isn't available yet. To download, switch to this device's
+                    music folder in Settings &gt; Server.
+                </p>
+            ) : (
+                !musicFolder && <p className="page__error">Choose a music folder to download songs into.</p>
             )}
 
             {search.error != null && (
@@ -100,7 +106,7 @@ export function OnlineResults({ search }: OnlineResultsProps) {
                             result={result}
                             local={local}
                             job={jobs[result.recordingId] ?? null}
-                            canDownload={musicFolder !== null}
+                            canDownload={musicFolder !== null && !fromServer}
                             isPlaying={local !== null && local.id === currentTrackId && isPlaying}
                             onPlay={play}
                             onDownload={startDownload}

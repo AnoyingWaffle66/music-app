@@ -93,6 +93,7 @@ function useSectionScrollSpy() {
 export function SettingsPage() {
     const musicFolder = useLibraryStore(state => state.musicFolder);
     const selectMusicFolder = useLibraryStore(state => state.selectMusicFolder);
+    const fromServer = useLibraryStore(state => state.source === "server");
     const { containerRef, onScroll } = useSectionScrollSpy();
 
     return (
@@ -106,6 +107,11 @@ export function SettingsPage() {
                 <p className="settings-card__text">
                     Your library is read from this folder, and downloads are saved into it.
                 </p>
+                {fromServer && (
+                    <p className="settings-card__text settings-card__text--muted">
+                        Not in use right now: music plays from the server (see Server below).
+                    </p>
+                )}
                 <div className="settings-row">
                     <code className="settings-row__value" title={musicFolder ?? undefined}>
                         {musicFolder ?? "No folder selected"}

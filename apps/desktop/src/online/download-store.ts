@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import { listen } from "@tauri-apps/api/event";
 import type { DownloadState, DownloadUpdate, OnlineTrack, Track, VideoCandidate } from "@music/shared-types";
-import { useLibraryStore } from "../stores/library-store";
+import { isServerLibrary, useLibraryStore } from "../stores/library-store";
+import { notify } from "../stores/ui-store";
 import { DOWNLOAD_EVENT, cancelDownload, describeOnlineError, startDownload } from "./online-api";
 
 /** States a job can be in while the UI shows it (done/cancelled jobs are removed). */
@@ -54,6 +55,11 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         const existing = get().jobs[track.recordingId];
 
         if (existing && !isRestartable(existing)) return;
+
+        if (isServerLibrary()) {
+            notify("Downloading to the server isn't available yet. Switch to this device's music folder in Settings > Server to download.");
+            return;
+        }
 
         if (!musicFolder) {
             set(state => ({

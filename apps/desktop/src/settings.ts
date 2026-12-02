@@ -180,6 +180,14 @@ function isServerConnection(value: unknown): value is ServerConnection {
     );
 }
 
+/** Where the library comes from: this device's music folder, or the server. */
+export const LIBRARY_MODES = ['local', 'server'] as const;
+export type LibraryMode = (typeof LIBRARY_MODES)[number];
+
+/** Choices for how much space cached server songs may take. */
+export const SERVER_CACHE_SIZES_GB = [1, 2, 5, 10, 20, 50] as const;
+export const PREFETCH_COUNT_MAX = 5;
+
 const QUEUE_STORAGE_KEY = 'music-player-queue';
 
 export interface UserSettings {
@@ -214,6 +222,12 @@ export interface UserSettings {
     showVisualizerPage: boolean;
     // The paired self-hosted server, or null when not paired.
     server: ServerConnection | null;
+    // 'server' plays the paired server's library instead of musicFolder.
+    libraryMode: LibraryMode;
+    // Most space cached server songs may take, in GB.
+    serverCacheMaxGb: number;
+    // How many upcoming server songs to download ahead of playing them.
+    prefetchCount: number;
 }
 
 export const IDLE_HIDE_MIN_SECONDS = 1;
@@ -237,6 +251,9 @@ const DEFAULTS: UserSettings = {
     visualizer: DEFAULT_VISUALIZER,
     showVisualizerPage: true,
     server: null,
+    libraryMode: 'local',
+    serverCacheMaxGb: 5,
+    prefetchCount: 2,
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -275,7 +292,14 @@ function isUserSettings(value: unknown): value is UserSettings {
         isIdleVisualizerSettings(settings.idleVisualizer) &&
         isVisualizerSettings(settings.visualizer) &&
         typeof settings.showVisualizerPage === 'boolean' &&
-        (settings.server === null || isServerConnection(settings.server))
+        (settings.server === null || isServerConnection(settings.server)) &&
+        LIBRARY_MODES.includes(settings.libraryMode as LibraryMode) &&
+        typeof settings.serverCacheMaxGb === 'number' &&
+        settings.serverCacheMaxGb > 0 &&
+        typeof settings.prefetchCount === 'number' &&
+        Number.isInteger(settings.prefetchCount) &&
+        settings.prefetchCount >= 0 &&
+        settings.prefetchCount <= PREFETCH_COUNT_MAX
     );
 }
 

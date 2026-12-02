@@ -9,6 +9,7 @@ mod auth;
 mod config;
 mod db;
 mod error;
+mod library;
 mod routes;
 mod settings;
 
@@ -21,10 +22,12 @@ use std::{
 
 use config::Config;
 use db::Db;
+use library::Library;
 
 pub struct AppState {
     pub config: Config,
     pub db: Db,
+    pub library: Arc<Library>,
     pub server_id: String,
     /// Unix ms.
     pub started_at: i64,
@@ -33,12 +36,24 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Points the library at the library folder setting. Call within a
+    /// Tokio runtime, at startup and whenever the settings change.
+    pub fn apply_library_settings(&self, settings: &settings::ServerSettings) {
+        self.library
+            .configure(settings.library_path.as_ref().map(PathBuf::from), settings.watch_library);
+    }
+}
+
+impl AppState {
     pub fn new(config: Config, db: Db) -> Result<Self, String> {
         let server_id = db.server_id().map_err(|error| format!("{:?}", error))?;
+
+        let library = Library::new(config.data_dir.join("library-index.json"));
 
         Ok(Self {
             config,
             db,
+            library,
             server_id,
             started_at: now_ms(),
             pairing_failures: Mutex::new(Vec::new()),
@@ -120,6 +135,13 @@ async fn serve(state: AppState) -> Result<(), String> {
     println!("music-server {} \"{}\"", env!("CARGO_PKG_VERSION"), config.name);
     println!("  Listening on http://{}", config.listen);
     println!("  Data: {}", config.data_dir.display());
+
+    let settings = settings::load(&state.db).map_err(|error| format!("{:?}", error))?;
+    match &settings.library_path {
+        Some(path) => println!("  Library: {}", path),
+        None => println!("  Library: not set yet (choose it in the app: Settings > Server)"),
+    }
+    state.apply_library_settings(&settings);
 
     let paired = state.db.device_count().map_err(|error| format!("{:?}", error))?;
 

@@ -360,6 +360,22 @@ flowchart TB
 
 The server is optional for local playback. A desktop or mobile client can play music available on its own device without connecting to a server.
 
+On the desktop, Settings > Server chooses where the library comes from: the device's music folder, or the paired server's library.
+
+In server mode:
+
+- The song list comes from `GET /api/library`. A copy is kept on the device so the library can be browsed offline.
+- Server songs get uris of the form `musicserver:<track id>.<ext>`.
+- When one is played, the Tauri backend (`src-tauri/src/server_cache.rs`) downloads its file from `GET /api/tracks/{id}/file` into a local cache and plays that file. The audio engine itself only ever plays local files.
+- The next few songs in the queue are downloaded ahead of time.
+- The cache is limited to a size set by the user and drops the least recently played songs first.
+- Covers come from `GET /api/tracks/{id}/artwork` into the same artwork cache local covers use.
+- Cached songs keep playing without a connection.
+
+Track ids come from the audio itself, so the same song has the same id locally and on the server. Playlists and likes therefore keep working when switching between modes. Local songs can be uploaded to the server (`PUT /api/library/files`); audio the server already has is skipped.
+
+The server rescans its library folder on start, when the folder setting changes, on request, and (unless turned off) when files in it change.
+
 ```mermaid
 flowchart TD
     User["User Selects a Track"]

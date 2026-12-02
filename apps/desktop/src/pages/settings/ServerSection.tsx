@@ -1,6 +1,25 @@
 import { useEffect, useState } from "react";
-import { ApiError, isLocalNetworkUrl, normalizeServerUrl, type ServerDevice } from "@music/api-client";
 import {
+    ApiError,
+    isLocalNetworkUrl,
+    normalizeServerUrl,
+    type DirListing,
+    type ServerDevice,
+} from "@music/api-client";
+import { FolderIcon } from "../../components/icons/icons";
+import { pluralize } from "../../format";
+import {
+    cancelUpload,
+    clearCache,
+    findSongsToUpload,
+    listServerFolders,
+    loadCacheUsage,
+    rescanServerLibrary,
+    resetUpload,
+    setCacheLimit,
+    setLibraryMode,
+    startUpload,
+    updateServerSettings,
     checkServerAddress,
     clearPairingCode,
     createPairingCode,
@@ -14,7 +33,16 @@ import {
     useServerSession,
     type ServerCheck,
 } from "../../server/server-session";
+import { useLibraryStore } from "../../stores/library-store";
+import {
+    loadSettings,
+    mergeSettings,
+    PREFETCH_COUNT_MAX,
+    SERVER_CACHE_SIZES_GB,
+    type LibraryMode,
+} from "../../settings";
 import { confirmDialog, notify } from "../../stores/ui-store";
+import { Segmented } from "./Segmented";
 import { settingsSectionDomId } from "./settings-sections";
 
 const PAIRING_CODE_PATTERN = /^[A-Za-z0-9]{8}$/;
@@ -324,12 +352,18 @@ function PairedServer() {
                 </button>
             </div>
 
-            <p className="settings-card__text settings-card__text--muted">
-                For now pairing connects this device only; your library, playlists and downloads still
-                live on this device. They move to the server in an upcoming update.
-            </p>
-
             {error && <p className="page__error">{error}</p>}
+
+            <LibraryModeChoice />
+
+            {status.kind === "online" && (
+                <>
+                    <ServerLibrary />
+                    <UploadSongs />
+                </>
+            )}
+
+            <OfflineCache />
 
             {status.kind === "online" && (
                 <>
@@ -528,6 +562,402 @@ function ServerDetails() {
                     the server and restart it.
                 </p>
             </details>
+        </div>
+    );
+}
+
+/* ---------- Library ---------- */
+
+const LIBRARY_MODE_OPTIONS: readonly { value: LibraryMode; label: string }[] = [
+    { value: "local", label: "This device's music folder" },
+    { value: "server", label: "The server's library" },
+];
+
+function LibraryModeChoice() {
+    const mode = useServerSession(state => state.libraryMode);
+    const settings = useServerSession(state => state.settings);
+    const status = useServerSession(state => state.status);
+    const offline = useLibraryStore(state => state.offline);
+    const noServerLibrary = status.kind === "online" && settings !== null && settings.libraryPath === null;
+
+    return (
+        <div className="server-group">
+            <h3 className="settings-card__subtitle">Play music from</h3>
+            <Segmented
+                label="Play music from"
+                options={LIBRARY_MODE_OPTIONS}
+                value={mode}
+                disabled={mode === "local" && noServerLibrary}
+                onChange={value => void setLibraryMode(value)}
+            />
+            <p className="settings-card__text settings-card__text--muted">
+                {mode === "server"
+                    ? offline
+                        ? "The server can't be reached. Showing its songs as of the last connection; only songs saved on this device play."
+                        : "Songs stream from the server and are saved on this device as they play. Playlists and likes stay on this device for now. Downloading, deleting and editing songs isn't available in this mode yet."
+                    : noServerLibrary
+                      ? "Choose the server's library folder below to play from the server."
+                      : "Songs play from the music folder above. Your playlists keep working when you switch: songs are matched by their audio."}
+            </p>
+        </div>
+    );
+}
+
+function formatScanned(ms: number | null): string {
+    return ms === null ? "not scanned yet" : `scanned ${formatAgo(ms)}`;
+}
+
+function ServerLibrary() {
+    const settings = useServerSession(state => state.settings);
+    const library = useServerSession(state => state.library);
+    const [path, setPath] = useState(settings?.libraryPath ?? "");
+    const [browsing, setBrowsing] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [fieldError, setFieldError] = useState<string | null>(null);
+
+    useEffect(() => setPath(settings?.libraryPath ?? ""), [settings?.libraryPath]);
+
+    if (!settings) return null;
+
+    const changed = path.trim() !== (settings.libraryPath ?? "");
+
+    const save = async (value: string) => {
+        setSaving(true);
+        const error = await updateServerSettings({ libraryPath: value.trim() || null });
+        setSaving(false);
+        setFieldError(error?.message ?? null);
+        if (!error) notify(value.trim() ? "Library folder saved; the server is scanning it" : "Library folder cleared");
+    };
+
+    return (
+        <div className="server-group">
+            <h3 className="settings-card__subtitle">Server's library</h3>
+            <p className="settings-card__text">
+                The folder on the server that songs are read from. Downloads made through the server will
+                be saved here too.
+            </p>
+            <form
+                className="settings-row"
+                onSubmit={event => {
+                    event.preventDefault();
+                    if (changed && !saving) void save(path);
+                }}
+            >
+                <input
+                    className="text-input settings-row__input"
+                    value={path}
+                    placeholder="Folder on the server, e.g. D:\Music or /srv/music"
+                    spellCheck={false}
+                    aria-label="Server library folder"
+                    onChange={event => {
+                        setPath(event.target.value);
+                        setFieldError(null);
+                    }}
+                />
+                <button
+                    type="button"
+                    className="button button--secondary page__icon-button"
+                    onClick={() => setBrowsing(open => !open)}
+                >
+                    <FolderIcon />
+                    Browse…
+                </button>
+                {changed && (
+                    <button type="submit" className="button button--primary" disabled={saving}>
+                        {saving ? "Saving…" : "Save"}
+                    </button>
+                )}
+            </form>
+            {fieldError && <p className="page__error">{fieldError}</p>}
+
+            {browsing && (
+                <ServerFolderBrowser
+                    start={path.trim() || settings.libraryPath}
+                    onPick={picked => {
+                        setBrowsing(false);
+                        setPath(picked);
+                        void save(picked);
+                    }}
+                    onClose={() => setBrowsing(false)}
+                />
+            )}
+
+            {settings.libraryPath && library && (
+                <div className="settings-row">
+                    <span className="settings-row__status">
+                        {library.scanning ? (
+                            <>
+                                <span className="spinner" aria-hidden="true" />
+                                Scanning… {library.trackCount > 0 && pluralize(library.trackCount, "song")}
+                            </>
+                        ) : (
+                            <>
+                                {pluralize(library.trackCount, "song")} · {formatScanned(library.scannedAt)}
+                            </>
+                        )}
+                    </span>
+                    <button
+                        className="button button--secondary"
+                        disabled={library.scanning}
+                        onClick={() => void rescanServerLibrary()}
+                    >
+                        Rescan
+                    </button>
+                </div>
+            )}
+            {library?.error && <p className="page__error">The last scan failed: {library.error}</p>}
+
+            <label className="settings-check">
+                <input
+                    type="checkbox"
+                    checked={settings.watchLibrary}
+                    onChange={event => void updateServerSettings({ watchLibrary: event.target.checked })}
+                />
+                Rescan automatically when files in the folder change
+            </label>
+        </div>
+    );
+}
+
+function ServerFolderBrowser({
+    start,
+    onPick,
+    onClose,
+}: {
+    start: string | null;
+    onPick: (path: string) => void;
+    onClose: () => void;
+}) {
+    const [listing, setListing] = useState<DirListing | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    const open = async (path: string | null) => {
+        try {
+            setListing(await listServerFolders(path));
+            setError(null);
+        } catch (failure) {
+            // A typed path that doesn't exist: start from the drives instead.
+            if (path !== null && failure instanceof ApiError && failure.kind === "notFound") return open(null);
+            setError(describeServerError(failure));
+        }
+    };
+
+    useEffect(() => {
+        void open(start);
+        // Only the starting folder; navigation happens through `open`.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    return (
+        <div className="server-browser">
+            <div className="server-browser__bar">
+                <code className="server-browser__path">{listing?.path ?? "This server"}</code>
+                {listing?.path && (
+                    <button className="button button--primary" onClick={() => onPick(listing.path!)}>
+                        Use this folder
+                    </button>
+                )}
+                <button className="button button--secondary" onClick={onClose}>
+                    Cancel
+                </button>
+            </div>
+            {error && <p className="page__error">{error}</p>}
+            <ul className="server-browser__list">
+                {listing?.path && (
+                    <li>
+                        <button className="server-browser__item" onClick={() => void open(listing.parent)}>
+                            ↑ Up
+                        </button>
+                    </li>
+                )}
+                {listing?.entries.map(entry => (
+                    <li key={entry.path}>
+                        <button className="server-browser__item" onClick={() => void open(entry.path)}>
+                            <FolderIcon />
+                            {entry.name}
+                        </button>
+                    </li>
+                ))}
+                {listing && listing.entries.length === 0 && (
+                    <li className="server-browser__empty">No folders here</li>
+                )}
+            </ul>
+        </div>
+    );
+}
+
+function UploadSongs() {
+    const upload = useServerSession(state => state.upload);
+    const settings = useServerSession(state => state.settings);
+    const musicFolder = useLibraryStore(state => state.musicFolder) ?? loadSettings().musicFolder;
+
+    if (!musicFolder || !settings?.libraryPath) return null;
+
+    return (
+        <div className="server-group">
+            <h3 className="settings-card__subtitle">Copy this device's songs to the server</h3>
+            <p className="settings-card__text">
+                Sends the songs in <code>{musicFolder}</code> that the server doesn't have yet, keeping
+                their folders. Songs the server already has are skipped, wherever they are.
+            </p>
+
+            {upload.phase === "idle" && (
+                <div className="settings-row">
+                    <button className="button button--secondary" onClick={() => void findSongsToUpload()}>
+                        Check for missing songs
+                    </button>
+                </div>
+            )}
+
+            {upload.phase === "checking" && (
+                <span className="settings-row__status">
+                    <span className="spinner" aria-hidden="true" />
+                    Comparing this device's songs with the server…
+                </span>
+            )}
+
+            {upload.phase === "ready" && (
+                <div className="settings-row">
+                    <span className="settings-row__value">
+                        {upload.missing.length === 0
+                            ? `The server has all ${pluralize(upload.local, "song")} from this device.`
+                            : `${pluralize(upload.missing.length, "song")} of ${upload.local} aren't on the server.`}
+                    </span>
+                    {upload.missing.length > 0 && (
+                        <button className="button button--primary" onClick={() => void startUpload()}>
+                            Upload {pluralize(upload.missing.length, "song")}
+                        </button>
+                    )}
+                    <button className="button button--secondary" onClick={resetUpload}>
+                        {upload.missing.length > 0 ? "Not now" : "Done"}
+                    </button>
+                </div>
+            )}
+
+            {upload.phase === "uploading" && (
+                <>
+                    <progress
+                        className="server-progress"
+                        value={upload.progress.done}
+                        max={Math.max(upload.progress.total, 1)}
+                    />
+                    <div className="settings-row">
+                        <span className="settings-row__value">
+                            {upload.progress.done} of {upload.progress.total}
+                            {upload.progress.current && ` · ${upload.progress.current}`}
+                        </span>
+                        <button className="button button--secondary" onClick={cancelUpload}>
+                            Stop
+                        </button>
+                    </div>
+                </>
+            )}
+
+            {upload.phase === "done" && (
+                <>
+                    <div className="settings-row">
+                        <span className="settings-row__value">
+                            {upload.summary.cancelled ? "Stopped. " : ""}
+                            Uploaded {pluralize(upload.summary.uploaded, "song")}
+                            {upload.summary.existing > 0 && `, ${upload.summary.existing} already there`}
+                            {upload.summary.failures.length > 0 && `, ${upload.summary.failures.length} failed`}.
+                        </span>
+                        <button className="button button--secondary" onClick={resetUpload}>
+                            Done
+                        </button>
+                    </div>
+                    {upload.summary.failures.length > 0 && (
+                        <ul className="server-failures">
+                            {upload.summary.failures.slice(0, 20).map(failure => (
+                                <li key={failure.relativePath}>
+                                    <code>{failure.relativePath}</code>: {failure.error}
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </>
+            )}
+
+            {upload.phase === "error" && (
+                <div className="settings-row">
+                    <p className="page__error">{upload.message}</p>
+                    <button className="button button--secondary" onClick={resetUpload}>
+                        OK
+                    </button>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/* ---------- Offline cache ---------- */
+
+const CACHE_SIZE_OPTIONS = SERVER_CACHE_SIZES_GB.map(size => ({ value: size, label: `${size} GB` }));
+const PREFETCH_OPTIONS = Array.from({ length: PREFETCH_COUNT_MAX + 1 }, (_, count) => ({
+    value: count,
+    label: count === 0 ? "Off" : String(count),
+}));
+
+function OfflineCache() {
+    const usage = useServerSession(state => state.cacheUsage);
+    const [maxGb, setMaxGb] = useState(() => loadSettings().serverCacheMaxGb);
+    const [prefetch, setPrefetch] = useState(() => loadSettings().prefetchCount);
+
+    useEffect(() => {
+        void loadCacheUsage();
+    }, []);
+
+    return (
+        <div className="server-group">
+            <h3 className="settings-card__subtitle">Songs saved on this device</h3>
+            <p className="settings-card__text">
+                Server songs are saved here as they play, so they start instantly next time and play
+                without a connection. The least recently played go first when space runs out.
+            </p>
+
+            <div className="server-field">
+                <span className="server-field__label">Space to use</span>
+                <Segmented
+                    label="Space for saved songs"
+                    options={CACHE_SIZE_OPTIONS}
+                    value={maxGb}
+                    onChange={value => {
+                        setMaxGb(value);
+                        void setCacheLimit(value);
+                    }}
+                />
+            </div>
+
+            <div className="server-field">
+                <span className="server-field__label">Load ahead</span>
+                <Segmented
+                    label="Upcoming songs to load ahead"
+                    options={PREFETCH_OPTIONS}
+                    value={prefetch}
+                    onChange={value => {
+                        setPrefetch(value);
+                        mergeSettings({ prefetchCount: value });
+                    }}
+                />
+                <span className="server-field__hint">upcoming songs in the queue</span>
+            </div>
+
+            <div className="settings-row">
+                <span className="settings-row__value">
+                    {usage === null
+                        ? "…"
+                        : usage.files === 0
+                          ? "No songs saved yet"
+                          : `${pluralize(usage.files, "song")} saved · ${formatBytes(usage.bytes)}`}
+                </span>
+                <button
+                    className="button button--secondary"
+                    disabled={!usage || usage.files === 0}
+                    onClick={() => void clearCache().then(() => notify("Saved songs cleared"))}
+                >
+                    Clear
+                </button>
+            </div>
         </div>
     );
 }

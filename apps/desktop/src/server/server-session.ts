@@ -1,15 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import {
     ApiClient,
     ApiError,
     normalizeServerUrl,
+    type LibraryStatus,
     type PairingCode,
     type ServerDevice,
     type ServerHealth,
     type ServerInfo,
+    type ServerSettings,
+    type ServerSettingsPatch,
 } from "@music/api-client";
-import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
+import type { Track } from "@music/shared-types";
+import { scanMusicFolder } from "../music-library";
+import { loadSettings, mergeSettings, type LibraryMode, type ServerConnection } from "../settings";
+
+const BYTES_PER_GB = 1024 ** 3;
+const SCAN_POLL_MS = 1000;
 
 /** How reachable the paired server is. */
 export type ServerStatus =
@@ -29,7 +38,43 @@ interface ServerSessionState {
     pairingCode: PairingCode | null;
     /** The last failed action, shown in the Server settings. */
     error: string | null;
+    libraryMode: LibraryMode;
+    /** The server's own settings, once loaded. */
+    settings: ServerSettings | null;
+    library: LibraryStatus | null;
+    cacheUsage: { bytes: number; files: number } | null;
+    upload: UploadState;
 }
+
+export interface UploadFile {
+    path: string;
+    relativePath: string;
+}
+
+export interface UploadProgress {
+    done: number;
+    total: number;
+    uploaded: number;
+    existing: number;
+    failed: number;
+    current: string | null;
+}
+
+export interface UploadSummary {
+    uploaded: number;
+    existing: number;
+    failures: { relativePath: string; error: string }[];
+    cancelled: boolean;
+}
+
+export type UploadState =
+    | { phase: "idle" }
+    | { phase: "checking" }
+    /** `missing`: local songs the server doesn't have, out of `local`. */
+    | { phase: "ready"; missing: UploadFile[]; local: number }
+    | { phase: "uploading"; progress: UploadProgress }
+    | { phase: "done"; summary: UploadSummary }
+    | { phase: "error"; message: string };
 
 /** Module-level so the state survives leaving Settings. */
 export const useServerSession = create<ServerSessionState>(() => ({
@@ -39,6 +84,11 @@ export const useServerSession = create<ServerSessionState>(() => ({
     devices: null,
     pairingCode: null,
     error: null,
+    libraryMode: loadSettings().libraryMode,
+    settings: null,
+    library: null,
+    cacheUsage: null,
+    upload: { phase: "idle" },
 }));
 
 const set = useServerSession.setState;
@@ -125,6 +175,7 @@ export async function pairWithServer(address: string, code: string, deviceName: 
     mergeSettings({ server: connection });
     set({ connection, status: { kind: "unknown" }, info: null, devices: null, pairingCode: null, error: null });
 
+    await syncActiveServer();
     void refreshServer();
 }
 
@@ -132,15 +183,67 @@ export async function pairWithServer(address: string, code: string, deviceName: 
 
 function forgetLocally(): void {
     const connection = get().connection;
+    const wasServerMode = get().libraryMode === "server";
 
-    mergeSettings({ server: null });
-    set({ connection: null, status: { kind: "unknown" }, info: null, devices: null, pairingCode: null, error: null });
+    mergeSettings({ server: null, libraryMode: "local" });
+    set({
+        connection: null,
+        status: { kind: "unknown" },
+        info: null,
+        devices: null,
+        pairingCode: null,
+        error: null,
+        libraryMode: "local",
+        settings: null,
+        library: null,
+        upload: { phase: "idle" },
+    });
+
+    void syncActiveServer();
+    if (wasServerMode) void reloadLibrary();
 
     if (connection) {
         void deleteToken(connection.serverId).catch(error =>
             console.error(`Failed to remove server token: ${error}`)
         );
     }
+}
+
+async function reloadLibrary(): Promise<void> {
+    const { useLibraryStore } = await import("../stores/library-store");
+
+    try {
+        await useLibraryStore.getState().refresh();
+    } catch (error) {
+        console.error(`Failed to load the library: ${describeServerError(error)}`);
+    }
+}
+
+/**
+ * Tells the native side which server songs are fetched from, and how big
+ * the song cache may grow. Call at startup and after pairing changes.
+ */
+export async function syncActiveServer(): Promise<void> {
+    const settings = loadSettings();
+
+    try {
+        await invoke("server_set_active", {
+            url: settings.server?.url ?? null,
+            serverId: settings.server?.serverId ?? null,
+        });
+        await invoke("server_cache_configure", { maxBytes: Math.round(settings.serverCacheMaxGb * BYTES_PER_GB) });
+    } catch (error) {
+        console.error(`Failed to set up server playback: ${error}`);
+    }
+}
+
+/** Plays the server's library on this device, or the local music folder. */
+export async function setLibraryMode(mode: LibraryMode): Promise<void> {
+    if (mode === get().libraryMode) return;
+
+    mergeSettings({ libraryMode: mode });
+    set({ libraryMode: mode });
+    await reloadLibrary();
 }
 
 /** Marks the device revoked when the server rejects its token. */
@@ -181,7 +284,12 @@ export async function refreshServer(): Promise<void> {
             return;
         }
 
-        const [info, devices] = await Promise.all([client.info(), client.devices()]);
+        const [info, devices, settings, library] = await Promise.all([
+            client.info(),
+            client.devices(),
+            client.settings(),
+            client.libraryStatus(),
+        ]);
 
         if (info.name !== connection.serverName) {
             const updated = { ...connection, serverName: info.name };
@@ -189,7 +297,9 @@ export async function refreshServer(): Promise<void> {
             set({ connection: updated });
         }
 
-        set({ status: { kind: "online", latencyMs, version: health.version }, info, devices });
+        set({ status: { kind: "online", latencyMs, version: health.version }, info, devices, settings, library });
+
+        if (library.scanning) void waitForScan();
     } catch (error) {
         handleError(error, "reach the server");
         if (get().status.kind === "checking") set({ status: { kind: "unknown" } });
@@ -251,4 +361,164 @@ export async function createPairingCode(): Promise<void> {
 
 export function clearPairingCode(): void {
     set({ pairingCode: null });
+}
+
+// ---------- The server's library ----------
+
+/**
+ * Saves server settings. Resolves with the field and message of a
+ * validation error (to show by its input), or null when saved.
+ */
+export async function updateServerSettings(
+    patch: ServerSettingsPatch
+): Promise<{ field: string | null; message: string } | null> {
+    try {
+        const client = await serverClient();
+        const settings = await client.updateSettings(patch);
+        set({ settings, error: null });
+
+        // Changing the folder starts a scan on the server.
+        if ("libraryPath" in patch) {
+            set({ library: await client.libraryStatus() });
+            void waitForScan();
+        }
+
+        return null;
+    } catch (error) {
+        if (error instanceof ApiError && error.kind === "invalid") {
+            return { field: error.field ?? null, message: error.message };
+        }
+
+        handleError(error, "save the server settings");
+        return { field: null, message: describeServerError(error) };
+    }
+}
+
+let watchingScan = false;
+
+/** Follows a server scan to its end, then reloads the songs in server mode. */
+async function waitForScan(): Promise<void> {
+    if (watchingScan) return;
+    watchingScan = true;
+
+    try {
+        const client = await serverClient();
+
+        for (;;) {
+            const library = await client.libraryStatus();
+            set({ library });
+            if (!library.scanning) break;
+            await new Promise(resolve => setTimeout(resolve, SCAN_POLL_MS));
+        }
+
+        if (get().libraryMode === "server") await reloadLibrary();
+    } catch (error) {
+        handleError(error, "follow the library scan");
+    } finally {
+        watchingScan = false;
+    }
+}
+
+export async function rescanServerLibrary(): Promise<void> {
+    try {
+        set({ library: await (await serverClient()).scanLibrary(), error: null });
+        void waitForScan();
+    } catch (error) {
+        handleError(error, "rescan the server's library");
+    }
+}
+
+/** Subfolders of `path` on the server (the drives when null). */
+export async function listServerFolders(path: string | null) {
+    return (await serverClient()).listDirs(path);
+}
+
+// ---------- Offline cache ----------
+
+export async function loadCacheUsage(): Promise<void> {
+    try {
+        set({ cacheUsage: await invoke<{ bytes: number; files: number }>("server_cache_usage") });
+    } catch (error) {
+        console.error(`Failed to read the song cache: ${error}`);
+    }
+}
+
+export async function clearCache(): Promise<void> {
+    await invoke("server_cache_clear");
+    await loadCacheUsage();
+}
+
+export async function setCacheLimit(gigabytes: number): Promise<void> {
+    mergeSettings({ serverCacheMaxGb: gigabytes });
+    await invoke("server_cache_configure", { maxBytes: Math.round(gigabytes * BYTES_PER_GB) });
+    // Trimming runs in the background; give it a moment.
+    setTimeout(() => void loadCacheUsage(), 500);
+}
+
+// ---------- Uploading this device's songs ----------
+
+/** `path` relative to `folder`, with `/`. */
+function relativeTo(folder: string, path: string): string {
+    const prefix = folder.replace(/[\\/]+$/, "");
+    const rest = path.startsWith(prefix) ? path.slice(prefix.length) : path;
+    return rest.replace(/^[\\/]+/, "").replace(/\\/g, "/");
+}
+
+/** Finds the songs in this device's music folder that the server lacks. */
+export async function findSongsToUpload(): Promise<void> {
+    const folder = loadSettings().musicFolder;
+
+    if (!folder) {
+        set({ upload: { phase: "error", message: "This device has no music folder to upload from." } });
+        return;
+    }
+
+    set({ upload: { phase: "checking" } });
+
+    try {
+        const [local, listing] = await Promise.all([
+            scanMusicFolder(folder),
+            (await serverClient()).library(),
+        ]);
+        const onServer = new Set(listing.tracks.map(track => track.id));
+        const missing = local
+            .filter((track: Track) => !onServer.has(track.id))
+            .map(track => ({ path: track.uri, relativePath: relativeTo(folder, track.uri) }));
+
+        set({ upload: { phase: "ready", missing, local: local.length } });
+    } catch (error) {
+        set({ upload: { phase: "error", message: describeServerError(error) } });
+    }
+}
+
+export async function startUpload(): Promise<void> {
+    const upload = get().upload;
+    if (upload.phase !== "ready" || upload.missing.length === 0) return;
+
+    const files = upload.missing;
+    const empty: UploadProgress = { done: 0, total: files.length, uploaded: 0, existing: 0, failed: 0, current: null };
+    set({ upload: { phase: "uploading", progress: empty } });
+
+    const stop = await listen<UploadProgress>("upload:update", event => {
+        if (get().upload.phase === "uploading") set({ upload: { phase: "uploading", progress: event.payload } });
+    });
+
+    try {
+        const summary = await invoke<UploadSummary>("server_upload", { files });
+        set({ upload: { phase: "done", summary } });
+    } catch (error) {
+        set({ upload: { phase: "error", message: String(error) } });
+    } finally {
+        stop();
+        void refreshServer();
+        if (get().libraryMode === "server") void reloadLibrary();
+    }
+}
+
+export function cancelUpload(): void {
+    void invoke("server_upload_cancel");
+}
+
+export function resetUpload(): void {
+    set({ upload: { phase: "idle" } });
 }

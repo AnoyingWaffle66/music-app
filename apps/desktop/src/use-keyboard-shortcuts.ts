@@ -28,7 +28,13 @@ async function exitFullscreen() {
 }
 
 function rescanLibrary() {
-    const { musicFolder, status, scan } = useLibraryStore.getState();
+    const { musicFolder, status, scan, source } = useLibraryStore.getState();
+
+    if (source === "server") {
+        notify("Rescanning the server's library…");
+        void import("./server/server-session").then(session => session.rescanServerLibrary());
+        return;
+    }
 
     if (!musicFolder) {
         notify("Choose a music folder first");

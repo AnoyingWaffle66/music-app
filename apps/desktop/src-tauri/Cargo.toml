@@ -32,6 +32,10 @@ rodio = { version = "0.23", default-features = false, features = [
 # Tauri commands and adds playback and OS integration.
 music-core.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+# Fetching songs and covers from the paired server (src/server_cache.rs).
+reqwest.workspace = true
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 # Server device tokens live in the OS credential store (Windows Credential
 # Manager, macOS Keychain, Secret Service on Linux), not in plain files.
