@@ -66,22 +66,23 @@ React and TypeScript implement the interface and application logic. Rust provide
 
 ### `apps/mobile/`
 
-**Technology:** React Native, Expo, TypeScript.
+**Technology:** React Native, Expo (SDK 58, Expo Router), TypeScript, and a local Kotlin module for SSH.
 
-Contains the mobile music player for Android and iOS.
+The mobile player, Android first. It joins a server the desktop app has set up. Installing, upgrading, the music folder and removing the server stay on the desktop, and the app says so on its setup screen.
 
-Responsibilities:
+How it reaches the server:
 
-- Mobile user interface.
-- Local and server-based music playback.
-- Track, album, artist, and playlist browsing.
-- Playback controls and queue interaction.
-- Offline music downloads and local caching.
-- Local settings and cached library data.
-- Communication with the self-hosted server.
-- Mobile operating-system integration, including background playback.
+- **SSH:** the same way as the desktop. `modules/music-ssh` is an Expo module over the sshj library. It signs in with the phone's own Ed25519 key, then no authentication (for Tailscale SSH), then the password, then keyboard-interactive. It remembers the host key and refuses one that changed. It runs commands with their values on stdin, and forwards a local port to the server's `127.0.0.1:<port>`. Its config plugin allows plain HTTP only to `127.0.0.1`, for the tunnel.
+- **Joining:** with a password, the phone adds its key to `authorized_keys` (the desktop's own command), reads the port from `~/.music-server/server.toml`, starts the server if it isn't answering, and pairs with `music-server pairing-code --json`. If the server only accepts keys, the app shows the phone's key and a command to add it. The device key and token are kept in `expo-secure-store`.
 
-Mobile-specific audio, filesystem, notification, and background execution code belongs in this application or its native platform modules.
+What it does:
+
+- **Playback:** a `@music/queue` queue, played through an `expo-audio` playlist that holds only the previous, current and next songs. That way the lock screen's next/previous buttons work and songs play without gaps. The player can't sign its own requests, so every song is fetched to a file first (`src/playback/song-cache.ts`), and the next songs are prefetched.
+- **Playlists, likes and sync:** from `@music/sync`, with offline changes queued in SQLite key-value storage.
+- **Offline playlists:** downloaded playlists keep their songs in the app's document folder. Other played songs sit in a size-capped cache.
+- **Devices:** playback reporting, Play here, remote control, carrying out other devices' commands, and history.
+
+Development needs a dev build (`expo run:android` or EAS `development`), because Expo Go can't load the SSH module.
 
 ### `apps/server/`
 
@@ -190,6 +191,16 @@ Responsibilities:
 - Library-level operations on music metadata.
 
 Filesystem scanning and platform-specific file access are handled by the applications or media-processing components, not by this package.
+
+### `packages/sync/`
+
+The client-side sync logic both apps share. The app passes in its storage and a UUID function with `configureSync()`. The desktop passes `localStorage`; the phone passes SQLite key-value storage.
+
+- `ServerUserLibraryStore`: the server's playlists and likes, with an offline copy.
+- The offline outbox, which queues changes made while the server can't be reached and sends them in order on reconnect.
+- `ServerEvents`: the `/api/events` WebSocket, with the token handshake and backoff.
+- `reportPlayback`: reports this device's playback and records listens.
+- Playlist reordering helpers.
 
 ### `packages/api-client/`
 
