@@ -29,6 +29,13 @@ function run(command, args, options = {}) {
     execFileSync(command, args, { stdio: "inherit", cwd: root, shell: process.platform === "win32", ...options });
 }
 
+/** One argument holding a whole shell script. On Windows `run` goes through
+ *  cmd, which needs it quoted; elsewhere there's no shell and the quotes
+ *  would reach `sh -c` literally. */
+function scriptArg(script) {
+    return process.platform === "win32" ? `"${script}"` : script;
+}
+
 /** WSL path of a Windows path: D:\a\b -> /mnt/d/a/b */
 function wslPath(path) {
     return path.replace(/^([A-Za-z]):/, (_, drive) => `/mnt/${drive.toLowerCase()}`).replaceAll("\\", "/");
@@ -49,22 +56,25 @@ function buildWithWsl() {
         `rustup target add ${TARGET}`,
         `CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release -p music-server --target ${TARGET} --target-dir target/linux`,
     ].join(" && ");
-    run("wsl.exe", ["--", "bash", "-lc", `"${script}"`]);
+    run("wsl.exe", ["--", "bash", "-lc", scriptArg(script)]);
     return join(root, "target", "linux", TARGET, "release", "music-server");
 }
 
 function buildWithDocker() {
-    const script = [
+    const steps = [
         "apk add --no-cache musl-dev gcc g++ make cmake perl",
         "cargo build --release -p music-server --target-dir target/linux-docker",
-    ].join(" && ");
+    ];
+    // The container runs as root: hand the build output back to us.
+    if (process.getuid) steps.push(`chown -R ${process.getuid()}:${process.getgid()} target/linux-docker`);
+    const script = steps.join(" && ");
     run("docker", [
         "run", "--rm",
         "-v", `${root}:/src`,
         "-v", "music-server-cargo:/usr/local/cargo/registry",
         "-w", "/src",
         "rust:1-alpine",
-        "sh", "-c", `"${script}"`,
+        "sh", "-c", scriptArg(script),
     ]);
     return join(root, "target", "linux-docker", "release", "music-server");
 }
