@@ -37,7 +37,8 @@
       "expo-secure-store",
       "expo-image",
       "./modules/music-ssh/app.plugin.js",
-      ["./plugins/with-android-abis.js", { "abis": ["arm64-v8a"] }]
+      ["./plugins/with-android-abis.js", { "abis": ["arm64-v8a"] }],
+      ["./plugins/with-android-accent.js", { "color": "#ff3232" }]
     ],
     "scheme": "music",
     "experiments": {
