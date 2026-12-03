@@ -11,3 +11,100 @@ index cd195cb99ade25e2234f84ca5824fd6d01e7d936..85296d4cea82aa95742c7536cb63f68f
    implementation "androidx.media3:media3-session:$androidxMedia3Version"
    implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
    implementation "androidx.media3:media3-exoplayer-dash:$androidxMedia3Version"
+diff --git a/android/src/main/java/expo/modules/audio/AudioModule.kt b/android/src/main/java/expo/modules/audio/AudioModule.kt
+index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..3714522e947c8d32818fcb455151c4ef2e35ec61 100644
+--- a/android/src/main/java/expo/modules/audio/AudioModule.kt
++++ b/android/src/main/java/expo/modules/audio/AudioModule.kt
+@@ -1,8 +1,10 @@
+ package expo.modules.audio
+ 
+ import android.Manifest
++import android.content.BroadcastReceiver
+ import android.content.ContentResolver
+ import android.content.Context
++import android.content.Intent
+ import android.content.IntentFilter
+ import android.content.pm.PackageManager
+ import android.media.AudioAttributes
+@@ -10,6 +12,7 @@ import android.media.AudioFocusRequest
+ import android.media.AudioManager
+ import android.net.Uri
+ import android.os.Build
++import android.os.SystemClock
+ import android.util.Log
+ import androidx.core.content.ContextCompat
+ import androidx.core.net.toUri
+@@ -90,6 +93,25 @@ class AudioModule : Module() {
+   private var registeredAudioFocusGain: Int? = null
+   private var shouldRefreshFocusOnGain = false
+   private val audioSessionActivityKeepers = mutableSetOf<String>()
++
++  // Some apps (YouTube) request audio focus when the media volume comes up
++  // from zero, then play nothing: a focus loss just after that is ignored.
++  private var musicAudible = true
++  private var unmutedAt = 0L
++  private val volumeReceiver = object : BroadcastReceiver() {
++    override fun onReceive(context: Context?, intent: Intent?) {
++      val audible = isMusicAudible()
++      if (audible && !musicAudible) {
++        unmutedAt = SystemClock.elapsedRealtime()
++      }
++      musicAudible = audible
++    }
++  }
++
++  private fun isMusicAudible(): Boolean {
++    return audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) > 0 &&
++      !audioManager.isStreamMute(AudioManager.STREAM_MUSIC)
++  }
+   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+     appContext.mainQueue.launch {
+       if (!focusRequestRegistered) {
+@@ -97,6 +119,15 @@ class AudioModule : Module() {
+       }
+       when (focusChange) {
+         AudioManager.AUDIOFOCUS_LOSS -> {
++          val justUnmuted = SystemClock.elapsedRealtime() - unmutedAt < UNMUTE_FOCUS_GRACE_MS
++          if (justUnmuted && allPlayables.any { it.isPlaying }) {
++            // Once per unmute, so two apps can't keep taking it from each other.
++            unmutedAt = 0L
++            focusAcquired = false
++            if (requestAudioFocus() == AudioFocusResult.GRANTED) {
++              return@launch
++            }
++          }
+           releaseAudioFocus()
+           allPlayables.forEach { playable ->
+             playable.isPaused = false
+@@ -393,6 +424,16 @@ class AudioModule : Module() {
+     OnCreate {
+       audioManager = appContext.reactContext?.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+       context.registerReceiver(ringerModeReceiver, IntentFilter(AudioManager.RINGER_MODE_CHANGED_ACTION))
++      musicAudible = isMusicAudible()
++      ContextCompat.registerReceiver(
++        context,
++        volumeReceiver,
++        IntentFilter().apply {
++          addAction("android.media.VOLUME_CHANGED_ACTION")
++          addAction("android.media.STREAM_MUTE_CHANGED_ACTION")
++        },
++        ContextCompat.RECEIVER_EXPORTED
++      )
+     }
+ 
+     AsyncFunction("setAudioModeAsync") { mode: AudioMode ->
+@@ -522,6 +563,7 @@ class AudioModule : Module() {
+ 
+     OnDestroy {
+       context.unregisterReceiver(ringerModeReceiver)
++      context.unregisterReceiver(volumeReceiver)
+       GlobalScope.launch(Dispatchers.Main) {
+         audioSessionActivityKeepers.clear()
+         releaseAudioFocus()
+@@ -1215,5 +1257,6 @@ class AudioModule : Module() {
+ 
+   companion object {
+     val TAG: String = AudioModule::class.java.simpleName
++    private const val UNMUTE_FOCUS_GRACE_MS = 3_000L
+   }
+ }
