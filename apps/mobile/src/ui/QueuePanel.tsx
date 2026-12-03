@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -41,6 +41,13 @@ interface Props {
 export function QueuePanel({ sheet, height, topInset, onOpen, onClose }: Props) {
     const { queueVersion } = usePlayer();
     const items = useMemo(() => queueItems(), [queueVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    /** Each section's item indices: a drag stays within its own section. */
+    const sections = useSharedValue<{ queued: Range | null; next: Range | null }>({ queued: null, next: null });
+    const dragBounds = useSharedValue<Range | null>(null);
+    useEffect(() => {
+        sections.set({ queued: rangeOf(items, "queued"), next: rangeOf(items, "next") });
+    }, [items, sections]);
 
     const scrollY = useSharedValue(0);
     const reordering = useSharedValue(false);
@@ -96,16 +103,13 @@ export function QueuePanel({ sheet, height, topInset, onOpen, onClose }: Props) 
             settle(event.velocityY, Math.max(0, event.translationY));
         });
 
+    // Drops are kept within the section (see dragBounds), so the move is exactly from → to.
     const onReorder = ({ from, to }: ReorderableListReorderEvent) => {
         const item = items[from];
         if (item.kind !== "queued" && item.kind !== "next") return;
         const first = items.findIndex(other => other.kind === item.kind);
-        let last = first;
-        while (items[last + 1]?.kind === item.kind) last++;
-        const target = Math.min(Math.max(to, first), last);
-
-        if (item.kind === "queued") player.moveQueued(item.entryId, target - first);
-        else player.moveUpcoming(item.index, player.queue.getCurrentIndex() + 1 + (target - first));
+        if (item.kind === "queued") player.moveQueued(item.entryId, to - first);
+        else player.moveUpcoming(item.index, player.queue.getCurrentIndex() + 1 + (to - first));
     };
 
     return (
@@ -129,15 +133,18 @@ export function QueuePanel({ sheet, height, topInset, onOpen, onClose }: Props) 
                 onScroll={onScroll}
                 // Typed with gesture handler 3's PanGesture, but the list builds on (and calls) the classic builder.
                 panGesture={listPan as unknown as ReorderablePan}
-                onDragStart={() => {
+                dragBounds={dragBounds}
+                onDragStart={({ index }) => {
                     "worklet";
                     reordering.set(true);
+                    const { queued, next } = sections.get();
+                    const inside = (range: Range | null) => range !== null && index >= range.min && index <= range.max;
+                    dragBounds.set(inside(queued) ? queued : inside(next) ? next : { min: index, max: index });
                 }}
                 onDragEnd={() => {
                     "worklet";
                     reordering.set(false);
                 }}
-                shouldUpdateActiveItem
                 contentContainerStyle={{ paddingBottom: 24 }}
             />
         </View>
@@ -190,6 +197,20 @@ function DragHandle() {
             <MaterialIcons name="drag-handle" size={24} color={colors.muted} />
         </Pressable>
     );
+}
+
+interface Range {
+    min: number;
+    max: number;
+}
+
+/** The first and last index of a section's songs. */
+function rangeOf(items: QueueItem[], kind: "queued" | "next"): Range | null {
+    const min = items.findIndex(item => item.kind === kind);
+    if (min < 0) return null;
+    let max = min;
+    while (items[max + 1]?.kind === kind) max++;
+    return { min, max };
 }
 
 /** The queue as one list: headers between the sections. */

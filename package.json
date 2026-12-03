@@ -22,5 +22,10 @@
   },
   "dependencies": {
     "rc-slider": "^11.1.9"
+  },
+  "pnpm": {
+    "patchedDependencies": {
+      "react-native-reorderable-list@0.18.3": "patches/react-native-reorderable-list@0.18.3.patch"
+    }
   }
 }

@@ -1,0 +1,69 @@
+diff --git a/lib/typescript/types/props.d.ts b/lib/typescript/types/props.d.ts
+index 009f1a70408cc2c27ca4d9efd303b10312ab8254..bb6414811028cd60378a466d4e96ef5f0bd748da 100644
+--- a/lib/typescript/types/props.d.ts
++++ b/lib/typescript/types/props.d.ts
+@@ -109,6 +109,11 @@ export interface ReorderableListProps<T> extends Omit<FlatListProps<T>, OmittedP
+      * Custom instance of pan gesture. See [GestureHandler docs](https://docs.swmansion.com/react-native-gesture-handler) for further info.
+      */
+     panGesture?: PanGesture;
++    /** Patched: indices the dragged item can be dropped between (inclusive). */
++    dragBounds?: SharedValue<{
++        min: number;
++        max: number;
++    } | null>;
+     /**
+      * Whether the pan gestures necessary for dragging are enabled. Default: `true`.
+      *
+diff --git a/src/components/ReorderableListCore.tsx b/src/components/ReorderableListCore.tsx
+index 1ed661b30013aa0d1dc676de41c39271591b412f..fa904b4db71ee5dcfd0d118edcce62e137a76bd7 100644
+--- a/src/components/ReorderableListCore.tsx
++++ b/src/components/ReorderableListCore.tsx
+@@ -104,6 +104,7 @@ const ReorderableListCore = <T,>(
+     panEnabled = true,
+     panActivateAfterLongPress,
+     renderDropIndicator,
++    dragBounds,
+     data,
+     keyExtractor,
+     ...rest
+@@ -562,10 +563,14 @@ const ReorderableListCore = <T,>(
+     const currentCenter = currentOffset + currentSize * 0.5;
+ 
+     const max = itemCount.value;
++    // Patched: the dragged item can only be dropped within these indices.
++    const bounds = dragBounds?.value;
++    const lowest = bounds ? Math.max(0, bounds.min) : 0;
++    const highest = bounds ? Math.min(max - 1, bounds.max) : max - 1;
+     const possibleIndex =
+       relativeDragCenterXY < currentCenter
+-        ? Math.max(0, currentIndex.value - 1)
+-        : Math.min(max - 1, currentIndex.value + 1);
++        ? Math.max(lowest, currentIndex.value - 1)
++        : Math.min(highest, currentIndex.value + 1);
+ 
+     if (currentIndex.value !== possibleIndex) {
+       let possibleOffset = itemOffset.value[possibleIndex];
+@@ -590,6 +595,7 @@ const ReorderableListCore = <T,>(
+   }, [
+     currentIndex,
+     currentItemDragCenterXY,
++    dragBounds,
+     itemCount,
+     itemOffset,
+     itemSize,
+diff --git a/src/types/props.ts b/src/types/props.ts
+index cc69dcb71234007b18b39b51f1a7a4efadd8dc3b..f5fcefe9f69cb921a28d13597ad8e52aee95bc11 100644
+--- a/src/types/props.ts
++++ b/src/types/props.ts
+@@ -147,6 +147,11 @@ export interface ReorderableListProps<T>
+    * Custom instance of pan gesture. See [GestureHandler docs](https://docs.swmansion.com/react-native-gesture-handler) for further info.
+    */
+   panGesture?: PanGesture;
++  /**
++   * Patched: indices the dragged item can be dropped between (inclusive),
++   * e.g. its section. Set it in `onDragStart`; null for anywhere.
++   */
++  dragBounds?: SharedValue<{min: number; max: number} | null>;
+   /**
+    * Whether the pan gestures necessary for dragging are enabled. Default: `true`.
+    *
