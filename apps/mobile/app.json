@@ -36,7 +36,8 @@
       "expo-sqlite",
       "expo-secure-store",
       "expo-image",
-      "./modules/music-ssh/app.plugin.js"
+      "./modules/music-ssh/app.plugin.js",
+      ["./plugins/with-android-abis.js", { "abis": ["arm64-v8a"] }]
     ],
     "scheme": "music",
     "experiments": {
