@@ -7,11 +7,56 @@ import { serverClient } from "../server/session";
  * images can't load straight from it) and kept in the cache folder.
  */
 
-const dir = new Directory(Paths.cache, "covers");
+// "covers" could hold covers cut off mid-download (they were written in
+// place): it's dropped, and the new folder only ever holds complete files.
+const dir = new Directory(Paths.cache, "covers-v2");
+try {
+    const old = new Directory(Paths.cache, "covers");
+    if (old.exists) old.delete();
+} catch {
+    // Left for the system to clear with the rest of the cache.
+}
+
+/** How often, and how long apart, a cover that failed to download is tried again this session. */
+const RETRIES = 3;
+const RETRY_MS = 15_000;
+/** Downloads at once. The newest request goes first: after a fast scroll, the rows now on screen load before those scrolled past. */
+const PARALLEL = 4;
+const queue: (() => void)[] = [];
+let running = 0;
+
+function pump(): void {
+    while (running < PARALLEL && queue.length > 0) {
+        running++;
+        queue.pop()!();
+    }
+}
+
+/** Runs `task` when a download slot is free. */
+function queued<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        queue.push(() => {
+            task()
+                .then(resolve, reject)
+                .finally(() => {
+                    running--;
+                    pump();
+                });
+        });
+        pump();
+    });
+}
+
 /** Songs the server has no cover for, this session. */
 const missing = new Set<string>();
+const failures = new Map<string, number>();
 const inFlight = new Map<string, Promise<string | null>>();
-const listeners = new Set<() => void>();
+/** Told the song whose cover arrived or changed. */
+const listeners = new Set<(trackId: string) => void>();
+
+function notify(trackId: string): void {
+    listeners.forEach(listener => listener(trackId));
+}
 
 function coverFile(trackId: string): File {
     return new File(dir, `${trackId.replace(/[^A-Za-z0-9_-]/g, "_")}.img`);
@@ -23,7 +68,34 @@ export function cachedCover(trackId: string): string | null {
     return file.exists && file.size > 0 ? file.uri : null;
 }
 
-/** The cover's file uri, fetching it if needed; null when the song has none. */
+async function download(trackId: string): Promise<string | null> {
+    const client = await serverClient();
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    const file = coverFile(trackId);
+    // Written beside the cover and moved into place when complete, so a cut-off download is never shown.
+    const part = new File(dir, `${file.name}.part`);
+    if (part.exists) part.delete();
+    try {
+        await File.downloadFileAsync(client.artworkUrl(trackId), part, {
+            headers: client.authHeaders(),
+            idempotent: true,
+        });
+        if (part.size === 0) {
+            // An empty answer: the song has no cover.
+            part.delete();
+            missing.add(trackId);
+            return null;
+        }
+        if (file.exists) file.delete();
+        part.moveSync(file);
+        return file.uri;
+    } catch (error) {
+        if (part.exists) part.delete();
+        throw error;
+    }
+}
+
+/** The cover's file uri, fetching it if needed; null when the song has none (or it can't be fetched now). */
 export function ensureCover(trackId: string): Promise<string | null> {
     const have = cachedCover(trackId);
     if (have) return Promise.resolve(have);
@@ -31,58 +103,54 @@ export function ensureCover(trackId: string): Promise<string | null> {
 
     let pending = inFlight.get(trackId);
     if (!pending) {
-        pending = (async () => {
-            try {
-                const client = await serverClient();
-                if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-                const file = coverFile(trackId);
-                await File.downloadFileAsync(client.artworkUrl(trackId), file, {
-                    headers: client.authHeaders(),
-                    idempotent: true,
-                });
-                if (file.size === 0) {
-                    // An empty answer: the song has no cover.
-                    file.delete();
+        pending = queued(() => download(trackId))
+            .then(uri => {
+                failures.delete(trackId);
+                if (uri) notify(trackId);
+                return uri;
+            })
+            .catch((error: unknown) => {
+                if (/status: 404/.test(String(error))) {
                     missing.add(trackId);
                     return null;
                 }
-                return file.uri;
-            } catch (error) {
-                // No cover (404) or offline: try again next session.
-                const file = coverFile(trackId);
-                if (file.exists) file.delete();
-                if (!/network|offline|connect/i.test(String(error))) missing.add(trackId);
+                // Busy or offline: shown songs ask again a little later.
+                const count = (failures.get(trackId) ?? 0) + 1;
+                failures.set(trackId, count);
+                if (count <= RETRIES) setTimeout(() => notify(trackId), RETRY_MS * count);
                 return null;
-            }
-        })().finally(() => inFlight.delete(trackId));
+            })
+            .finally(() => inFlight.delete(trackId));
         inFlight.set(trackId, pending);
     }
     return pending;
 }
 
-/** Forget covers (a song's cover was changed on another device). */
+/** Forget a song's cover (it was changed on another device). */
 export function forgetCover(trackId: string): void {
     missing.delete(trackId);
+    failures.delete(trackId);
     const file = coverFile(trackId);
     if (file.exists) file.delete();
-    listeners.forEach(listener => listener());
+    notify(trackId);
 }
 
-/** The cover for `trackId`, loading it when shown. */
+/** The cover for `trackId`, loading it when shown and updating when it arrives. */
 export function useCover(trackId: string | null | undefined): string | null {
-    const [loaded, setLoaded] = useState<{
-        trackId: string;
-        uri: string | null;
-    } | null>(null);
+    const [loaded, setLoaded] = useState<{ trackId: string; uri: string | null } | null>(null);
+    /** Bumped when this song's cover arrives or changes (whoever fetched it). */
     const [version, setVersion] = useState(0);
 
     useEffect(() => {
-        const listener = () => setVersion(v => v + 1);
+        if (!trackId) return;
+        const listener = (id: string) => {
+            if (id === trackId) setVersion(v => v + 1);
+        };
         listeners.add(listener);
         return () => {
             listeners.delete(listener);
         };
-    }, []);
+    }, [trackId]);
 
     useEffect(() => {
         let alive = true;
@@ -97,5 +165,5 @@ export function useCover(trackId: string | null | undefined): string | null {
     }, [trackId, version]);
 
     if (!trackId) return null;
-    return loaded?.trackId === trackId ? loaded.uri : cachedCover(trackId);
+    return (loaded?.trackId === trackId ? loaded.uri : null) ?? cachedCover(trackId);
 }
