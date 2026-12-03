@@ -129,8 +129,14 @@ export function QueuePanel({ sheet, height, topInset, onOpen, onClose }: Props) 
                 onScroll={onScroll}
                 // Typed with gesture handler 3's PanGesture, but the list builds on (and calls) the classic builder.
                 panGesture={listPan as unknown as ReorderablePan}
-                onDragStart={() => reordering.set(true)}
-                onDragEnd={() => reordering.set(false)}
+                onDragStart={() => {
+                    "worklet";
+                    reordering.set(true);
+                }}
+                onDragEnd={() => {
+                    "worklet";
+                    reordering.set(false);
+                }}
                 shouldUpdateActiveItem
                 contentContainerStyle={{ paddingBottom: 24 }}
             />
