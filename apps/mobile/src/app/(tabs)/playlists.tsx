@@ -9,10 +9,15 @@ import { songCount } from "../../ui/format";
 import { promptText } from "../../ui/prompt-store";
 import { colors } from "../../ui/theme";
 
+/** Quick ways in, as one row of icons above the playlists. */
+const SHORTCUTS = [
+    { icon: "history", label: "Recently played", open: () => router.push({ pathname: "/playlist/[id]", params: { id: "history" } }) },
+    { icon: "album", label: "Albums", open: () => router.push("/albums") },
+    { icon: "person", label: "Artists", open: () => router.push("/artists") },
+] as const;
+
 interface Row {
     id: string;
-    /** Where it opens, when not the playlist screen. */
-    href?: "/albums" | "/artists";
     name: string;
     count: number;
     coverTrackId: string | null;
@@ -31,15 +36,6 @@ export default function PlaylistsScreen() {
             coverTrackId: null,
             icon: "favorite",
         },
-        {
-            id: "history",
-            name: "Recently played",
-            count: -1,
-            coverTrackId: null,
-            icon: "history",
-        },
-        { id: "albums", href: "/albums", name: "Albums", count: -1, coverTrackId: null, icon: "album" },
-        { id: "artists", href: "/artists", name: "Artists", count: -1, coverTrackId: null, icon: "person" },
         ...[...playlists]
             .sort((a, b) => a.name.localeCompare(b.name))
             .map(p => ({
@@ -68,6 +64,18 @@ export default function PlaylistsScreen() {
                         <MaterialIcons name="add" size={22} color={colors.text} />
                         <Text style={styles.newText}>New playlist</Text>
                     </Pressable>
+                    <View style={styles.shortcuts}>
+                        {SHORTCUTS.map(shortcut => (
+                            <Pressable
+                                key={shortcut.icon}
+                                onPress={shortcut.open}
+                                accessibilityLabel={shortcut.label}
+                                style={({ pressed }) => [styles.shortcut, pressed && { opacity: 0.6 }]}
+                            >
+                                <MaterialIcons name={shortcut.icon} size={28} color={colors.text} />
+                            </Pressable>
+                        ))}
+                    </View>
                     {pending > 0 && (
                         <Text style={styles.pending}>{pending === 1 ? "1 change" : `${pending} changes`} waiting for the server</Text>
                     )}
@@ -75,7 +83,7 @@ export default function PlaylistsScreen() {
             }
             renderItem={({ item }) => (
                 <Pressable
-                    onPress={() => router.push(item.href ?? `/playlist/${item.id}`)}
+                    onPress={() => router.push(`/playlist/${item.id}`)}
                     style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surface }]}
                 >
                     {item.icon ? (
@@ -89,12 +97,10 @@ export default function PlaylistsScreen() {
                         <Text style={styles.name} numberOfLines={1}>
                             {item.name}
                         </Text>
-                        {item.count >= 0 && (
-                            <Text style={styles.meta}>
-                                {downloaded.includes(item.id) ? "⤓ " : ""}
-                                {songCount(item.count)}
-                            </Text>
-                        )}
+                        <Text style={styles.meta}>
+                            {downloaded.includes(item.id) ? "⤓ " : ""}
+                            {songCount(item.count)}
+                        </Text>
                     </View>
                 </Pressable>
             )}
@@ -103,7 +109,16 @@ export default function PlaylistsScreen() {
 }
 
 const styles = StyleSheet.create({
-    header: { padding: 16, gap: 8 },
+    header: { padding: 16, gap: 12 },
+    shortcuts: { flexDirection: "row", gap: 12 },
+    shortcut: {
+        flex: 1,
+        height: 56,
+        borderRadius: 10,
+        backgroundColor: colors.surface,
+        alignItems: "center",
+        justifyContent: "center",
+    },
     newButton: {
         flexDirection: "row",
         alignItems: "center",
