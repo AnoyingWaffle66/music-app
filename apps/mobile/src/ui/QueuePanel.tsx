@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -11,7 +11,7 @@ import ReorderableList, {
 } from "react-native-reorderable-list";
 import type { Track } from "@music/shared-types";
 import { player } from "../playback/controller";
-import { usePlayerSelector } from "../playback/use-player";
+import { shallowEqual, usePlayerSelector } from "../playback/use-player";
 import { colors } from "./theme";
 import { TrackRow } from "./TrackRow";
 
@@ -82,7 +82,9 @@ const LIST_CONTENT = { paddingBottom: 24 };
 
 /** The list itself: it re-renders only when the queue changes, not on position ticks. */
 function QueueList({ sheet, height, onOpen, onClose }: Pick<Props, "sheet" | "height" | "onOpen" | "onClose">) {
-    const queueVersion = usePlayerSelector(snapshot => snapshot.queueVersion);
+    // Deferred: a change (a shuffle reorders every row) is drawn after the
+    // controls that caused it, so the shuffle button flips at once.
+    const queueVersion = useDeferredValue(usePlayerSelector(snapshot => snapshot.queueVersion));
     const items = useMemo(() => queueItems(), [queueVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
     /** Each section's item indices: a drag stays within its own section. */
@@ -215,7 +217,7 @@ const QueueRow = memo(function QueueRow({ item }: { item: QueueItem }) {
                 />
             );
     }
-});
+}, (before, after) => shallowEqual(before.item, after.item));
 
 function DragHandle() {
     const drag = useReorderableDrag();

@@ -24,9 +24,9 @@ export function Button({
             style={({ pressed }) => [styles.base, styles[kind], (pressed || off) && { opacity: 0.6 }, style]}
         >
             {busy ? (
-                <ActivityIndicator color={kind === "primary" ? "#000" : colors.text} />
+                <ActivityIndicator color={colors.text} />
             ) : (
-                <Text style={[styles.label, kind === "primary" && { color: "#000" }]}>{title}</Text>
+                <Text style={styles.label}>{title}</Text>
             )}
         </Pressable>
     );
@@ -41,7 +41,7 @@ const styles = StyleSheet.create({
         justifyContent: "center",
         minHeight: 46,
     },
-    primary: { backgroundColor: colors.accent },
+    primary: { backgroundColor: colors.accentFill },
     secondary: { backgroundColor: colors.raised },
     danger: {
         backgroundColor: "transparent",

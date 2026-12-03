@@ -100,7 +100,7 @@ export function SwipeRow({ children, height, onQueue, onRemove }: Props) {
 
     const queueStripStyle = useAnimatedStyle(() => ({
         opacity: interpolate(-x.value, [0, 24], [0, 1], Extrapolation.CLAMP),
-        backgroundColor: interpolateColor(-x.value, [THRESHOLD - 1, THRESHOLD], [colors.raised, colors.accent]),
+        backgroundColor: interpolateColor(-x.value, [THRESHOLD - 1, THRESHOLD], [colors.raised, colors.accentFill]),
     }));
     const queueIconStyle = useAnimatedStyle(() => ({
         transform: [{ scale: withSpring(armed.value === -1 ? 1.25 : 1, SPRING) }],

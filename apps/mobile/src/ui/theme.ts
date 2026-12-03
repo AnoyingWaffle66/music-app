@@ -7,7 +7,10 @@ export const colors = {
     text: "#f2f2f2",
     muted: "#9a9aa0",
     faint: "#5f5f66",
-    accent: "#1db954",
+    /** Highlights: what's on, playing or liked (the desktop's red). */
+    accent: "#ff3232",
+    /** Filled buttons, with white text. */
+    accentFill: "#d10000",
     danger: "#ff5c5c",
 };
 

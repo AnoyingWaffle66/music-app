@@ -485,9 +485,10 @@ export class PlayerController implements SyncedPlayer {
     }
 
     private queueChanged(): void {
+        // Show the change first; fetching and lining up the neighbours can wait.
+        this.emit();
         this.prefetch();
         this.saveSoon();
-        this.emit();
     }
 
     /** Stops and empties the queue (after signing out). */
