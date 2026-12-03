@@ -1,90 +1,196 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 import { setLiked, useCollections } from "../library/collections-store";
 import { player } from "../playback/controller";
 import { usePlayer } from "../playback/use-player";
 import { Cover } from "../ui/Cover";
+import { TrackCarousel } from "../ui/gestures/TrackCarousel";
+import { QueuePanel } from "../ui/QueuePanel";
 import { SeekBar } from "../ui/SeekBar";
 import { colors } from "../ui/theme";
 import { openTrackSheet } from "../ui/track-sheet";
 
+/** How far the player must be pulled down before letting go closes it. */
+const CLOSE_DISTANCE = 120;
+/** The share of the screen a swipe up must cover before letting go opens the queue. */
+const OPEN_SHARE = 0.18;
+const SPRING = { damping: 24, stiffness: 220, mass: 0.8 };
+const SLIDE = { duration: 260, easing: Easing.out(Easing.cubic) };
+
+/**
+ * The full player. It slides up over the app; pull it down to close it,
+ * swipe up (anywhere but the artwork's sideways swipe) for the queue.
+ */
 export default function PlayerScreen() {
-    const { track, playing, loading, position, duration, shuffle, looping, source } = usePlayer();
+    const { track, playing, loading, position, duration, shuffle, looping, source, next, previous } = usePlayer();
     const liked = useCollections(state => (track ? state.likedIds.has(track.id) : false));
-    const { width } = useWindowDimensions();
+    const { width, height } = useWindowDimensions();
+    const insets = useSafeAreaInsets();
     const coverSize = Math.min(width - 48, 420);
 
+    /** The player's drop from its place: the screen's height when off screen. */
+    const drop = useSharedValue(height);
+    /** 0: queue hidden; 1: queue open. */
+    const sheet = useSharedValue(0);
+    const [queueOpen, setQueueOpen] = useState(false);
+
+    useEffect(() => {
+        drop.set(withTiming(0, SLIDE));
+    }, [drop]);
+
+    const leave = useCallback(() => {
+        if (router.canGoBack()) router.back();
+    }, []);
+
+    const close = useCallback(() => {
+        drop.set(
+            withTiming(height, { duration: 220, easing: Easing.in(Easing.cubic) }, finished => {
+                if (finished) scheduleOnRN(leave);
+            }),
+        );
+    }, [drop, height, leave]);
+
+    const openQueue = useCallback(() => {
+        setQueueOpen(true);
+        sheet.set(withSpring(1, SPRING));
+    }, [sheet]);
+
+    const closeQueue = useCallback(() => {
+        setQueueOpen(false);
+        sheet.set(withSpring(0, SPRING));
+    }, [sheet]);
+
+    useEffect(() => {
+        const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+            if (queueOpen) closeQueue();
+            else close();
+            return true;
+        });
+        return () => subscription.remove();
+    }, [queueOpen, close, closeQueue]);
+
+    const pan = Gesture.Pan()
+        .activeOffsetY([-12, 12])
+        .failOffsetX([-18, 18])
+        .onUpdate(event => {
+            const travel = event.translationY;
+            if (travel < 0) {
+                drop.set(0);
+                sheet.set(Math.min(1, -travel / height));
+            } else {
+                sheet.set(0);
+                drop.set(travel);
+            }
+        })
+        .onEnd(event => {
+            if (sheet.get() > 0) {
+                const open = sheet.get() > OPEN_SHARE || event.velocityY < -600;
+                scheduleOnRN(open ? openQueue : closeQueue);
+            } else if (drop.get() > CLOSE_DISTANCE || event.velocityY > 800) {
+                scheduleOnRN(close);
+            } else {
+                drop.set(withSpring(0, SPRING));
+            }
+        });
+
+    const playerStyle = useAnimatedStyle(() => ({
+        transform: [{ translateY: drop.get() }, { scale: 1 - sheet.get() * 0.06 }],
+        opacity: 1 - sheet.get() * 0.5,
+    }));
+    const queueStyle = useAnimatedStyle(() => ({
+        transform: [{ translateY: (1 - sheet.get()) * height + drop.get() }],
+    }));
+
     return (
-        <SafeAreaView style={styles.screen}>
-            <View style={styles.top}>
-                <Pressable onPress={() => router.back()} hitSlop={12}>
-                    <MaterialIcons name="keyboard-arrow-down" size={32} color={colors.text} />
-                </Pressable>
-                <Text style={styles.source} numberOfLines={1}>
-                    {source ? `Playing from ${source.name}` : ""}
-                </Text>
-                <Pressable onPress={() => track && openTrackSheet(track)} hitSlop={12} disabled={!track}>
-                    <MaterialIcons name="more-vert" size={26} color={colors.text} />
-                </Pressable>
-            </View>
+        <View style={StyleSheet.absoluteFill}>
+            <GestureDetector gesture={pan}>
+                <Animated.View style={[styles.screen, { paddingTop: insets.top }, playerStyle]}>
+                    <View style={styles.top}>
+                        <Pressable onPress={close} hitSlop={12}>
+                            <MaterialIcons name="keyboard-arrow-down" size={32} color={colors.text} />
+                        </Pressable>
+                        <Text style={styles.source} numberOfLines={1}>
+                            {source ? `Playing from ${source.name}` : ""}
+                        </Text>
+                        <Pressable onPress={() => track && openTrackSheet(track)} hitSlop={12} disabled={!track}>
+                            <MaterialIcons name="more-vert" size={26} color={colors.text} />
+                        </Pressable>
+                    </View>
 
-            {track ? (
-                <View style={styles.body}>
-                    <Cover trackId={track.id} size={coverSize} style={{ alignSelf: "center" }} />
-
-                    <View style={styles.titleRow}>
-                        <View style={{ flex: 1 }}>
-                            <Text style={styles.title} numberOfLines={2}>
-                                {track.title}
-                            </Text>
-                            <Text style={styles.artist} numberOfLines={1}>
-                                {[track.artist, track.album].filter(Boolean).join(" · ") || "Unknown artist"}
-                            </Text>
-                        </View>
-                        <Pressable onPress={() => void setLiked(track.id, !liked)} hitSlop={10}>
-                            <MaterialIcons
-                                name={liked ? "favorite" : "favorite-border"}
-                                size={28}
-                                color={liked ? colors.accent : colors.text}
+                    {track ? (
+                        <View style={styles.body}>
+                            <TrackCarousel
+                                width={width}
+                                current={track}
+                                previous={previous}
+                                next={next}
+                                style={{ marginHorizontal: -24 }}
+                                render={shown => <Cover trackId={shown.id} size={coverSize} style={{ alignSelf: "center" }} />}
                             />
-                        </Pressable>
-                    </View>
 
-                    <SeekBar position={position} duration={duration} onSeek={seconds => void player.seek(seconds)} />
+                            <View style={styles.titleRow}>
+                                <View style={{ flex: 1 }}>
+                                    <Text style={styles.title} numberOfLines={2}>
+                                        {track.title}
+                                    </Text>
+                                    <Text style={styles.artist} numberOfLines={1}>
+                                        {[track.artist, track.album].filter(Boolean).join(" · ") || "Unknown artist"}
+                                    </Text>
+                                </View>
+                                <Pressable onPress={() => void setLiked(track.id, !liked)} hitSlop={10}>
+                                    <MaterialIcons
+                                        name={liked ? "favorite" : "favorite-border"}
+                                        size={28}
+                                        color={liked ? colors.accent : colors.text}
+                                    />
+                                </Pressable>
+                            </View>
 
-                    <View style={styles.controls}>
-                        <Pressable onPress={() => player.setShuffle(!shuffle)} hitSlop={10}>
-                            <MaterialIcons name="shuffle" size={26} color={shuffle ? colors.accent : colors.muted} />
-                        </Pressable>
-                        <Pressable onPress={() => void player.previous()} hitSlop={10}>
-                            <MaterialIcons name="skip-previous" size={44} color={colors.text} />
-                        </Pressable>
-                        <Pressable onPress={() => player.toggle()} style={styles.play}>
-                            {loading ? (
-                                <ActivityIndicator color="#000" />
-                            ) : (
-                                <MaterialIcons name={playing ? "pause" : "play-arrow"} size={40} color="#000" />
-                            )}
-                        </Pressable>
-                        <Pressable onPress={() => void player.next()} hitSlop={10}>
-                            <MaterialIcons name="skip-next" size={44} color={colors.text} />
-                        </Pressable>
-                        <Pressable onPress={() => player.setLooping(!looping)} hitSlop={10}>
-                            <MaterialIcons name="repeat" size={26} color={looping ? colors.accent : colors.muted} />
-                        </Pressable>
-                    </View>
+                            <SeekBar position={position} duration={duration} onSeek={seconds => void player.seek(seconds)} />
 
-                    <Pressable onPress={() => router.push("/queue")} style={styles.queueButton}>
-                        <MaterialIcons name="queue-music" size={22} color={colors.muted} />
-                        <Text style={styles.queueText}>Queue</Text>
-                    </Pressable>
-                </View>
-            ) : (
-                <Text style={styles.nothing}>Nothing playing</Text>
-            )}
-        </SafeAreaView>
+                            <View style={styles.controls}>
+                                <Pressable onPress={() => player.setShuffle(!shuffle)} hitSlop={10}>
+                                    <MaterialIcons name="shuffle" size={26} color={shuffle ? colors.accent : colors.muted} />
+                                </Pressable>
+                                <Pressable onPress={() => void player.previous()} hitSlop={10}>
+                                    <MaterialIcons name="skip-previous" size={44} color={colors.text} />
+                                </Pressable>
+                                <Pressable onPress={() => player.toggle()} style={styles.play}>
+                                    {loading ? (
+                                        <ActivityIndicator color="#000" />
+                                    ) : (
+                                        <MaterialIcons name={playing ? "pause" : "play-arrow"} size={40} color="#000" />
+                                    )}
+                                </Pressable>
+                                <Pressable onPress={() => void player.next()} hitSlop={10}>
+                                    <MaterialIcons name="skip-next" size={44} color={colors.text} />
+                                </Pressable>
+                                <Pressable onPress={() => player.setLooping(!looping)} hitSlop={10}>
+                                    <MaterialIcons name="repeat" size={26} color={looping ? colors.accent : colors.muted} />
+                                </Pressable>
+                            </View>
+
+                            <Pressable onPress={openQueue} style={styles.queueButton}>
+                                <MaterialIcons name="keyboard-arrow-up" size={22} color={colors.muted} />
+                                <Text style={styles.queueText}>Queue</Text>
+                            </Pressable>
+                        </View>
+                    ) : (
+                        <Text style={styles.nothing}>Nothing playing</Text>
+                    )}
+                </Animated.View>
+            </GestureDetector>
+
+            <Animated.View style={[StyleSheet.absoluteFill, queueStyle]}>
+                <QueuePanel sheet={sheet} height={height} topInset={insets.top} onOpen={openQueue} onClose={closeQueue} />
+            </Animated.View>
+        </View>
     );
 }
 
