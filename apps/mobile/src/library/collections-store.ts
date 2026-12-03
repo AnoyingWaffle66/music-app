@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { LikedTrack, Playlist } from "@music/shared-types";
-import { ServerUserLibraryStore, moveEntry } from "@music/sync";
+import { ApiError } from "@music/api-client";
+import { ServerUserLibraryStore, likedAtForOrder, moveEntry, visibleToFullIndex } from "@music/sync";
 import { settings } from "../settings";
 import { serverClient } from "../server/session";
 import { notify } from "../ui/toast-store";
@@ -163,6 +164,75 @@ export async function setLiked(trackId: string, liked: boolean): Promise<void> {
 
     const likes = await run(liked ? "like the song" : "unlike the song", library => library.setLiked(trackId, liked));
     setLikes(likes ?? before);
+}
+
+/**
+ * Saves an edited playlist: `order` is the entry ids left, in their new
+ * order, out of the `shown` ones (entries not shown, e.g. of deleted songs,
+ * keep their places). Removals first, then one move per song out of place.
+ */
+export async function savePlaylistEdits(playlistId: string, shown: string[], order: string[]): Promise<void> {
+    const current = get().playlists.find(p => p.id === playlistId);
+    if (!current) return;
+    const kept = new Set(order);
+    const removed = shown.filter(id => !kept.has(id));
+
+    // Shown at once: the edited list, as the moves below will make it.
+    let entries = current.entries.filter(entry => !removed.includes(entry.entryId));
+    const moves: { entryId: string; toIndex: number }[] = [];
+    for (let i = 0; i < order.length; i++) {
+        const visible = entries.filter(entry => kept.has(entry.entryId)).map(entry => entry.entryId);
+        if (visible[i] === order[i]) continue;
+        const toIndex = visibleToFullIndex(entries, visible, order[i], i);
+        entries = moveEntry(entries, order[i], toIndex);
+        moves.push({ entryId: order[i], toIndex });
+    }
+    replacePlaylist({ ...current, entries });
+
+    const playlist = await run("save the playlist", async library => {
+        let latest: Playlist | null = null;
+        for (const entryId of removed) latest = await library.removeEntry(playlistId, entryId);
+        for (const move of moves) latest = await library.moveEntry(playlistId, move.entryId, move.toIndex);
+        return latest;
+    });
+    if (playlist) replacePlaylist(playlist);
+}
+
+/**
+ * Saves edited Liked Songs: `order` is the songs left, newest first, out of
+ * the `shown` ones (likes not shown, e.g. of deleted songs, stay as they
+ * are). Removed songs are unliked; moved ones get new like times.
+ */
+export async function saveLikedEdits(shown: string[], order: string[]): Promise<void> {
+    const before = get().likedTracks;
+    const kept = new Set(order);
+    const removed = shown.filter(id => !kept.has(id));
+    const remaining = before.filter(like => !removed.includes(like.trackId));
+    const changes = likedAtForOrder(
+        remaining.filter(like => kept.has(like.trackId)),
+        order,
+    );
+    const changed = new Map(changes.map(change => [change.trackId, change.likedAt]));
+    setLikes(remaining.map(like => ({ ...like, likedAt: changed.get(like.trackId) ?? like.likedAt })));
+
+    const library = userStore();
+    if (!library) return;
+    writes++;
+    try {
+        for (const trackId of removed) await library.setLiked(trackId, false);
+        for (const change of changes) await library.setLikedAt(change.trackId, change.likedAt);
+    } catch (error) {
+        console.warn(`Couldn't save Liked Songs: ${error}`);
+        notify(
+            error instanceof ApiError && error.kind === "notFound"
+                ? "Update the server from the desktop app to reorder Liked Songs"
+                : "Couldn't save Liked Songs",
+        );
+    } finally {
+        writes--;
+        updatePending();
+        if (writes === 0) void loadCollections();
+    }
 }
 
 export function forgetCollections(): void {
