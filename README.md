@@ -41,6 +41,16 @@ Playlists and Liked Songs can be downloaded to the phone to play without the ser
 
 The Devices tab shows what your other devices are playing. You can take their playback over with Play here, or control them remotely.
 
+Gestures:
+
+- **Any song:** swipe left to add it to the queue.
+- **Queue:** swipe right to remove a song, and drag the ≡ handle to move it.
+- **Player:** swipe up to open the queue and down to close the player. On the queue, pull the header (or the list, from the top) down to return to the player.
+- **Artwork and mini player:** swipe sideways for the next or previous song.
+- **Playlists and Liked Songs:** tap Edit to remove or reorder songs, then Save.
+
+Reordering Liked Songs needs the server from this version, so upgrade it from the desktop app.
+
 ## Developing
 
 `pnpm build:server-linux` builds the Linux server program that the app bundles and uploads. It needs one of these: `cargo-zigbuild` (with zig), Rust in WSL, or Docker.
