@@ -89,17 +89,19 @@ export class PlayerController implements SyncedPlayer {
         this.queue.setLooping(looping);
         this.repeatOne = repeatOne;
         this.snapshot = this.makeSnapshot();
+        // Set at start: the mode is applied asynchronously, and the first play must already use it.
+        void setAudioModeAsync({
+            playsInSilentMode: true,
+            shouldPlayInBackground: true,
+            // Persistent: other players treat this as music taking over, not a short interruption to resume after.
+            interruptionMode: "doNotMixPersistent",
+        });
     }
 
     // ---------- Native player ----------
 
     private native(): AudioPlaylist {
         if (!this.playlist) {
-            void setAudioModeAsync({
-                playsInSilentMode: true,
-                shouldPlayInBackground: true,
-                interruptionMode: "doNotMix",
-            });
             const playlist = createAudioPlaylist({
                 sources: [],
                 updateInterval: 500,
