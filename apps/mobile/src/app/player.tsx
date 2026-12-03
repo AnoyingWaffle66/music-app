@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withDelay, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { setLiked, useCollections } from "../library/collections-store";
@@ -42,6 +42,11 @@ const CLOSE_DISTANCE = 120;
 const OPEN_SHARE = 0.18;
 const SPRING = { damping: 24, stiffness: 220, mass: 0.8 };
 const SLIDE = { duration: 260, easing: Easing.out(Easing.cubic) };
+/** Ambient mode: how the controls fade out (and the artwork drifts to the middle), and how they come back. */
+const TO_AMBIENT = { duration: 900, easing: Easing.inOut(Easing.cubic) };
+const FROM_AMBIENT = { duration: 350, easing: Easing.out(Easing.cubic) };
+/** After a swipe, the skipped artwork finishes sliding out before everything moves back up. */
+const SWIPE_SETTLE_MS = 250;
 
 const selectPlayer = ({ track, playing, loading, shuffle, looping, repeatOne, source, next, previous }: PlayerSnapshot) => ({
     track,
@@ -66,14 +71,41 @@ export default function PlayerScreen() {
     const { width, height } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const coverSize = Math.min(width - 48, 420);
-    const { ambient, wake } = useAmbient(playing);
-    /** The controls' opacity: they fade out in ambient mode. */
+    const { ambient, hold, release } = useAmbient(playing);
+    /** Whether the touch that ended ambient mode was a swipe (taken over by a gesture). */
+    const swiped = useSharedValue(false);
+    const releaseTouch = useCallback(
+        (event: GestureResponderEvent) => {
+            if (event.nativeEvent.touches.length > 0) return;
+            swiped.set(false);
+            release();
+        },
+        [release, swiped],
+    );
+    // A gesture that takes a touch over cancels it here, so the gesture says when it ends.
+    const releaseSwipe = useCallback(() => {
+        swiped.set(true);
+        release();
+    }, [release, swiped]);
+
+    /** 1: controls shown; 0: ambient (controls faded, the artwork in the middle). */
     const controls = useSharedValue(1);
     useEffect(() => {
-        controls.set(withTiming(ambient ? 0 : 1, { duration: ambient ? 900 : 200 }));
-    }, [ambient, controls]);
+        controls.set(
+            ambient ? withTiming(0, TO_AMBIENT) : withDelay(swiped.get() ? SWIPE_SETTLE_MS : 0, withTiming(1, FROM_AMBIENT)),
+        );
+    }, [ambient, controls, swiped]);
     const controlsStyle = useAnimatedStyle(() => ({ opacity: controls.get() }));
     const hidden = ambient ? "none" : "auto";
+
+    // Where the artwork sits, to move it (with the title and progress) to the middle of the screen.
+    const [screenHeight, setScreenHeight] = useState(height);
+    const [bodyTop, setBodyTop] = useState(0);
+    const [group, setGroup] = useState({ top: 0, height: 0 });
+    const centred = screenHeight / 2 - (bodyTop + group.top + coverSize / 2);
+    const room = screenHeight - insets.bottom - 16 - (bodyTop + group.top + group.height);
+    const shift = Math.max(0, Math.min(centred, room));
+    const groupStyle = useAnimatedStyle(() => ({ transform: [{ translateY: (1 - controls.get()) * shift }] }));
 
     /** The player's drop from its place: the screen's height when off screen. */
     const drop = useSharedValue(height);
@@ -105,12 +137,15 @@ export default function PlayerScreen() {
         setQueueBuilt(true);
         setQueueOpen(true);
         sheet.set(withSpring(1, SPRING));
-    }, [sheet]);
+        release();
+    }, [sheet, release]);
 
     const closeQueue = useCallback(() => {
         setQueueOpen(false);
         sheet.set(withSpring(0, SPRING));
-    }, [sheet]);
+        // The queue's own gestures end touches out of sight: start the countdown afresh.
+        release();
+    }, [sheet, release]);
 
     useEffect(() => {
         const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -147,6 +182,9 @@ export default function PlayerScreen() {
             } else {
                 drop.set(withSpring(0, SPRING));
             }
+        })
+        .onFinalize((_event, success) => {
+            if (success) scheduleOnRN(releaseSwipe);
         });
 
     const playerStyle = useAnimatedStyle(() => ({
@@ -158,7 +196,12 @@ export default function PlayerScreen() {
     }));
 
     return (
-        <View style={StyleSheet.absoluteFill} onTouchStart={wake}>
+        <View
+            style={StyleSheet.absoluteFill}
+            onLayout={event => setScreenHeight(event.nativeEvent.layout.height)}
+            onTouchStart={hold}
+            onTouchEnd={releaseTouch}
+        >
             <GestureDetector gesture={pan}>
                 <Animated.View style={[styles.screen, { paddingTop: insets.top }, playerStyle]}>
                     <Animated.View style={[styles.top, controlsStyle]} pointerEvents={hidden}>
@@ -176,33 +219,45 @@ export default function PlayerScreen() {
                     </Animated.View>
 
                     {track ? (
-                        <View style={styles.body}>
-                            <TrackCarousel
-                                width={width}
-                                current={track}
-                                previous={previous}
-                                next={next}
-                                style={{ marginHorizontal: -24 }}
-                                render={shown => <Cover trackId={shown.id} size={coverSize} style={{ alignSelf: "center" }} />}
-                            />
+                        <View style={styles.body} onLayout={event => setBodyTop(event.nativeEvent.layout.y)}>
+                            {/* The artwork, title and progress: in ambient mode they move to the middle of the screen. */}
+                            <Animated.View
+                                style={[styles.group, groupStyle]}
+                                onLayout={event => {
+                                    const { y, height: groupHeight } = event.nativeEvent.layout;
+                                    setGroup(before =>
+                                        before.top === y && before.height === groupHeight ? before : { top: y, height: groupHeight },
+                                    );
+                                }}
+                            >
+                                <TrackCarousel
+                                    width={width}
+                                    current={track}
+                                    previous={previous}
+                                    next={next}
+                                    style={{ marginHorizontal: -24 }}
+                                    onSwipeEnd={releaseSwipe}
+                                    render={shown => <Cover trackId={shown.id} size={coverSize} style={{ alignSelf: "center" }} />}
+                                />
 
-                            <View style={styles.titleRow}>
-                                <View style={{ flex: 1 }}>
-                                    <Marquee text={track.title} style={styles.title} />
-                                    <Text style={styles.artist} numberOfLines={1}>
-                                        {[track.artist, track.album].filter(Boolean).join(" · ") || "Unknown artist"}
-                                    </Text>
+                                <View style={styles.titleRow}>
+                                    <View style={{ flex: 1 }}>
+                                        <Marquee text={track.title} style={styles.title} />
+                                        <Text style={styles.artist} numberOfLines={1}>
+                                            {[track.artist, track.album].filter(Boolean).join(" · ") || "Unknown artist"}
+                                        </Text>
+                                    </View>
+                                    <Pressable onPress={() => void setLiked(track.id, !liked)} hitSlop={10}>
+                                        <MaterialIcons
+                                            name={liked ? "favorite" : "favorite-border"}
+                                            size={28}
+                                            color={liked ? colors.accent : colors.text}
+                                        />
+                                    </Pressable>
                                 </View>
-                                <Pressable onPress={() => void setLiked(track.id, !liked)} hitSlop={10}>
-                                    <MaterialIcons
-                                        name={liked ? "favorite" : "favorite-border"}
-                                        size={28}
-                                        color={liked ? colors.accent : colors.text}
-                                    />
-                                </Pressable>
-                            </View>
 
-                            <SeekBar />
+                                <SeekBar />
+                            </Animated.View>
 
                             <Animated.View style={[styles.controls, controlsStyle]} pointerEvents={hidden}>
                                 <Pressable onPress={() => player.setShuffle(!shuffle)} hitSlop={10}>
@@ -273,6 +328,7 @@ const styles = StyleSheet.create({
     sourceBox: { flex: 1 },
     source: { color: colors.muted, fontSize: 13, textAlign: "center" },
     body: { flex: 1, paddingHorizontal: 24, gap: 24, justifyContent: "center" },
+    group: { gap: 24 },
     titleRow: { flexDirection: "row", alignItems: "center", gap: 16 },
     title: { color: colors.text, fontSize: 22, fontWeight: "700" },
     artist: { color: colors.muted, fontSize: 15, marginTop: 4 },

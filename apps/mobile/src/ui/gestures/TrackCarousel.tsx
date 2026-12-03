@@ -7,6 +7,7 @@ import type { Track } from "@music/shared-types";
 import { player } from "../../playback/controller";
 
 const SPRING = { damping: 22, stiffness: 240, mass: 0.7 };
+const noop = () => {};
 
 interface Props {
     width: number;
@@ -16,6 +17,8 @@ interface Props {
     /** One panel: the current song, or a neighbour while swiping. */
     render: (track: Track) => ReactNode;
     style?: StyleProp<ViewStyle>;
+    /** A swipe ended (the finger lifted after the strip moved). */
+    onSwipeEnd?: () => void;
 }
 
 /** Where the current song sits on an endless strip, and what was either side of it. */
@@ -35,7 +38,7 @@ interface Place {
  * already the current one. Song changes made elsewhere (buttons, the lock
  * screen) slide the strip the same way.
  */
-export function TrackCarousel({ width, current, previous, next, render, style }: Props) {
+export function TrackCarousel({ width, current, previous, next, render, style, onSwipeEnd = noop }: Props) {
     const [place, setPlace] = useState<Place>({
         id: current.id,
         slot: 0,
@@ -104,6 +107,9 @@ export function TrackCarousel({ width, current, previous, next, render, style }:
             } else {
                 x.set(withSpring(rest, SPRING));
             }
+        })
+        .onFinalize((_event, success) => {
+            if (success) scheduleOnRN(onSwipeEnd);
         });
 
     const stripStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
