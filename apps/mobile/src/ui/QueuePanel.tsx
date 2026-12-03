@@ -1,13 +1,17 @@
-import { useEffect, useMemo } from "react";
+import { memo, useCallback, useEffect, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useAnimatedScrollHandler, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import ReorderableList, { useReorderableDrag, type ReorderableListReorderEvent } from "react-native-reorderable-list";
+import ReorderableList, {
+    useReorderableDrag,
+    type ReorderableListDragStartEvent,
+    type ReorderableListReorderEvent,
+} from "react-native-reorderable-list";
 import type { Track } from "@music/shared-types";
 import { player } from "../playback/controller";
-import { usePlayer } from "../playback/use-player";
+import { usePlayerSelector } from "../playback/use-player";
 import { colors } from "./theme";
 import { TrackRow } from "./TrackRow";
 
@@ -28,6 +32,11 @@ interface Props {
     /** The panel's height, which `sheet` scales. */
     height: number;
     topInset: number;
+    /**
+     * Whether to build the list. It stays unbuilt until the queue is first
+     * pulled up: the whole queue is a lot of rows to keep under the player.
+     */
+    active: boolean;
     onOpen: () => void;
     onClose: () => void;
 }
@@ -38,8 +47,42 @@ interface Props {
  * right to remove, swipe left to queue again. Pull the header down, or the
  * list down while it's at the top, to go back to the player.
  */
-export function QueuePanel({ sheet, height, topInset, onOpen, onClose }: Props) {
-    const { queueVersion } = usePlayer();
+export function QueuePanel({ sheet, height, topInset, active, onOpen, onClose }: Props) {
+    const headerPan = Gesture.Pan()
+        .activeOffsetY([-8, 8])
+        .onUpdate(event => {
+            sheet.set(Math.min(1, Math.max(0, 1 - Math.max(0, event.translationY) / height)));
+        })
+        .onEnd(event => {
+            const travel = Math.max(0, event.translationY);
+            scheduleOnRN(travel > CLOSE_DISTANCE || event.velocityY > 600 ? onClose : onOpen);
+        });
+
+    return (
+        <View style={[styles.panel, { paddingTop: topInset }]}>
+            <GestureDetector gesture={headerPan}>
+                <View style={styles.top}>
+                    <View style={styles.grip} />
+                    <View style={styles.titleRow}>
+                        <Text style={styles.title}>Queue</Text>
+                        <Pressable onPress={onClose} hitSlop={12}>
+                            <MaterialIcons name="keyboard-arrow-down" size={30} color={colors.text} />
+                        </Pressable>
+                    </View>
+                </View>
+            </GestureDetector>
+            {active && <QueueList sheet={sheet} height={height} onOpen={onOpen} onClose={onClose} />}
+        </View>
+    );
+}
+
+const keyOf = (item: QueueItem) => item.key;
+const renderRow = ({ item }: { item: QueueItem }) => <QueueRow item={item} />;
+const LIST_CONTENT = { paddingBottom: 24 };
+
+/** The list itself: it re-renders only when the queue changes, not on position ticks. */
+function QueueList({ sheet, height, onOpen, onClose }: Pick<Props, "sheet" | "height" | "onOpen" | "onClose">) {
+    const queueVersion = usePlayerSelector(snapshot => snapshot.queueVersion);
     const items = useMemo(() => queueItems(), [queueVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
     /** Each section's item indices: a drag stays within its own section. */
@@ -59,99 +102,83 @@ export function QueuePanel({ sheet, height, topInset, onOpen, onClose }: Props) 
         scrollY.set(event.contentOffset.y);
     });
 
-    /** Letting go: close past the mark or on a downward flick, else back open. */
-    const settle = (velocity: number, travel: number) => {
-        "worklet";
-        scheduleOnRN(travel > CLOSE_DISTANCE || velocity > 600 ? onClose : onOpen);
-    };
-
     // The list's own pan (it runs alongside scrolling). Its begin/update/end
     // callbacks belong to the list; change and touches-up are ours.
-    const listPan = useMemo(
-        () =>
-            Gesture.Pan()
-                .onChange(event => {
-                    if (reordering.get()) return;
-                    if (pullFrom.get() >= 0) {
-                        const travel = Math.max(0, event.translationY - pullFrom.get());
-                        sheet.set(Math.min(1, Math.max(0, 1 - travel / height)));
-                        pullVelocity.set(event.velocityY);
-                    } else if (scrollY.get() <= 0 && event.changeY > 0 && event.translationY > 6) {
-                        pullFrom.set(event.translationY);
-                    }
-                })
-                .onTouchesUp(() => {
-                    if (pullFrom.get() < 0) return;
-                    pullFrom.set(-1);
-                    settle(pullVelocity.get(), (1 - sheet.get()) * height);
-                })
-                .onTouchesCancelled(() => {
-                    if (pullFrom.get() < 0) return;
-                    pullFrom.set(-1);
-                    settle(pullVelocity.get(), (1 - sheet.get()) * height);
-                }),
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-        [height, onOpen, onClose],
-    );
-
-    const headerPan = Gesture.Pan()
-        .activeOffsetY([-8, 8])
-        .onUpdate(event => {
-            sheet.set(Math.min(1, Math.max(0, 1 - Math.max(0, event.translationY) / height)));
-        })
-        .onEnd(event => {
-            settle(event.velocityY, Math.max(0, event.translationY));
-        });
+    const listPan = useMemo(() => {
+        /** Letting go: close past the mark or on a downward flick, else back open. */
+        const settle = (velocity: number, travel: number) => {
+            "worklet";
+            scheduleOnRN(travel > CLOSE_DISTANCE || velocity > 600 ? onClose : onOpen);
+        };
+        return Gesture.Pan()
+            .onChange(event => {
+                if (reordering.get()) return;
+                if (pullFrom.get() >= 0) {
+                    const travel = Math.max(0, event.translationY - pullFrom.get());
+                    sheet.set(Math.min(1, Math.max(0, 1 - travel / height)));
+                    pullVelocity.set(event.velocityY);
+                } else if (scrollY.get() <= 0 && event.changeY > 0 && event.translationY > 6) {
+                    pullFrom.set(event.translationY);
+                }
+            })
+            .onTouchesUp(() => {
+                if (pullFrom.get() < 0) return;
+                pullFrom.set(-1);
+                settle(pullVelocity.get(), (1 - sheet.get()) * height);
+            })
+            .onTouchesCancelled(() => {
+                if (pullFrom.get() < 0) return;
+                pullFrom.set(-1);
+                settle(pullVelocity.get(), (1 - sheet.get()) * height);
+            });
+    }, [height, onOpen, onClose, reordering, pullFrom, pullVelocity, scrollY, sheet]);
 
     // Drops are kept within the section (see dragBounds), so the move is exactly from → to.
-    const onReorder = ({ from, to }: ReorderableListReorderEvent) => {
-        const item = items[from];
-        if (item.kind !== "queued" && item.kind !== "next") return;
-        const first = items.findIndex(other => other.kind === item.kind);
-        if (item.kind === "queued") player.moveQueued(item.entryId, to - first);
-        else player.moveUpcoming(item.index, player.queue.getCurrentIndex() + 1 + (to - first));
-    };
+    const onReorder = useCallback(
+        ({ from, to }: ReorderableListReorderEvent) => {
+            const item = items[from];
+            if (item.kind !== "queued" && item.kind !== "next") return;
+            const first = items.findIndex(other => other.kind === item.kind);
+            if (item.kind === "queued") player.moveQueued(item.entryId, to - first);
+            else player.moveUpcoming(item.index, player.queue.getCurrentIndex() + 1 + (to - first));
+        },
+        [items],
+    );
+
+    const onDragStart = useCallback(
+        ({ index }: ReorderableListDragStartEvent) => {
+            "worklet";
+            reordering.set(true);
+            const { queued, next } = sections.get();
+            const inside = (range: Range | null) => range !== null && index >= range.min && index <= range.max;
+            dragBounds.set(inside(queued) ? queued : inside(next) ? next : { min: index, max: index });
+        },
+        [reordering, sections, dragBounds],
+    );
+
+    const onDragEnd = useCallback(() => {
+        "worklet";
+        reordering.set(false);
+    }, [reordering]);
 
     return (
-        <View style={[styles.panel, { paddingTop: topInset }]}>
-            <GestureDetector gesture={headerPan}>
-                <View style={styles.top}>
-                    <View style={styles.grip} />
-                    <View style={styles.titleRow}>
-                        <Text style={styles.title}>Queue</Text>
-                        <Pressable onPress={onClose} hitSlop={12}>
-                            <MaterialIcons name="keyboard-arrow-down" size={30} color={colors.text} />
-                        </Pressable>
-                    </View>
-                </View>
-            </GestureDetector>
-            <ReorderableList
-                data={items}
-                keyExtractor={item => item.key}
-                renderItem={({ item }) => <QueueRow item={item} />}
-                onReorder={onReorder}
-                onScroll={onScroll}
-                // Typed with gesture handler 3's PanGesture, but the list builds on (and calls) the classic builder.
-                panGesture={listPan as unknown as ReorderablePan}
-                dragBounds={dragBounds}
-                onDragStart={({ index }) => {
-                    "worklet";
-                    reordering.set(true);
-                    const { queued, next } = sections.get();
-                    const inside = (range: Range | null) => range !== null && index >= range.min && index <= range.max;
-                    dragBounds.set(inside(queued) ? queued : inside(next) ? next : { min: index, max: index });
-                }}
-                onDragEnd={() => {
-                    "worklet";
-                    reordering.set(false);
-                }}
-                contentContainerStyle={{ paddingBottom: 24 }}
-            />
-        </View>
+        <ReorderableList
+            data={items}
+            keyExtractor={keyOf}
+            renderItem={renderRow}
+            onReorder={onReorder}
+            onScroll={onScroll}
+            // Typed with gesture handler 3's PanGesture, but the list builds on (and calls) the classic builder.
+            panGesture={listPan as unknown as ReorderablePan}
+            dragBounds={dragBounds}
+            onDragStart={onDragStart}
+            onDragEnd={onDragEnd}
+            contentContainerStyle={LIST_CONTENT}
+        />
     );
 }
 
-function QueueRow({ item }: { item: QueueItem }) {
+const QueueRow = memo(function QueueRow({ item }: { item: QueueItem }) {
     switch (item.kind) {
         case "header":
             return (
@@ -188,7 +215,7 @@ function QueueRow({ item }: { item: QueueItem }) {
                 />
             );
     }
-}
+});
 
 function DragHandle() {
     const drag = useReorderableDrag();

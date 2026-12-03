@@ -20,6 +20,8 @@ import { ensureSong, localSong } from "./song-cache";
 const RESTART_THRESHOLD_SECONDS = 3;
 const SAVE_KEY = "music-playback";
 const SAVE_DELAY_MS = 2000;
+/** How long a tap's result is shown before the native player confirms it (or not). */
+const PENDING_MS = 1500;
 
 export interface PlayerSnapshot {
     track: Track | null;
@@ -27,6 +29,8 @@ export interface PlayerSnapshot {
     /** Fetching the song from the server before it can play. */
     loading: boolean;
     position: number;
+    /** When `position` was true (ms since the epoch): it moves on from there while playing. */
+    positionAt: number;
     duration: number;
     queueVersion: number;
     /** What next/previous would play: for the covers either side of the current one. */
@@ -55,6 +59,15 @@ export class PlayerController implements SyncedPlayer {
     private listeners = new Set<() => void>();
     private snapshot: PlayerSnapshot;
     private nativeStatus: AudioPlaylistStatus | null = null;
+    /** The song `nativeStatus` describes (the window shifts under it as neighbours come and go). */
+    private statusTrackId: string | null = null;
+    /** When `nativeStatus` arrived. */
+    private statusAt = 0;
+    /** Play/pause as tapped, shown until the native player agrees. */
+    private pendingPlaying: boolean | null = null;
+    /** A position to show until the native player reports it (after a seek, or where a pause stopped). */
+    private pendingPosition: number | null = null;
+    private pendingTimer: ReturnType<typeof setTimeout> | null = null;
     /** Bumped on every load, so a slow fetch can't start an older song. */
     private loadToken = 0;
     private loading = false;
@@ -104,9 +117,16 @@ export class PlayerController implements SyncedPlayer {
 
         const before = this.nativeStatus;
         this.nativeStatus = status;
+        this.statusAt = Date.now();
 
         const playingId = this.windowIds[status.currentIndex];
+        this.statusTrackId = playingId ?? null;
         const current = this.queue.getCurrentTrack();
+
+        if (playingId && playingId === current?.id) {
+            if (this.pendingPlaying === status.playing) this.pendingPlaying = null;
+            if (this.pendingPosition !== null && Math.abs(status.currentTime - this.pendingPosition) < 1) this.pendingPosition = null;
+        }
 
         if (playingId && current && playingId !== current.id) {
             // The native side moved on: the song ended, or the lock screen's buttons.
@@ -221,6 +241,7 @@ export class PlayerController implements SyncedPlayer {
     }
 
     private afterTrackChange(): void {
+        this.pendingPosition = null;
         this.loadToken++;
         this.prefetch();
         void this.updateLockScreen();
@@ -263,6 +284,7 @@ export class PlayerController implements SyncedPlayer {
 
         this.loading = true;
         this.wantsPlaying = autoplay;
+        this.pendingPlaying = null;
         this.emit();
 
         let uri: string;
@@ -291,9 +313,12 @@ export class PlayerController implements SyncedPlayer {
         playlist.add({ uri, name: track.title });
         this.windowIds = [track.id];
         this.nativeStatus = null;
+        this.statusTrackId = null;
+        this.pendingPosition = null;
         playlist.skipTo(0);
         if (startAt > 0) await playlist.seekTo(startAt);
         if (autoplay) playlist.play();
+        this.expect(autoplay ? true : null, startAt > 0 ? startAt : null);
 
         this.loading = false;
         this.prefetch();
@@ -322,14 +347,38 @@ export class PlayerController implements SyncedPlayer {
             return;
         }
         this.wantsPlaying = true;
+        this.expect(true);
         this.playlist.play();
         this.emit();
     }
 
     pause(): void {
         this.wantsPlaying = false;
+        if (this.playlist && this.snapshot.playing && this.statusTrackId === this.queue.getCurrentTrack()?.id) {
+            // Show where the sound stopped, not the last tick.
+            this.expect(false, this.playlist.currentTime);
+        } else {
+            this.expect(false);
+        }
         this.playlist?.pause();
         this.emit();
+    }
+
+    /**
+     * Shows what was asked for at once; the native player's events confirm
+     * it a moment later (or, if they never do, it stops being shown).
+     */
+    private expect(playing: boolean | null, position: number | null = this.pendingPosition): void {
+        if (playing !== null) this.pendingPlaying = playing;
+        this.pendingPosition = position;
+        if (this.pendingTimer) clearTimeout(this.pendingTimer);
+        this.pendingTimer = setTimeout(() => {
+            this.pendingTimer = null;
+            if (this.pendingPlaying === null && this.pendingPosition === null) return;
+            this.pendingPlaying = null;
+            this.pendingPosition = null;
+            this.emit();
+        }, PENDING_MS);
     }
 
     toggle(): void {
@@ -366,6 +415,7 @@ export class PlayerController implements SyncedPlayer {
         if (this.playlist && at >= 0) {
             this.playlist.skipTo(at);
             this.wantsPlaying = true;
+            this.expect(true, null);
             this.playlist.play();
             this.afterTrackChange();
             this.emit();
@@ -383,7 +433,12 @@ export class PlayerController implements SyncedPlayer {
     }
 
     async seek(seconds: number): Promise<void> {
-        await this.playlist?.seekTo(Math.max(0, seconds));
+        const to = Math.max(0, seconds);
+        if (this.playlist && this.windowIds.length > 0) {
+            this.expect(null, to);
+            this.emit();
+        }
+        await this.playlist?.seekTo(to);
         this.emit();
     }
 
@@ -441,6 +496,10 @@ export class PlayerController implements SyncedPlayer {
         this.queue.setMain([], 0, null);
         this.playlist?.clear();
         this.windowIds = [];
+        this.nativeStatus = null;
+        this.statusTrackId = null;
+        this.pendingPlaying = null;
+        this.pendingPosition = null;
         this.wantsPlaying = false;
         writeJson(SAVE_KEY, null);
         this.emit();
@@ -511,14 +570,26 @@ export class PlayerController implements SyncedPlayer {
     private makeSnapshot(): PlayerSnapshot {
         const track = this.queue.getCurrentTrack();
         const status = this.nativeStatus;
-        const inWindow = track !== null && this.windowIds[status?.currentIndex ?? -1] === track.id;
+        // Only a status about this very song: right after a skip the last one is still the old song's.
+        const current = track !== null && status !== null && this.statusTrackId === track.id ? status : null;
+        const playing = this.pendingPlaying ?? current?.playing ?? false;
+
+        let position: number;
+        let positionAt = Date.now();
+        if (this.pendingPosition !== null) position = this.pendingPosition;
+        else if (current) {
+            position = current.currentTime;
+            // A paused status stays true; a playing one was true when it arrived.
+            if (current.playing) positionAt = this.statusAt;
+        } else position = this.restorePosition;
 
         return {
             track,
-            playing: inWindow && (status?.playing ?? false),
+            playing,
             loading: this.loading,
-            position: inWindow ? (status?.currentTime ?? 0) : this.restorePosition,
-            duration: inWindow && status && status.duration > 0 ? status.duration : (track?.duration ?? 0),
+            position,
+            positionAt,
+            duration: current && current.duration > 0 ? current.duration : (track?.duration ?? 0),
             queueVersion: this.queue.getVersion(),
             next: this.peekNext(),
             previous: this.peekPrevious(),
@@ -546,12 +617,12 @@ export class PlayerController implements SyncedPlayer {
     }
 
     report(): PlaybackReport {
-        const { track, playing, position, duration } = this.snapshot;
+        const { track, playing, position, positionAt, duration } = this.snapshot;
         return {
             trackId: track?.id ?? null,
             playing,
             position,
-            positionAt: Date.now(),
+            positionAt,
             duration,
             queue: {
                 source: this.queue.getSource(),

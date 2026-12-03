@@ -1,14 +1,15 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import type { Track } from "@music/shared-types";
 import { refreshLibrary, useLibrary } from "../../library/library-store";
 import { useOffline } from "../../offline/downloads";
 import { player } from "../../playback/controller";
-import { usePlayer } from "../../playback/use-player";
+import { usePlayerSelector } from "../../playback/use-player";
 import { Button } from "../../ui/Button";
 import { songCount } from "../../ui/format";
 import { colors } from "../../ui/theme";
-import { TRACK_ROW_HEIGHT, TrackRow } from "../../ui/TrackRow";
+import { ListTrackRow, TRACK_ROW_HEIGHT } from "../../ui/TrackRow";
+import { useLatestCallback } from "../../ui/use-latest-callback";
 import { useCanPlay } from "../../ui/useCanPlay";
 
 function matches(track: Track, words: string[]): boolean {
@@ -19,7 +20,7 @@ function matches(track: Track, words: string[]): boolean {
 export default function SongsScreen() {
     const { tracks, status, error } = useLibrary();
     const kept = useOffline(state => state.kept);
-    const currentId = usePlayer().track?.id;
+    const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
     const [query, setQuery] = useState("");
     const [refreshing, setRefreshing] = useState(false);
@@ -33,6 +34,21 @@ export default function SongsScreen() {
         kind: query ? ("search" as const) : ("library" as const),
         name: query ? `“${query}”` : "All Songs",
     };
+
+    const playAt = useLatestCallback((index: number) => void player.playSource(source, shown, index));
+    const renderItem = useCallback(
+        ({ item, index }: { item: Track; index: number }) => (
+            <ListTrackRow
+                track={item}
+                index={index}
+                current={item.id === currentId}
+                downloaded={kept.has(item.id)}
+                dimmed={!canPlay(item.id)}
+                onPressIndex={playAt}
+            />
+        ),
+        [currentId, kept, canPlay, playAt],
+    );
 
     if (status === "loading" || (status === "idle" && tracks.length === 0)) {
         return <ActivityIndicator style={{ marginTop: 48 }} color={colors.muted} />;
@@ -88,15 +104,7 @@ export default function SongsScreen() {
                     {query ? "No songs match." : "No songs on the server yet. Add music from the desktop app."}
                 </Text>
             }
-            renderItem={({ item, index }) => (
-                <TrackRow
-                    track={item}
-                    current={item.id === currentId}
-                    downloaded={kept.has(item.id)}
-                    dimmed={!canPlay(item.id)}
-                    onPress={() => void player.playSource(source, shown, index)}
-                />
-            )}
+            renderItem={renderItem}
         />
     );
 }

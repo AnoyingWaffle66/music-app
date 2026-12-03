@@ -7,8 +7,8 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withSpring, withTim
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 import { setLiked, useCollections } from "../library/collections-store";
-import { player } from "../playback/controller";
-import { usePlayer } from "../playback/use-player";
+import { player, type PlayerSnapshot } from "../playback/controller";
+import { shallowEqual, usePlayerSelector } from "../playback/use-player";
 import { Cover } from "../ui/Cover";
 import { TrackCarousel } from "../ui/gestures/TrackCarousel";
 import { QueuePanel } from "../ui/QueuePanel";
@@ -23,12 +23,24 @@ const OPEN_SHARE = 0.18;
 const SPRING = { damping: 24, stiffness: 220, mass: 0.8 };
 const SLIDE = { duration: 260, easing: Easing.out(Easing.cubic) };
 
+const selectPlayer = ({ track, playing, loading, shuffle, looping, source, next, previous }: PlayerSnapshot) => ({
+    track,
+    playing,
+    loading,
+    shuffle,
+    looping,
+    source,
+    next,
+    previous,
+});
+
 /**
  * The full player. It slides up over the app; pull it down to close it,
  * swipe up (anywhere but the artwork's sideways swipe) for the queue.
  */
 export default function PlayerScreen() {
-    const { track, playing, loading, position, duration, shuffle, looping, source, next, previous } = usePlayer();
+    // Not the position: only the seek bar follows that.
+    const { track, playing, loading, shuffle, looping, source, next, previous } = usePlayerSelector(selectPlayer, shallowEqual);
     const liked = useCollections(state => (track ? state.likedIds.has(track.id) : false));
     const { width, height } = useWindowDimensions();
     const insets = useSafeAreaInsets();
@@ -39,6 +51,10 @@ export default function PlayerScreen() {
     /** 0: queue hidden; 1: queue open. */
     const sheet = useSharedValue(0);
     const [queueOpen, setQueueOpen] = useState(false);
+    /** The queue's list is built the first time it's pulled up, then kept. */
+    const [queueBuilt, setQueueBuilt] = useState(false);
+    const queueAsked = useSharedValue(false);
+    const buildQueue = useCallback(() => setQueueBuilt(true), []);
 
     useEffect(() => {
         drop.set(withTiming(0, SLIDE));
@@ -57,6 +73,7 @@ export default function PlayerScreen() {
     }, [drop, height, leave]);
 
     const openQueue = useCallback(() => {
+        setQueueBuilt(true);
         setQueueOpen(true);
         sheet.set(withSpring(1, SPRING));
     }, [sheet]);
@@ -81,6 +98,10 @@ export default function PlayerScreen() {
         .onUpdate(event => {
             const travel = event.translationY;
             if (travel < 0) {
+                if (!queueAsked.get()) {
+                    queueAsked.set(true);
+                    scheduleOnRN(buildQueue);
+                }
                 drop.set(0);
                 sheet.set(Math.min(1, -travel / height));
             } else {
@@ -152,7 +173,7 @@ export default function PlayerScreen() {
                                 </Pressable>
                             </View>
 
-                            <SeekBar position={position} duration={duration} onSeek={seconds => void player.seek(seconds)} />
+                            <SeekBar />
 
                             <View style={styles.controls}>
                                 <Pressable onPress={() => player.setShuffle(!shuffle)} hitSlop={10}>
@@ -188,7 +209,14 @@ export default function PlayerScreen() {
             </GestureDetector>
 
             <Animated.View style={[StyleSheet.absoluteFill, queueStyle]}>
-                <QueuePanel sheet={sheet} height={height} topInset={insets.top} onOpen={openQueue} onClose={closeQueue} />
+                <QueuePanel
+                    sheet={sheet}
+                    height={height}
+                    topInset={insets.top}
+                    active={queueBuilt}
+                    onOpen={openQueue}
+                    onClose={closeQueue}
+                />
             </Animated.View>
         </View>
     );

@@ -3,19 +3,20 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-nati
 import type { Track } from "@music/shared-types";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
-import { player } from "../playback/controller";
-import { usePlayer } from "../playback/use-player";
+import { player, type PlayerSnapshot } from "../playback/controller";
+import { shallowEqual, usePlayerSelector } from "../playback/use-player";
 import { Cover } from "./Cover";
 import { TrackCarousel } from "./gestures/TrackCarousel";
+import { MiniProgress } from "./PlayerProgress";
 import { colors } from "./theme";
+
+const selectMini = ({ track, playing, loading, next, previous }: PlayerSnapshot) => ({ track, playing, loading, next, previous });
 
 /** The playing song above the tabs; opens the full player. Swipe it sideways for the next or previous song. */
 export function MiniPlayer() {
-    const { track, playing, loading, position, duration, next, previous } = usePlayer();
+    const { track, playing, loading, next, previous } = usePlayerSelector(selectMini, shallowEqual);
     const [width, setWidth] = useState(0);
     if (!track) return null;
-
-    const progress = duration > 0 ? Math.min(1, position / duration) : 0;
 
     return (
         <Pressable onPress={() => router.push("/player")} style={styles.wrap}>
@@ -42,9 +43,7 @@ export function MiniPlayer() {
                     <MaterialIcons name="skip-next" size={28} color={colors.text} />
                 </Pressable>
             </View>
-            <View style={styles.track}>
-                <View style={[styles.fill, { width: `${progress * 100}%` }]} />
-            </View>
+            <MiniProgress />
         </Pressable>
     );
 }
@@ -80,6 +79,4 @@ const styles = StyleSheet.create({
     title: { color: colors.text, fontSize: 14, fontWeight: "600" },
     subtitle: { color: colors.muted, fontSize: 12, marginTop: 1 },
     button: { width: 36, alignItems: "center" },
-    track: { height: 2, backgroundColor: colors.border },
-    fill: { height: 2, backgroundColor: colors.text },
 });

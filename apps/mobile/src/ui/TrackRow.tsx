@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import type { Track } from "@music/shared-types";
@@ -62,6 +62,24 @@ export const TrackRow = memo(function TrackRow({ track, onPress, current, dimmed
             {row}
         </SwipeRow>
     );
+});
+
+type ListTrackRowProps = Omit<Props, "onPress" | "context"> & {
+    index: number;
+    /** Called with the row's index: one stable handler serves the whole list. */
+    onPressIndex: (index: number) => void;
+    playlistId?: string;
+    entryId?: string;
+};
+
+/**
+ * A TrackRow in a long list. Its props stay the same from render to render
+ * unless the row itself changed, so `memo` skips it when the screen re-renders.
+ */
+export const ListTrackRow = memo(function ListTrackRow({ index, onPressIndex, playlistId, entryId, ...props }: ListTrackRowProps) {
+    const onPress = useCallback(() => onPressIndex(index), [onPressIndex, index]);
+    const context = useMemo(() => (playlistId && entryId ? { playlistId, entryId } : undefined), [playlistId, entryId]);
+    return <TrackRow {...props} context={context} onPress={onPress} />;
 });
 
 const styles = StyleSheet.create({

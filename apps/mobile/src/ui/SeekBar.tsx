@@ -1,15 +1,24 @@
 import { useState } from "react";
 import { StyleSheet, Text, View, type GestureResponderEvent } from "react-native";
+import Animated, { useAnimatedStyle } from "react-native-reanimated";
+import { player } from "../playback/controller";
 import { formatTime } from "./format";
+import { ProgressFill, usePlayerTiming, useProgress } from "./PlayerProgress";
 import { colors } from "./theme";
 
-/** Position in the song; drag or tap to seek. */
-export function SeekBar({ position, duration, onSeek }: { position: number; duration: number; onSeek: (seconds: number) => void }) {
+/** The playing song's position; drag or tap to seek. */
+export function SeekBar() {
+    const timing = usePlayerTiming();
+    const { position, duration } = timing;
     const [width, setWidth] = useState(1);
     const [dragging, setDragging] = useState<number | null>(null);
+    const progress = useProgress(timing, dragging);
 
     const fraction = (event: GestureResponderEvent) => Math.min(1, Math.max(0, event.nativeEvent.locationX / width));
-    const shown = dragging ?? (duration > 0 ? Math.min(1, position / duration) : 0);
+
+    const knobStyle = useAnimatedStyle(() => ({
+        transform: [{ translateX: progress.get() * width }],
+    }));
 
     return (
         <View>
@@ -24,14 +33,14 @@ export function SeekBar({ position, duration, onSeek }: { position: number; dura
                 onResponderRelease={event => {
                     const f = fraction(event);
                     setDragging(null);
-                    if (duration > 0) onSeek(f * duration);
+                    if (duration > 0) void player.seek(f * duration);
                 }}
                 onResponderTerminate={() => setDragging(null)}
             >
                 <View style={styles.track} pointerEvents="none">
-                    <View style={[styles.fill, { width: `${shown * 100}%` }]} />
+                    <ProgressFill progress={progress} width={width} height={4} />
                 </View>
-                <View pointerEvents="none" style={[styles.knob, { left: `${shown * 100}%` }]} />
+                <Animated.View pointerEvents="none" style={[styles.knob, knobStyle]} />
             </View>
             <View style={styles.times}>
                 <Text style={styles.time}>{formatTime(dragging !== null ? dragging * duration : position)}</Text>
@@ -49,9 +58,9 @@ const styles = StyleSheet.create({
         backgroundColor: colors.border,
         overflow: "hidden",
     },
-    fill: { height: 4, backgroundColor: colors.text },
     knob: {
         position: "absolute",
+        left: 0,
         width: 14,
         height: 14,
         borderRadius: 7,

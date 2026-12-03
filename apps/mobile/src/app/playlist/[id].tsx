@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, BackHandler, FlatList, Pressable, StyleSheet, Switch, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router, Stack, useLocalSearchParams } from "expo-router";
@@ -9,7 +9,7 @@ import { deletePlaylist, renamePlaylist, saveLikedEdits, savePlaylistEdits, useC
 import { useLibrary } from "../../library/library-store";
 import { LIKED_DOWNLOAD_ID, toggleDownload, useOffline } from "../../offline/downloads";
 import { player } from "../../playback/controller";
-import { usePlayer } from "../../playback/use-player";
+import { usePlayerSelector } from "../../playback/use-player";
 import { loadHistory, useHistory } from "../../server/history";
 import { useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
@@ -17,7 +17,8 @@ import { EditRow } from "../../ui/EditRow";
 import { songCount } from "../../ui/format";
 import { promptText } from "../../ui/prompt-store";
 import { colors } from "../../ui/theme";
-import { TrackRow } from "../../ui/TrackRow";
+import { ListTrackRow } from "../../ui/TrackRow";
+import { useLatestCallback } from "../../ui/use-latest-callback";
 import { useCanPlay } from "../../ui/useCanPlay";
 
 interface Row {
@@ -35,7 +36,7 @@ export default function CollectionScreen() {
     const plays = useHistory(state => state.plays);
     const downloaded = useSettings(state => state.downloadedPlaylists.includes(id));
     const { kept, progress } = useOffline();
-    const currentId = usePlayer().track?.id;
+    const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
     /** While editing: the rows as edited, not yet saved. */
     const [draft, setDraft] = useState<Row[] | null>(null);
@@ -97,6 +98,24 @@ export default function CollectionScreen() {
         const index = row ? Math.max(0, playable.indexOf(row)) : 0;
         void player.playSource(source, tracks, index);
     };
+
+    const playRow = useLatestCallback((index: number) => playFrom(rows[index] ?? null));
+    const playlistId = playlist?.id;
+    const renderItem = useCallback(
+        ({ item, index }: { item: Row; index: number }) => (
+            <ListTrackRow
+                track={item.track}
+                index={index}
+                current={item.track.id === currentId}
+                downloaded={kept.has(item.track.id)}
+                dimmed={!canPlay(item.track.id)}
+                playlistId={playlistId}
+                entryId={item.entryId}
+                onPressIndex={playRow}
+            />
+        ),
+        [currentId, kept, canPlay, playlistId, playRow],
+    );
 
     const changed = draft !== null && (draft.length !== rows.length || draft.some((row, i) => row.key !== rows[i].key));
 
@@ -252,16 +271,7 @@ export default function CollectionScreen() {
                                   : "Add songs with a long press on any song."}
                         </Text>
                     }
-                    renderItem={({ item }) => (
-                        <TrackRow
-                            track={item.track}
-                            current={item.track.id === currentId}
-                            downloaded={kept.has(item.track.id)}
-                            dimmed={!canPlay(item.track.id)}
-                            context={playlist && item.entryId ? { playlistId: playlist.id, entryId: item.entryId } : undefined}
-                            onPress={() => playFrom(item)}
-                        />
-                    )}
+                    renderItem={renderItem}
                 />
             )}
         </>

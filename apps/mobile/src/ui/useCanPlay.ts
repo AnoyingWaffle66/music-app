@@ -1,3 +1,4 @@
+import { useCallback } from "react";
 import { useOffline } from "../offline/downloads";
 import { useSession } from "../server/session";
 
@@ -5,5 +6,5 @@ import { useSession } from "../server/session";
 export function useCanPlay(): (trackId: string) => boolean {
     const online = useSession(state => state.status.kind === "online");
     const kept = useOffline(state => state.kept);
-    return trackId => online || kept.has(trackId);
+    return useCallback((trackId: string) => online || kept.has(trackId), [online, kept]);
 }
