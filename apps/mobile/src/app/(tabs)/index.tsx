@@ -1,12 +1,17 @@
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
-import type { Track } from "@music/shared-types";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
+import type { OnlineTrack, Track } from "@music/shared-types";
 import { refreshLibrary, useLibrary } from "../../library/library-store";
 import { useOffline } from "../../offline/downloads";
+import { findInLibrary } from "../../online/library-match";
+import { ONLINE_ROW_HEIGHT, OnlineRow } from "../../online/OnlineRow";
+import { MIN_QUERY_LENGTH, useOnlineSearch } from "../../online/online-search";
 import { player } from "../../playback/controller";
 import { usePlayerSelector } from "../../playback/use-player";
+import { useSession } from "../../server/session";
 import { Button } from "../../ui/Button";
 import { songCount } from "../../ui/format";
+import { useSearchQuery } from "../../ui/search-query";
 import { colors } from "../../ui/theme";
 import { ListTrackRow, TRACK_ROW_HEIGHT } from "../../ui/TrackRow";
 import { useLatestCallback } from "../../ui/use-latest-callback";
@@ -17,13 +22,20 @@ function matches(track: Track, words: string[]): boolean {
     return words.every(word => text.includes(word));
 }
 
+type Scope = "library" | "online";
+
 export default function SongsScreen() {
     const { tracks, status, error } = useLibrary();
     const kept = useOffline(state => state.kept);
     const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
-    const [query, setQuery] = useState("");
+    const online = useSession(state => state.status.kind === "online");
+    const { query, setQuery } = useSearchQuery();
+    const [scope, setScope] = useState<Scope>("library");
     const [refreshing, setRefreshing] = useState(false);
+
+    const searchingOnline = scope === "online" && query.trim().length > 0;
+    const search = useOnlineSearch(query, searchingOnline && online);
 
     const shown = useMemo(() => {
         const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -50,8 +62,87 @@ export default function SongsScreen() {
         [currentId, kept, canPlay, playAt],
     );
 
+    const playFound = useLatestCallback((track: Track) =>
+        void player.playSource({ kind: "search", name: `“${query}”` }, [track], 0),
+    );
+    const renderOnline = useCallback(
+        ({ item }: { item: OnlineTrack }) => (
+            <OnlineRow track={item} inLibrary={findInLibrary(item, tracks)} onPlay={playFound} />
+        ),
+        [tracks, playFound],
+    );
+
     if (status === "loading" || (status === "idle" && tracks.length === 0)) {
         return <ActivityIndicator style={{ marginTop: 48 }} color={colors.muted} />;
+    }
+
+    const header = (
+        <View style={styles.header}>
+            <TextInput
+                value={query}
+                onChangeText={setQuery}
+                placeholder={scope === "online" ? "Search for songs to download" : "Search songs, artists, albums"}
+                placeholderTextColor={colors.faint}
+                style={styles.search}
+                autoCorrect={false}
+                clearButtonMode="while-editing"
+                returnKeyType="search"
+            />
+            <View style={styles.scopes}>
+                {(["library", "online"] as const).map(option => (
+                    <Pressable
+                        key={option}
+                        onPress={() => setScope(option)}
+                        style={[styles.scope, scope === option && styles.scopeOn]}
+                    >
+                        <Text style={[styles.scopeLabel, scope === option && styles.scopeLabelOn]}>
+                            {option === "library" ? "Library" : "Online"}
+                        </Text>
+                    </Pressable>
+                ))}
+            </View>
+            {scope === "library" ? (
+                <View style={styles.actions}>
+                    <Text style={styles.count}>{songCount(shown.length)}</Text>
+                    <Button
+                        title="Shuffle"
+                        kind="secondary"
+                        disabled={shown.length === 0}
+                        onPress={() => void player.playShuffled(source, shown)}
+                    />
+                    <Button title="Play" disabled={shown.length === 0} onPress={() => void player.playSource(source, shown, 0)} />
+                </View>
+            ) : (
+                search.pending && <ActivityIndicator color={colors.muted} />
+            )}
+            {status === "error" && scope === "library" && <Text style={styles.error}>{error}</Text>}
+            {scope === "online" && search.error && (
+                <Pressable onPress={search.retry}>
+                    <Text style={styles.error}>{search.error} Tap to try again.</Text>
+                </Pressable>
+            )}
+        </View>
+    );
+
+    if (scope === "online") {
+        let empty: string;
+        if (!online) empty = "Searching online needs the server. It can't be reached right now.";
+        else if (query.trim().length < MIN_QUERY_LENGTH) empty = "Find songs to add to your library. Tap a cover to hear a preview.";
+        else if (search.pending) empty = "";
+        else empty = search.error ? "" : "Nothing found.";
+
+        return (
+            <FlatList
+                data={search.results}
+                keyExtractor={track => track.recordingId}
+                getItemLayout={(_, index) => ({ length: ONLINE_ROW_HEIGHT, offset: ONLINE_ROW_HEIGHT * index, index })}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                ListHeaderComponent={header}
+                ListEmptyComponent={empty ? <Text style={styles.empty}>{empty}</Text> : undefined}
+                renderItem={renderOnline}
+            />
+        );
     }
 
     return (
@@ -64,6 +155,7 @@ export default function SongsScreen() {
                 index,
             })}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
             refreshControl={
                 <RefreshControl
                     refreshing={refreshing}
@@ -75,33 +167,10 @@ export default function SongsScreen() {
                     }}
                 />
             }
-            ListHeaderComponent={
-                <View style={styles.header}>
-                    <TextInput
-                        value={query}
-                        onChangeText={setQuery}
-                        placeholder="Search songs, artists, albums"
-                        placeholderTextColor={colors.faint}
-                        style={styles.search}
-                        autoCorrect={false}
-                        clearButtonMode="while-editing"
-                    />
-                    <View style={styles.actions}>
-                        <Text style={styles.count}>{songCount(shown.length)}</Text>
-                        <Button
-                            title="Shuffle"
-                            kind="secondary"
-                            disabled={shown.length === 0}
-                            onPress={() => void player.playShuffled(source, shown)}
-                        />
-                        <Button title="Play" disabled={shown.length === 0} onPress={() => void player.playSource(source, shown, 0)} />
-                    </View>
-                    {status === "error" && <Text style={styles.error}>{error}</Text>}
-                </View>
-            }
+            ListHeaderComponent={header}
             ListEmptyComponent={
                 <Text style={styles.empty}>
-                    {query ? "No songs match." : "No songs on the server yet. Add music from the desktop app."}
+                    {query ? "No songs match. Try Online to find it and download it." : "No songs on the server yet. Search Online to add some."}
                 </Text>
             }
             renderItem={renderItem}
@@ -119,6 +188,16 @@ const styles = StyleSheet.create({
         paddingVertical: 10,
         fontSize: 15,
     },
+    scopes: { flexDirection: "row", gap: 8 },
+    scope: {
+        paddingHorizontal: 14,
+        paddingVertical: 6,
+        borderRadius: 16,
+        backgroundColor: colors.surface,
+    },
+    scopeOn: { backgroundColor: colors.text },
+    scopeLabel: { color: colors.muted, fontSize: 13, fontWeight: "600" },
+    scopeLabelOn: { color: colors.background },
     actions: { flexDirection: "row", alignItems: "center", gap: 10 },
     count: { flex: 1, color: colors.muted, fontSize: 13 },
     error: { color: colors.danger, fontSize: 13 },

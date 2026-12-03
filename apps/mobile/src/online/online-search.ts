@@ -1,0 +1,98 @@
+import { useEffect, useState } from "react";
+import { ApiError } from "@music/api-client";
+import type { OnlineTrack } from "@music/shared-types";
+import { describeServerError, serverClient } from "../server/session";
+
+/**
+ * Searching for songs online, through the server (Deezer, falling back to
+ * MusicBrainz). Waits for typing to stop: the fallback allows about one
+ * request a second.
+ */
+
+const DEBOUNCE_MS = 400;
+export const MIN_QUERY_LENGTH = 2;
+const CACHE_LIMIT = 30;
+
+/** Recent results by normalized query, so going back over a query is instant. */
+const cache = new Map<string, OnlineTrack[]>();
+
+function keyOf(query: string): string {
+    return query.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function remember(key: string, results: OnlineTrack[]): void {
+    cache.delete(key);
+    cache.set(key, results);
+    if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+}
+
+/** A newer search replaced this one: not an error. */
+function isSuperseded(error: unknown): boolean {
+    return error instanceof ApiError && error.kind === "online" && error.online?.kind === "superseded";
+}
+
+export function describeOnlineError(error: unknown): string {
+    if (error instanceof ApiError && error.online) {
+        if (error.online.kind === "cancelled") return "Cancelled.";
+        if (error.online.kind !== "superseded") return error.online.message;
+    }
+    return describeServerError(error);
+}
+
+export interface OnlineSearch {
+    /** The query is long enough to search. */
+    active: boolean;
+    results: OnlineTrack[];
+    /** Waiting for typing to stop or for the server to answer. */
+    pending: boolean;
+    error: string | null;
+    retry: () => void;
+}
+
+export function useOnlineSearch(query: string, enabled: boolean): OnlineSearch {
+    const key = keyOf(query);
+    const active = enabled && key.length >= MIN_QUERY_LENGTH;
+    const [state, setState] = useState<{ key: string; results: OnlineTrack[]; error: string | null; loading: boolean }>({
+        key: "",
+        results: [],
+        error: null,
+        loading: false,
+    });
+    const [attempt, setAttempt] = useState(0);
+
+    useEffect(() => {
+        if (!active) return;
+        const cached = cache.get(key);
+        if (cached) {
+            setState({ key, results: cached, error: null, loading: false });
+            return;
+        }
+
+        let stale = false;
+        // Earlier results stay until the new ones come.
+        setState(previous => ({ ...previous, loading: true }));
+        const timer = setTimeout(async () => {
+            try {
+                const results = await (await serverClient()).onlineSearch(key);
+                remember(key, results);
+                if (!stale) setState({ key, results, error: null, loading: false });
+            } catch (error) {
+                if (stale || isSuperseded(error)) return;
+                setState(previous => ({ ...previous, key, error: describeOnlineError(error), loading: false }));
+            }
+        }, DEBOUNCE_MS);
+
+        return () => {
+            stale = true;
+            clearTimeout(timer);
+        };
+    }, [key, active, attempt]);
+
+    return {
+        active,
+        results: active ? state.results : [],
+        pending: active && (state.loading || state.key !== key),
+        error: active && state.key === key ? state.error : null,
+        retry: () => setAttempt(n => n + 1),
+    };
+}

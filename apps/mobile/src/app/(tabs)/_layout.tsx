@@ -1,6 +1,8 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { BottomTabBar, Tabs } from "expo-router/tabs";
-import { View } from "react-native";
+import { router } from "expo-router";
+import { Pressable, Text, View } from "react-native";
+import { useActiveDownloadCount } from "../../online/download-store";
 import { ConnectionBanner } from "../../ui/ConnectionBanner";
 import { MiniPlayer } from "../../ui/MiniPlayer";
 import { colors } from "../../ui/theme";
@@ -9,6 +11,34 @@ type IconName = keyof typeof MaterialIcons.glyphMap;
 
 function TabIcon({ name, color, size }: { name: IconName; color: unknown; size: number }) {
     return <MaterialIcons name={name} color={String(color ?? colors.faint)} size={size} />;
+}
+
+/** Opens Downloads; the badge counts what's running there. */
+function DownloadsButton() {
+    const count = useActiveDownloadCount();
+    return (
+        <Pressable onPress={() => router.push("/downloads")} hitSlop={10} style={{ marginRight: 16 }}>
+            <MaterialIcons name="file-download" size={24} color={colors.text} />
+            {count > 0 && (
+                <View
+                    style={{
+                        position: "absolute",
+                        top: -4,
+                        right: -8,
+                        minWidth: 16,
+                        height: 16,
+                        borderRadius: 8,
+                        paddingHorizontal: 3,
+                        backgroundColor: colors.accentFill,
+                        alignItems: "center",
+                        justifyContent: "center",
+                    }}
+                >
+                    <Text style={{ color: colors.text, fontSize: 10, fontWeight: "700" }}>{count}</Text>
+                </View>
+            )}
+        </Pressable>
+    );
 }
 
 export default function TabsLayout() {
@@ -45,6 +75,7 @@ export default function TabsLayout() {
                 name="index"
                 options={{
                     title: "Songs",
+                    headerRight: () => <DownloadsButton />,
                     tabBarIcon: props => <TabIcon name="library-music" {...props} />,
                 }}
             />

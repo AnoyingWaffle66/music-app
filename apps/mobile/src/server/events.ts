@@ -1,9 +1,11 @@
 import type { RemoteCommand } from "@music/api-client";
 import { ServerEvents, type ServerEvent } from "@music/sync";
 import * as Ssh from "../../modules/music-ssh";
+import type { DownloadUpdate, OnlineTrack } from "@music/shared-types";
 import { loadCollections } from "../library/collections-store";
 import { refreshLibrary } from "../library/library-store";
 import { syncDownloads } from "../offline/downloads";
+import { applyDownloadUpdate, applyRedownloadDone, applyRedownloadUpdate } from "../online/download-store";
 import { forgetCover } from "../playback/covers";
 import { player } from "../playback/controller";
 import { notify } from "../ui/toast-store";
@@ -50,7 +52,14 @@ async function handle(event: ServerEvent): Promise<void> {
         case "cover":
             forgetCover((event.payload as { trackId: string }).trackId);
             return;
+        case "download":
+            applyDownloadUpdate(event.payload as DownloadUpdate & { onlineTrack?: OnlineTrack });
+            return;
+        case "redownload":
+            applyRedownloadUpdate(event.payload as Parameters<typeof applyRedownloadUpdate>[0]);
+            return;
         case "redownloadDone":
+            applyRedownloadDone((event.payload as { oldId: string }).oldId);
             reloadLibrarySoon();
             return;
         case "playback":

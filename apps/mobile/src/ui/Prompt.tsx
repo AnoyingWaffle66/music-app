@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { closePrompt, usePrompt } from "./prompt-store";
+import { closePrompt, usePrompt, type PromptOptions } from "./prompt-store";
 import { colors } from "./theme";
 
 export function Prompt() {
-    const { title, label, value, onSubmit, seq } = usePrompt();
+    const { title, label, value, onSubmit, seq, options } = usePrompt();
     return (
         <Modal visible={onSubmit !== null} transparent animationType="fade" onRequestClose={closePrompt}>
-            <PromptBox key={seq} title={title} label={label} initial={value} onSubmit={onSubmit} />
+            <PromptBox key={seq} title={title} label={label} initial={value} onSubmit={onSubmit} options={options} />
         </Modal>
     );
 }
@@ -17,11 +17,13 @@ function PromptBox({
     label,
     initial,
     onSubmit,
+    options,
 }: {
     title: string;
     label: string;
     initial: string;
     onSubmit: ((value: string) => void | Promise<void>) | null;
+    options: PromptOptions;
 }) {
     const [text, setText] = useState(initial);
 
@@ -43,6 +45,9 @@ function PromptBox({
                     placeholderTextColor={colors.faint}
                     autoFocus
                     selectTextOnFocus
+                    keyboardType={options.keyboard === "url" ? "url" : "default"}
+                    autoCapitalize={options.keyboard === "url" ? "none" : "sentences"}
+                    autoCorrect={options.keyboard !== "url"}
                     onSubmitEditing={submit}
                     style={styles.input}
                 />
@@ -51,7 +56,7 @@ function PromptBox({
                         <Text style={styles.cancel}>Cancel</Text>
                     </Pressable>
                     <Pressable onPress={submit} hitSlop={8}>
-                        <Text style={styles.ok}>Save</Text>
+                        <Text style={styles.ok}>{options.confirm ?? "Save"}</Text>
                     </Pressable>
                 </View>
             </View>

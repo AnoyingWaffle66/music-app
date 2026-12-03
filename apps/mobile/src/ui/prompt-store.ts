@@ -1,7 +1,14 @@
 import { create } from "zustand";
 
+export interface PromptOptions {
+    /** The confirm button's label (default "Save"). */
+    confirm?: string;
+    keyboard?: "default" | "url";
+}
+
 /** A one-field text prompt (Android has no built-in one). */
 interface PromptState {
+    options: PromptOptions;
     title: string;
     label: string;
     value: string;
@@ -14,12 +21,20 @@ export const usePrompt = create<PromptState>(() => ({
     title: "",
     label: "",
     value: "",
+    options: {},
     onSubmit: null,
     seq: 0,
 }));
 
-export function promptText(title: string, label: string, value: string, onSubmit: (value: string) => void | Promise<void>): void {
+export function promptText(
+    title: string,
+    label: string,
+    value: string,
+    onSubmit: (value: string) => void | Promise<void>,
+    options: PromptOptions = {},
+): void {
     usePrompt.setState(state => ({
+        options,
         title,
         label,
         value,

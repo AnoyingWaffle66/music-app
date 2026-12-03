@@ -3,10 +3,12 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addToPlaylist, createPlaylist, removeFromPlaylist, setLiked, useCollections } from "../library/collections-store";
+import { YOUTUBE_LINK, redownload } from "../online/download-store";
 import { player } from "../playback/controller";
 import { Cover } from "./Cover";
 import { promptText } from "./prompt-store";
 import { colors } from "./theme";
+import { notify } from "./toast-store";
 import { closeTrackSheet, useTrackSheet } from "./track-sheet";
 
 /** Actions for a long-pressed song: queue, like, add to or remove from a playlist. */
@@ -84,6 +86,27 @@ export function TrackSheet() {
                                     onPress={act(() => void removeFromPlaylist(context.playlistId!, context.entryId!))}
                                 />
                             )}
+                            <Item
+                                icon="autorenew"
+                                label="Re-download from YouTube…"
+                                onPress={() => {
+                                    const song = track;
+                                    close();
+                                    promptText(
+                                        `Re-download “${song.title}”`,
+                                        "https://www.youtube.com/watch?v=…",
+                                        "",
+                                        url => {
+                                            if (!YOUTUBE_LINK.test(url)) {
+                                                notify("That isn't a YouTube link.");
+                                                return;
+                                            }
+                                            void redownload(song, url);
+                                        },
+                                        { confirm: "Re-download", keyboard: "url" },
+                                    );
+                                }}
+                            />
                         </>
                     )}
                 </View>
