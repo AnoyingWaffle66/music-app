@@ -119,7 +119,7 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
                                 setIdleVisualizerOption({ enabled: event.target.checked })
                             }
                         />
-                        Show the visualizer
+                        Show the visualizer (CPU intensive)
                     </label>
                     <div className={dim(!visualizer.enabled, "settings-idle-card__group")}>
                         <Segmented

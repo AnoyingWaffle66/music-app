@@ -63,7 +63,7 @@ export function VisualizerSection() {
 
     return (
         <section className="settings-card" id={settingsSectionDomId("visualizer")}>
-            <h2 className="settings-card__title">Visualizer</h2>
+            <h2 className="settings-card__title">Visualizer (CPU intensive)</h2>
 
             <label className="settings-check">
                 <input
