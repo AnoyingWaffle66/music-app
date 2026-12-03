@@ -66,10 +66,13 @@ export default function CollectionScreen() {
             );
         if (isHistory)
             return rowsFor(
-                plays.map((play, index) => ({
-                    key: `${index}-${play.playedAt}`,
-                    trackId: play.trackId,
-                })),
+                plays
+                    .map((play, index) => ({
+                        key: `${index}-${play.playedAt}`,
+                        trackId: play.trackId,
+                    }))
+                    // A song played several times in a row is listed once.
+                    .filter((play, index, all) => index === 0 || all[index - 1].trackId !== play.trackId),
             );
         return rowsFor(
             (playlist?.entries ?? []).map(entry => ({
