@@ -78,7 +78,7 @@ async fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
         return Err("Only http and https links are supported.".into());
     }
 
-    let client = reqwest::Client::builder()
+    let client = crate::http::client_builder()
         .timeout(COVER_DOWNLOAD_TIMEOUT)
         .build()
         .map_err(|error| error.to_string())?;

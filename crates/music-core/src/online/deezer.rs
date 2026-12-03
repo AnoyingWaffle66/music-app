@@ -166,7 +166,7 @@ pub struct Deezer {
 
 impl Deezer {
     pub fn new() -> Result<Self, OnlineError> {
-        let http = reqwest::Client::builder()
+        let http = crate::http::client_builder()
             .user_agent(USER_AGENT)
             .timeout(REQUEST_TIMEOUT)
             .build()

@@ -325,9 +325,13 @@ pub fn scan_music_folder(
 
     // Walking is cheap (directory reads + stat); tag parsing is the
     // expensive part, so collect candidates first and parse them in parallel.
+    // Hidden files and folders are skipped: half-written downloads and
+    // covers (`.Song.part.m4a`), Android's trash (`.trashed-…`), macOS's
+    // `._Song.mp3` shadows.
     let candidates: Vec<(PathBuf, Option<FileFingerprint>)> = WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
+        .filter_entry(|entry| entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.'))
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| is_supported_audio_file(entry.path()))

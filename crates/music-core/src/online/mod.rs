@@ -25,7 +25,7 @@ use tokio::sync::watch;
 pub use download::{render_destination, DownloadState, DownloadUpdate, DEFAULT_NAMING_TEMPLATE};
 pub use musicbrainz::core_title;
 pub use track::OnlineTrack;
-pub use tools::ToolsStatus;
+pub use tools::{ToolPaths, ToolsStatus};
 
 use download::{download_audio, run_pipeline, DownloadManager, PipelineContext, PipelineResult};
 use deezer::Deezer;
@@ -209,6 +209,19 @@ impl OnlineService {
         *self.naming_template.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = naming_template;
         self.downloads.set_max_concurrent(max_concurrent);
         self.tools.set_auto_update(auto_update);
+    }
+
+    /// Like [`Self::new`], but yt-dlp is the app's own (the phone ships it
+    /// and updates it): every yt-dlp command is built from `tools`.
+    pub fn with_tools(tools: ToolPaths, downloads_dir: PathBuf) -> Result<Self, String> {
+        Ok(Self {
+            deezer: Deezer::new().map_err(|error| error.to_string())?,
+            musicbrainz: MusicBrainz::new().map_err(|error| error.to_string())?,
+            tools: Tools::external(tools).map_err(|error| error.to_string())?,
+            downloads: DownloadManager::new(downloads_dir),
+            redownloads: Redownloads::new(),
+            naming_template: std::sync::RwLock::new(None),
+        })
     }
 
     /// Updates (or installs) yt-dlp now.

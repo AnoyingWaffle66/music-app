@@ -122,7 +122,7 @@ impl SpotifyClient {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Session>(&bytes).ok());
 
-        let http = reqwest::Client::builder()
+        let http = crate::http::client_builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|error| error.to_string())?;

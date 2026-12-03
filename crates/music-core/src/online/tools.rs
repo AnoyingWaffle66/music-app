@@ -35,6 +35,10 @@ const RELEASE_ASSET: &str = "yt-dlp_macos";
 const RELEASE_ASSET: &str = "yt-dlp_linux";
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const RELEASE_ASSET: &str = "yt-dlp_linux_aarch64";
+// The phone runs the zipimport build through its own Python (see
+// `Tools::external`) and installs it itself; this is never downloaded.
+#[cfg(target_os = "android")]
+const RELEASE_ASSET: &str = "yt-dlp";
 
 #[cfg(windows)]
 const EXE_SUFFIX: &str = ".exe";
@@ -42,9 +46,17 @@ const EXE_SUFFIX: &str = ".exe";
 const EXE_SUFFIX: &str = "";
 
 /// Resolved tool locations, ready to build yt-dlp commands from.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ToolPaths {
+    /// The program to start: yt-dlp itself, or (on the phone) the Python
+    /// that runs it.
     pub ytdlp: PathBuf,
+    /// Arguments before yt-dlp's own: on the phone, the yt-dlp script and
+    /// the options its bundle needs (ffmpeg location, no cache folder).
+    pub prefix_args: Vec<String>,
+    /// Environment for the program (the phone's Python needs its home and
+    /// libraries).
+    pub env: Vec<(String, String)>,
     /// Extra yt-dlp arguments selecting a JS runtime other than its default.
     pub js_runtime_args: Vec<String>,
 }
@@ -56,6 +68,8 @@ impl ToolPaths {
     pub fn ytdlp_command(&self) -> Command {
         let mut command = Command::new(&self.ytdlp);
         command
+            .args(&self.prefix_args)
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
             .args(&self.js_runtime_args)
             .stdin(Stdio::null())
             .kill_on_drop(true);
@@ -80,11 +94,13 @@ pub struct Tools {
     ready: Mutex<Option<ToolPaths>>,
     /// Update yt-dlp (at most daily) before downloading.
     auto_update: std::sync::atomic::AtomicBool,
+    /// Set when the app installs and updates yt-dlp itself (the phone).
+    external: Option<ToolPaths>,
 }
 
 impl Tools {
     pub fn new(bin_dir: PathBuf) -> Result<Self, OnlineError> {
-        let http = reqwest::Client::builder()
+        let http = crate::http::client_builder()
             .timeout(Duration::from_secs(300))
             .build()
             .map_err(|error| OnlineError::Other(format!("HTTP client: {}", error)))?;
@@ -94,7 +110,16 @@ impl Tools {
             http,
             ready: Mutex::new(None),
             auto_update: std::sync::atomic::AtomicBool::new(true),
+            external: None,
         })
+    }
+
+    /// Tools the app installs and keeps updated itself: every command is
+    /// built from `paths`, and nothing is downloaded or updated here.
+    pub fn external(paths: ToolPaths) -> Result<Self, OnlineError> {
+        let mut tools = Self::new(PathBuf::new())?;
+        tools.external = Some(paths);
+        Ok(tools)
     }
 
     pub fn set_auto_update(&self, enabled: bool) {
@@ -103,6 +128,10 @@ impl Tools {
 
     /// Installs yt-dlp, or updates it now whatever the schedule.
     pub async fn update_now(&self) -> Result<ToolsStatus, OnlineError> {
+        if self.external.is_some() {
+            return Ok(self.status().await);
+        }
+
         {
             let _ready = self.ready.lock().await;
             let ytdlp = self.ytdlp_path();
@@ -125,6 +154,24 @@ impl Tools {
 
     /// Reports what's installed without installing anything.
     pub async fn status(&self) -> ToolsStatus {
+        if let Some(paths) = &self.external {
+            let mut command = paths.ytdlp_command();
+            command.arg("--version");
+            let version = command
+                .output()
+                .await
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+
+            return ToolsStatus {
+                ytdlp_installed: version.is_some(),
+                ytdlp_version: version,
+                js_runtime: js_runtime_name(&paths.js_runtime_args),
+                ffmpeg: paths.prefix_args.iter().any(|arg| arg == "--ffmpeg-location"),
+            };
+        }
+
         let ytdlp = self.ytdlp_path();
         let installed = ytdlp.is_file();
 
@@ -139,6 +186,10 @@ impl Tools {
     /// Installs yt-dlp if needed, updates it if the last check is stale, and
     /// returns the paths. Concurrent callers wait for one install.
     pub async fn ensure(&self) -> Result<ToolPaths, OnlineError> {
+        if let Some(paths) = &self.external {
+            return Ok(paths.clone());
+        }
+
         let mut ready = self.ready.lock().await;
 
         if let Some(paths) = ready.as_ref() {
@@ -166,7 +217,7 @@ impl Tools {
             }
         };
 
-        let paths = ToolPaths { ytdlp, js_runtime_args };
+        let paths = ToolPaths { ytdlp, js_runtime_args, ..ToolPaths::default() };
         *ready = Some(paths.clone());
 
         Ok(paths)
@@ -272,6 +323,13 @@ fn detect_js_runtime() -> Option<(&'static str, Vec<String>)> {
     ["node", "bun"].into_iter().find_map(|name| {
         find_on_path(name).map(|_| (name, vec!["--js-runtimes".to_string(), name.to_string()]))
     })
+}
+
+/// "quickjs" for `--js-runtimes quickjs:/path/libqjs.so`, and so on.
+fn js_runtime_name(args: &[String]) -> Option<String> {
+    let position = args.iter().position(|arg| arg == "--js-runtimes")?;
+    let value = args.get(position + 1)?;
+    Some(value.split(':').next().unwrap_or(value).to_string())
 }
 
 /// Note: apps launched from a desktop shortcut get a minimal PATH, so a Node

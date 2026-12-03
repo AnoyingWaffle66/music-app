@@ -5,6 +5,11 @@ description = "Library, tagging, online search/downloads and Spotify import, sha
 edition = "2021"
 publish = false
 
+[features]
+default = ["recycle-bin"]
+# `delete`: send songs to the OS Recycle Bin.
+recycle-bin = ["dep:trash"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -30,8 +35,9 @@ symphonia = { version = "0.5.5", default-features = false, features = [
     "aiff",
     "pcm",
 ] }
-# Deleting songs moves them to the Recycle Bin.
-trash = "5"
+# Deleting songs moves them to the Recycle Bin. Android has none (the phone
+# uses MediaStore's trash), so it's a feature the phone leaves off.
+trash = { version = "5", optional = true }
 
 # Online search + downloads (src/online/)
 reqwest.workspace = true

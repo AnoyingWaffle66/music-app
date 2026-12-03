@@ -719,10 +719,17 @@ async fn move_file(from: &Path, to: &Path) -> Result<(), OnlineError> {
         return Ok(());
     }
 
-    let partial = to.with_file_name(format!(
-        ".{}.part",
-        to.file_name().and_then(|name| name.to_str()).unwrap_or("download")
-    ));
+    let name = to.file_name().and_then(|name| name.to_str()).unwrap_or("download");
+
+    // Android only lets audio types into Music/, so the temp name keeps the
+    // extension there ("x.m4a" → ".x.part.m4a").
+    #[cfg(target_os = "android")]
+    let partial = to.with_file_name(match name.rsplit_once('.') {
+        Some((stem, extension)) => format!(".{}.part.{}", stem, extension),
+        None => format!(".{}.part", name),
+    });
+    #[cfg(not(target_os = "android"))]
+    let partial = to.with_file_name(format!(".{}.part", name));
 
     let copied = async {
         tokio::fs::copy(from, &partial).await?;
