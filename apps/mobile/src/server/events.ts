@@ -6,6 +6,7 @@ import { loadCollections } from "../library/collections-store";
 import { loadDeletedSongs, useDeletedSongs } from "../library/deleted-songs";
 import { refreshLibrary } from "../library/library-store";
 import { syncDownloads } from "../offline/downloads";
+import { applyImportEvent, loadImports, useImports } from "../spotify/import-store";
 import { applyDownloadUpdate, applyRedownloadDone, applyRedownloadUpdate } from "../online/download-store";
 import { forgetCover } from "../playback/covers";
 import { player } from "../playback/controller";
@@ -33,6 +34,7 @@ function catchUp(): void {
     void loadDevices();
     refreshHistory();
     if (useDeletedSongs.getState().loaded) void loadDeletedSongs();
+    if (useImports.getState().loaded) void loadImports();
 }
 
 async function handle(event: ServerEvent): Promise<void> {
@@ -51,6 +53,9 @@ async function handle(event: ServerEvent): Promise<void> {
             void syncDownloads();
             return;
         }
+        case "spotifyImport":
+            applyImportEvent(event.payload as Parameters<typeof applyImportEvent>[0]);
+            return;
         case "deletedSongs":
             void loadDeletedSongs();
             return;

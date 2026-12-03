@@ -96,6 +96,17 @@ export default function SettingsScreen() {
                 </Text>
             </Section>
 
+            <Section title="Add music">
+                <Pressable onPress={() => router.push("/spotify")} style={({ pressed }) => [styles.line, pressed && { opacity: 0.6 }]}>
+                    <Text style={styles.label}>Import from Spotify</Text>
+                    <MaterialIcons name="chevron-right" size={22} color={colors.muted} />
+                </Pressable>
+                <Pressable onPress={() => router.push("/downloads")} style={({ pressed }) => [styles.line, pressed && { opacity: 0.6 }]}>
+                    <Text style={styles.label}>Downloads</Text>
+                    <MaterialIcons name="chevron-right" size={22} color={colors.muted} />
+                </Pressable>
+            </Section>
+
             <Section title="This phone">
                 <Line label="Name on the server" value={name} />
                 <Button
