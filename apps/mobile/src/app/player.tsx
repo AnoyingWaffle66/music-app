@@ -18,6 +18,7 @@ import { SleepTimerButton } from "../ui/SleepTimer";
 import { colors } from "../ui/theme";
 import { searchFor } from "../ui/search-query";
 import { openTrackSheet } from "../ui/track-sheet";
+import { useAmbient } from "../ui/use-ambient";
 import type { PlaybackSource } from "@music/shared-types";
 
 /** Shows where the playing songs come from: their playlist, or the Songs tab (with the search). */
@@ -65,6 +66,14 @@ export default function PlayerScreen() {
     const { width, height } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const coverSize = Math.min(width - 48, 420);
+    const { ambient, wake } = useAmbient(playing);
+    /** The controls' opacity: they fade out in ambient mode. */
+    const controls = useSharedValue(1);
+    useEffect(() => {
+        controls.set(withTiming(ambient ? 0 : 1, { duration: ambient ? 900 : 200 }));
+    }, [ambient, controls]);
+    const controlsStyle = useAnimatedStyle(() => ({ opacity: controls.get() }));
+    const hidden = ambient ? "none" : "auto";
 
     /** The player's drop from its place: the screen's height when off screen. */
     const drop = useSharedValue(height);
@@ -149,10 +158,10 @@ export default function PlayerScreen() {
     }));
 
     return (
-        <View style={StyleSheet.absoluteFill}>
+        <View style={StyleSheet.absoluteFill} onTouchStart={wake}>
             <GestureDetector gesture={pan}>
                 <Animated.View style={[styles.screen, { paddingTop: insets.top }, playerStyle]}>
-                    <View style={styles.top}>
+                    <Animated.View style={[styles.top, controlsStyle]} pointerEvents={hidden}>
                         <Pressable onPress={close} hitSlop={12}>
                             <MaterialIcons name="keyboard-arrow-down" size={32} color={colors.text} />
                         </Pressable>
@@ -164,7 +173,7 @@ export default function PlayerScreen() {
                         <Pressable onPress={() => track && openTrackSheet(track)} hitSlop={12} disabled={!track}>
                             <MaterialIcons name="more-vert" size={26} color={colors.text} />
                         </Pressable>
-                    </View>
+                    </Animated.View>
 
                     {track ? (
                         <View style={styles.body}>
@@ -195,7 +204,7 @@ export default function PlayerScreen() {
 
                             <SeekBar />
 
-                            <View style={styles.controls}>
+                            <Animated.View style={[styles.controls, controlsStyle]} pointerEvents={hidden}>
                                 <Pressable onPress={() => player.setShuffle(!shuffle)} hitSlop={10}>
                                     <MaterialIcons name="shuffle" size={26} color={shuffle ? colors.accent : colors.muted} />
                                 </Pressable>
@@ -223,14 +232,14 @@ export default function PlayerScreen() {
                                         color={looping || repeatOne ? colors.accent : colors.muted}
                                     />
                                 </Pressable>
-                            </View>
+                            </Animated.View>
 
-                            <View style={styles.extras}>
+                            <Animated.View style={[styles.extras, controlsStyle]} pointerEvents={hidden}>
                                 <SleepTimerButton />
                                 <Pressable onPress={openQueue} hitSlop={14} style={styles.queueButton} accessibilityLabel="Queue">
                                     <MaterialIcons name="queue-music" size={28} color={colors.muted} />
                                 </Pressable>
-                            </View>
+                            </Animated.View>
                         </View>
                     ) : (
                         <Text style={styles.nothing}>Nothing playing</Text>

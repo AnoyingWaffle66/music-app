@@ -33,6 +33,10 @@ export interface Settings {
     looping: boolean;
     /** Play the current song over and over. */
     repeatOne: boolean;
+    /** Keep the screen on while the player is open and playing. */
+    playerKeepAwake: boolean;
+    /** Fade the player's controls after this long without a touch (0: never). */
+    ambientAfterSeconds: number;
     /** Show short messages ("Added to …", errors). */
     toasts: boolean;
     /** Where they show. */
@@ -48,6 +52,8 @@ const DEFAULTS: Settings = {
     shuffle: false,
     looping: true,
     repeatOne: false,
+    playerKeepAwake: false,
+    ambientAfterSeconds: 0,
     toasts: true,
     toastPosition: "top",
 };

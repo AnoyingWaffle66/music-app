@@ -16,6 +16,8 @@ import { promptText } from "../../ui/prompt-store";
 import { notify, previewToast } from "../../ui/toast-store";
 import { colors } from "../../ui/theme";
 
+const AMBIENT_SECONDS = [0, 10, 30, 60];
+
 export default function SettingsScreen() {
     const server = useSettings(state => state.server);
     const status = useSession(state => state.status);
@@ -31,6 +33,8 @@ export default function SettingsScreen() {
     const uploading = useUploads(state => state.progress);
     const lastUpload = useUploads(state => state.last);
     const cacheLimitMb = useSettings(state => state.cacheLimitMb);
+    const keepAwake = useSettings(state => state.playerKeepAwake);
+    const ambientAfter = useSettings(state => state.ambientAfterSeconds);
     const online = status.kind === "online";
 
     const rescan = async () => {
@@ -148,6 +152,40 @@ export default function SettingsScreen() {
                         })
                     }
                 />
+            </Section>
+
+            <Section title="Player">
+                <View style={styles.line}>
+                    <Text style={styles.label}>Keep the screen on</Text>
+                    <Switch
+                        value={keepAwake}
+                        onValueChange={value => updateSettings({ playerKeepAwake: value })}
+                        trackColor={{ true: colors.accent }}
+                        thumbColor={colors.text}
+                    />
+                </View>
+                <Text style={styles.note}>While the player is open and a song is playing.</Text>
+                <Text style={styles.label}>Hide the controls</Text>
+                <View style={[styles.choices, { flexWrap: "wrap" }]}>
+                    {AMBIENT_SECONDS.map(seconds => {
+                        const chosen = ambientAfter === seconds;
+                        return (
+                            <Pressable
+                                key={seconds}
+                                onPress={() => updateSettings({ ambientAfterSeconds: seconds })}
+                                style={[styles.choice, chosen && styles.chosen]}
+                            >
+                                <Text style={[styles.choiceText, chosen && styles.chosenText]}>
+                                    {seconds === 0 ? "Never" : seconds < 60 ? `After ${seconds} s` : `After ${seconds / 60} min`}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
+                <Text style={styles.note}>
+                    With no touch for that long while a song plays, the player shows just the artwork, title and progress. Touch to bring the
+                    controls back.
+                </Text>
             </Section>
 
             <Section title="Messages">
