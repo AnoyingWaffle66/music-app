@@ -14,6 +14,7 @@ import { Marquee } from "../ui/Marquee";
 import { TrackCarousel } from "../ui/gestures/TrackCarousel";
 import { QueuePanel } from "../ui/QueuePanel";
 import { SeekBar } from "../ui/SeekBar";
+import { SleepTimerButton } from "../ui/SleepTimer";
 import { colors } from "../ui/theme";
 import { searchFor } from "../ui/search-query";
 import { openTrackSheet } from "../ui/track-sheet";
@@ -41,12 +42,13 @@ const OPEN_SHARE = 0.18;
 const SPRING = { damping: 24, stiffness: 220, mass: 0.8 };
 const SLIDE = { duration: 260, easing: Easing.out(Easing.cubic) };
 
-const selectPlayer = ({ track, playing, loading, shuffle, looping, source, next, previous }: PlayerSnapshot) => ({
+const selectPlayer = ({ track, playing, loading, shuffle, looping, repeatOne, source, next, previous }: PlayerSnapshot) => ({
     track,
     playing,
     loading,
     shuffle,
     looping,
+    repeatOne,
     source,
     next,
     previous,
@@ -58,7 +60,7 @@ const selectPlayer = ({ track, playing, loading, shuffle, looping, source, next,
  */
 export default function PlayerScreen() {
     // Not the position: only the seek bar follows that.
-    const { track, playing, loading, shuffle, looping, source, next, previous } = usePlayerSelector(selectPlayer, shallowEqual);
+    const { track, playing, loading, shuffle, looping, repeatOne, source, next, previous } = usePlayerSelector(selectPlayer, shallowEqual);
     const liked = useCollections(state => (track ? state.likedIds.has(track.id) : false));
     const { width, height } = useWindowDimensions();
     const insets = useSafeAreaInsets();
@@ -210,14 +212,25 @@ export default function PlayerScreen() {
                                 <Pressable onPress={() => void player.next()} hitSlop={10}>
                                     <MaterialIcons name="skip-next" size={44} color={colors.text} />
                                 </Pressable>
-                                <Pressable onPress={() => player.setLooping(!looping)} hitSlop={10}>
-                                    <MaterialIcons name="repeat" size={26} color={looping ? colors.accent : colors.muted} />
+                                <Pressable
+                                    onPress={() => player.cycleRepeat()}
+                                    hitSlop={10}
+                                    accessibilityLabel={repeatOne ? "Repeat this song" : looping ? "Repeat the queue" : "Repeat off"}
+                                >
+                                    <MaterialIcons
+                                        name={repeatOne ? "repeat-one" : "repeat"}
+                                        size={26}
+                                        color={looping || repeatOne ? colors.accent : colors.muted}
+                                    />
                                 </Pressable>
                             </View>
 
-                            <Pressable onPress={openQueue} hitSlop={14} style={styles.queueButton} accessibilityLabel="Queue">
-                                <MaterialIcons name="queue-music" size={28} color={colors.muted} />
-                            </Pressable>
+                            <View style={styles.extras}>
+                                <SleepTimerButton />
+                                <Pressable onPress={openQueue} hitSlop={14} style={styles.queueButton} accessibilityLabel="Queue">
+                                    <MaterialIcons name="queue-music" size={28} color={colors.muted} />
+                                </Pressable>
+                            </View>
                         </View>
                     ) : (
                         <Text style={styles.nothing}>Nothing playing</Text>
@@ -267,6 +280,7 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    queueButton: { alignSelf: "flex-end", padding: 4 },
+    extras: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+    queueButton: { padding: 4 },
     nothing: { color: colors.muted, textAlign: "center", marginTop: 64 },
 });

@@ -27,6 +27,8 @@ export interface Settings {
     shuffle: boolean;
     /** Start over at the end of the queue. */
     looping: boolean;
+    /** Play the current song over and over. */
+    repeatOne: boolean;
     /** Show short messages ("Added to …", errors). */
     toasts: boolean;
     /** Where they show. */
@@ -39,6 +41,7 @@ const DEFAULTS: Settings = {
     downloadedPlaylists: [],
     shuffle: false,
     looping: true,
+    repeatOne: false,
     toasts: true,
     toastPosition: "top",
 };

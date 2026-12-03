@@ -38,8 +38,13 @@ export interface PlayerSnapshot {
     previous: Track | null;
     shuffle: boolean;
     looping: boolean;
+    repeatOne: boolean;
+    sleep: SleepTimer;
     source: PlaybackSource | null;
 }
+
+/** Pausing later: at a time, or once this song ends. */
+export type SleepTimer = { kind: "off" } | { kind: "at"; endsAt: number } | { kind: "endOfSong" };
 
 interface SavedPlayback {
     trackIds: string[];
@@ -74,11 +79,15 @@ export class PlayerController implements SyncedPlayer {
     /** The user wants sound: false after pause, true after play. */
     private wantsPlaying = false;
     private saveTimer: ReturnType<typeof setTimeout> | null = null;
+    private repeatOne = false;
+    private sleep: SleepTimer = { kind: "off" };
+    private sleepTimer: ReturnType<typeof setTimeout> | null = null;
 
     constructor() {
-        const { shuffle, looping } = settings();
+        const { shuffle, looping, repeatOne } = settings();
         this.queue.setShuffle(shuffle);
         this.queue.setLooping(looping);
+        this.repeatOne = repeatOne;
         this.snapshot = this.makeSnapshot();
     }
 
@@ -94,7 +103,7 @@ export class PlayerController implements SyncedPlayer {
             const playlist = createAudioPlaylist({
                 sources: [],
                 updateInterval: 500,
-                loop: "none",
+                loop: this.nativeLoop(),
             });
             playlist.addListener("playlistStatusUpdate", status => this.onStatus(status));
             playlist.setActiveForLockScreen(true, undefined, {
@@ -118,6 +127,12 @@ export class PlayerController implements SyncedPlayer {
         const before = this.nativeStatus;
         this.nativeStatus = status;
         this.statusAt = Date.now();
+
+        // Timers can lag with the screen off; status events keep coming while playing.
+        if (this.sleep.kind === "at" && this.statusAt >= this.sleep.endsAt) {
+            this.sleepNow();
+            return;
+        }
 
         const playingId = this.windowIds[status.currentIndex];
         this.statusTrackId = playingId ?? null;
@@ -150,6 +165,14 @@ export class PlayerController implements SyncedPlayer {
             status.currentTime >= status.duration - 0.5 &&
             status.currentIndex === this.windowIds.length - 1
         ) {
+            if (this.sleep.kind === "endOfSong") {
+                // The sleep timer kept the next song out of the window: stop there.
+                this.setSleep({ kind: "off" });
+                this.wantsPlaying = false;
+                if (this.queue.next()) void this.loadCurrent(false);
+                else this.emit();
+                return;
+            }
             // The last song in the window ended before the next was ready.
             void this.next();
             return;
@@ -192,7 +215,8 @@ export class PlayerController implements SyncedPlayer {
         let at = this.windowIds.indexOf(current.id);
         if (at < 0) return;
 
-        const next = this.peekNext();
+        // With "stop after this song", nothing follows it, so playback ends there.
+        const next = this.sleep.kind === "endOfSong" ? null : this.peekNext();
         const previous = this.peekPrevious();
         const nextUri = next && next.id !== current.id ? localSong(next) : null;
         const previousUri = previous && previous.id !== current.id ? localSong(previous) : null;
@@ -486,6 +510,47 @@ export class PlayerController implements SyncedPlayer {
         this.queueChanged();
     }
 
+    /** Off → whole queue → this song → off: the repeat button. */
+    cycleRepeat(): void {
+        if (this.repeatOne) {
+            this.repeatOne = false;
+            this.setLooping(false);
+        } else if (this.queue.isLooping()) {
+            this.repeatOne = true;
+            this.queueChanged();
+        } else {
+            this.setLooping(true);
+        }
+        updateSettings({ repeatOne: this.repeatOne });
+        if (this.playlist) this.playlist.loop = this.nativeLoop();
+    }
+
+    private nativeLoop(): "none" | "single" {
+        return this.repeatOne && this.sleep.kind !== "endOfSong" ? "single" : "none";
+    }
+
+    // ---------- Sleep timer ----------
+
+    /** Pauses at a time, or once the current song ends; "off" cancels. */
+    setSleep(timer: SleepTimer): void {
+        if (this.sleepTimer) clearTimeout(this.sleepTimer);
+        this.sleepTimer = null;
+        this.sleep = timer;
+        if (timer.kind === "at") {
+            this.sleepTimer = setTimeout(() => this.sleepNow(), Math.max(0, timer.endsAt - Date.now()));
+        }
+        if (this.playlist) this.playlist.loop = this.nativeLoop();
+        // "End of song" drops the next song from the window; "off" brings it back.
+        this.prefetch();
+        this.emit();
+    }
+
+    private sleepNow(): void {
+        if (this.sleep.kind !== "at") return;
+        this.setSleep({ kind: "off" });
+        this.pause();
+    }
+
     setLooping(looping: boolean): void {
         this.queue.setLooping(looping);
         updateSettings({ looping });
@@ -630,6 +695,8 @@ export class PlayerController implements SyncedPlayer {
             previous: this.peekPrevious(),
             shuffle: this.queue.isShuffled() || settings().shuffle,
             looping: this.queue.isLooping(),
+            repeatOne: this.repeatOne,
+            sleep: this.sleep,
             source: this.queue.getSource(),
         };
     }
