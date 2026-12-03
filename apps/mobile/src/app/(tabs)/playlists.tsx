@@ -11,6 +11,8 @@ import { colors } from "../../ui/theme";
 
 interface Row {
     id: string;
+    /** Where it opens, when not the playlist screen. */
+    href?: "/albums" | "/artists";
     name: string;
     count: number;
     coverTrackId: string | null;
@@ -36,6 +38,8 @@ export default function PlaylistsScreen() {
             coverTrackId: null,
             icon: "history",
         },
+        { id: "albums", href: "/albums", name: "Albums", count: -1, coverTrackId: null, icon: "album" },
+        { id: "artists", href: "/artists", name: "Artists", count: -1, coverTrackId: null, icon: "person" },
         ...[...playlists]
             .sort((a, b) => a.name.localeCompare(b.name))
             .map(p => ({
@@ -71,7 +75,7 @@ export default function PlaylistsScreen() {
             }
             renderItem={({ item }) => (
                 <Pressable
-                    onPress={() => router.push(`/playlist/${item.id}`)}
+                    onPress={() => router.push(item.href ?? `/playlist/${item.id}`)}
                     style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surface }]}
                 >
                     {item.icon ? (

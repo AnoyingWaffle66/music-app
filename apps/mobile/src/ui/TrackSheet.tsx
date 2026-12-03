@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addToPlaylist, createPlaylist, removeFromPlaylist, setLiked, useCollections } from "../library/collections-store";
+import { albumKey, artistKey, primaryArtist } from "../library/browse";
 import { SERVER_TRASH_DAYS, deleteSong } from "../library/deleted-songs";
 import { toggleKeepSong } from "../offline/downloads";
 import { YOUTUBE_LINK, redownload } from "../online/download-store";
@@ -11,7 +12,6 @@ import { player } from "../playback/controller";
 import { useSettings } from "../settings";
 import { Cover } from "./Cover";
 import { promptText } from "./prompt-store";
-import { searchFor } from "./search-query";
 import { colors } from "./theme";
 import { notify } from "./toast-store";
 import { closeTrackSheet, useTrackSheet } from "./track-sheet";
@@ -100,21 +100,17 @@ export function TrackSheet() {
                             {track.artist && (
                                 <Item
                                     icon="person"
-                                    label={`Go to ${track.artist}`}
-                                    onPress={act(() => {
-                                        searchFor(track.artist!);
-                                        router.navigate("/");
-                                    })}
+                                    label={`Go to ${primaryArtist(track.artist) ?? track.artist}`}
+                                    onPress={act(() =>
+                                        router.push({ pathname: "/artist/[key]", params: { key: artistKey(primaryArtist(track.artist) ?? track.artist!) } }),
+                                    )}
                                 />
                             )}
                             {track.album && (
                                 <Item
                                     icon="album"
                                     label={`Go to ${track.album}`}
-                                    onPress={act(() => {
-                                        searchFor(track.album!);
-                                        router.navigate("/");
-                                    })}
+                                    onPress={act(() => router.push({ pathname: "/album/[key]", params: { key: albumKey(track.album!) } }))}
                                 />
                             )}
                             <Item

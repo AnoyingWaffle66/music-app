@@ -58,6 +58,10 @@ function Screens({ joined }: { joined: boolean }) {
                     <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                     <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
                     <Stack.Screen name="downloads" options={{ title: "Downloads" }} />
+                    <Stack.Screen name="albums" options={{ title: "Albums" }} />
+                    <Stack.Screen name="artists" options={{ title: "Artists" }} />
+                    <Stack.Screen name="album/[key]" options={{ title: "" }} />
+                    <Stack.Screen name="artist/[key]" options={{ title: "" }} />
                     <Stack.Screen name="deleted" options={{ title: "Deleted songs" }} />
                     <Stack.Screen name="spotify" options={{ title: "Import from Spotify" }} />
                     <Stack.Screen name="player" options={{
