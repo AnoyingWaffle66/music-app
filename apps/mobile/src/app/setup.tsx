@@ -20,7 +20,7 @@ export default function SetupScreen() {
     const join = () => void joinServer({ host, port: Number(port) || 22, user, password });
 
     return (
-        <SafeAreaView style={styles.screen}>
+        <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
             <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
                 <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                     <Text style={styles.heading}>Join your music server</Text>

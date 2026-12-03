@@ -2,7 +2,9 @@ import { memo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import type { Track } from "@music/shared-types";
+import { player } from "../playback/controller";
 import { Cover } from "./Cover";
+import { SwipeRow } from "./gestures/SwipeRow";
 import { formatTime } from "./format";
 import { colors } from "./theme";
 import { openTrackSheet, type TrackContext } from "./track-sheet";
@@ -18,12 +20,19 @@ interface Props {
     /** Kept on the phone for offline playlists. */
     downloaded?: boolean;
     context?: TrackContext;
+    /**
+     * Swipe left adds to the queue; `onRemove` also lets a swipe right
+     * remove the row. `false` turns swiping off.
+     */
+    swipe?: false | { onRemove?: () => void };
+    /** Shown at the right end instead of the ⋮ button (e.g. a drag handle). */
+    trailing?: React.ReactNode;
 }
 
-export const TrackRow = memo(function TrackRow({ track, onPress, current, dimmed, downloaded, context }: Props) {
+export const TrackRow = memo(function TrackRow({ track, onPress, current, dimmed, downloaded, context, swipe, trailing }: Props) {
     const sheet = () => openTrackSheet(track, context);
 
-    return (
+    const row = (
         <Pressable
             onPress={onPress}
             onLongPress={sheet}
@@ -43,7 +52,15 @@ export const TrackRow = memo(function TrackRow({ track, onPress, current, dimmed
             <Pressable onPress={sheet} hitSlop={12} style={styles.more}>
                 <MaterialIcons name="more-vert" size={22} color={colors.muted} />
             </Pressable>
+            {trailing}
         </Pressable>
+    );
+
+    if (swipe === false) return row;
+    return (
+        <SwipeRow height={TRACK_ROW_HEIGHT} onQueue={() => player.enqueue(track)} onRemove={swipe?.onRemove}>
+            {row}
+        </SwipeRow>
     );
 });
 

@@ -3,7 +3,8 @@ import { useEffect } from "react";
 import { View } from "react-native";
 import { DarkTheme, Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { startApp } from "../app-start";
 import { useSettings } from "../settings";
 import { Prompt } from "../ui/Prompt";
@@ -29,32 +30,42 @@ export default function RootLayout() {
     useEffect(() => startApp(), []);
 
     return (
-        <SafeAreaProvider>
-            <ThemeProvider value={theme}>
-                <StatusBar style="light" />
-                <View style={{ flex: 1, backgroundColor: colors.background }}>
-                    <Stack
-                        screenOptions={{
-                            headerStyle: { backgroundColor: colors.background },
-                            headerTintColor: colors.text,
-                            contentStyle: { backgroundColor: colors.background },
-                        }}
-                    >
-                        <Stack.Protected guard={joined}>
-                            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                            <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
-                            <Stack.Screen name="player" options={{ presentation: "modal", headerShown: false }} />
-                            <Stack.Screen name="queue" options={{ presentation: "modal", title: "Queue" }} />
-                        </Stack.Protected>
-                        <Stack.Protected guard={!joined}>
-                            <Stack.Screen name="setup" options={{ headerShown: false }} />
-                        </Stack.Protected>
-                    </Stack>
-                    <TrackSheet />
-                    <Prompt />
-                    <Toast />
-                </View>
-            </ThemeProvider>
-        </SafeAreaProvider>
+        <GestureHandlerRootView style={{ flex: 1 }}>
+            <SafeAreaProvider>
+                <ThemeProvider value={theme}>
+                    <StatusBar style="light" />
+                    <Screens joined={joined} />
+                </ThemeProvider>
+            </SafeAreaProvider>
+        </GestureHandlerRootView>
+    );
+}
+
+/** Every screen, ending above Android's navigation buttons. */
+function Screens({ joined }: { joined: boolean }) {
+    const insets = useSafeAreaInsets();
+
+    return (
+        <View style={{ flex: 1, backgroundColor: colors.background, paddingBottom: insets.bottom }}>
+            <Stack
+                screenOptions={{
+                    headerStyle: { backgroundColor: colors.background },
+                    headerTintColor: colors.text,
+                    contentStyle: { backgroundColor: colors.background },
+                }}
+            >
+                <Stack.Protected guard={joined}>
+                    <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                    <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
+                    <Stack.Screen name="player" options={{ presentation: "transparentModal", animation: "none", headerShown: false }} />
+                </Stack.Protected>
+                <Stack.Protected guard={!joined}>
+                    <Stack.Screen name="setup" options={{ headerShown: false }} />
+                </Stack.Protected>
+            </Stack>
+            <TrackSheet />
+            <Prompt />
+            <Toast />
+        </View>
     );
 }

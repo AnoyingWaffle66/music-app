@@ -14,6 +14,7 @@ function TabIcon({ name, color, size }: { name: IconName; color: unknown; size: 
 export default function TabsLayout() {
     return (
         <Tabs
+            safeAreaInsets={{ bottom: 0 }}
             screenOptions={{
                 headerStyle: { backgroundColor: colors.background },
                 headerTintColor: colors.text,

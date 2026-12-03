@@ -355,6 +355,80 @@ export class PlaybackQueue {
         return this.looping;
     }
 
+    /** Moves a queued ("Add to queue") entry to `toIndex` among the queued entries. */
+    movePriority(entryId: string, toIndex: number): boolean {
+        const from = this.priority.findIndex(entry => entry.entryId === entryId);
+
+        if (from < 0) return false;
+
+        const to = Math.min(Math.max(toIndex, 0), this.priority.length - 1);
+
+        if (to === from) return false;
+
+        const priority = [...this.priority];
+        const [moved] = priority.splice(from, 1);
+
+        priority.splice(to, 0, moved);
+        this.priority = priority;
+        this.changed();
+
+        return true;
+    }
+
+    /**
+     * Moves an upcoming main-queue track (an index after the current one in
+     * the playing order) to another upcoming position. While shuffled the
+     * shuffle order moves with it, so the original order is untouched.
+     */
+    moveUpcoming(from: number, to: number): boolean {
+        const last = this.tracks.length - 1;
+
+        if (from <= this.currentIndex || from > last) return false;
+
+        const target = Math.min(Math.max(to, this.currentIndex + 1), last);
+
+        if (target === from) return false;
+
+        const move = <T>(items: T[]): T[] => {
+            const result = [...items];
+            const [moved] = result.splice(from, 1);
+
+            result.splice(target, 0, moved);
+            return result;
+        };
+
+        this.tracks = move(this.tracks);
+
+        if (this.shuffleOrder) this.shuffleOrder = move(this.shuffleOrder);
+
+        this.changed();
+
+        return true;
+    }
+
+    /**
+     * Removes one upcoming main-queue track (an index after the current one
+     * in the playing order). While shuffled it also leaves the original order,
+     * so turning shuffle off doesn't bring it back.
+     */
+    removeUpcoming(index: number): boolean {
+        if (index <= this.currentIndex || index >= this.tracks.length) return false;
+
+        if (this.originalTracks && this.shuffleOrder) {
+            const originalIndex = this.shuffleOrder[index];
+
+            this.originalTracks = this.originalTracks.filter((_, i) => i !== originalIndex);
+            this.shuffleOrder = this.shuffleOrder
+                .filter((_, i) => i !== index)
+                .map(i => (i > originalIndex ? i - 1 : i));
+        }
+
+        this.tracks = this.tracks.filter((_, i) => i !== index);
+        this.changed();
+
+        return true;
+    }
+
     /** Selects a main-queue track. The priority queue is left intact. */
     select(index: number): Track | null {
         if (index < 0 || index >= this.tracks.length) {

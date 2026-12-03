@@ -1,15 +1,13 @@
 import { StyleSheet, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useToast } from "./toast-store";
 import { colors } from "./theme";
 
 export function Toast() {
     const message = useToast(state => state.message);
-    const insets = useSafeAreaInsets();
     if (!message) return null;
 
     return (
-        <View pointerEvents="none" style={[styles.wrap, { bottom: insets.bottom + 140 }]}>
+        <View pointerEvents="none" style={[styles.wrap, { bottom: 140 }]}>
             <Text style={styles.text}>{message}</Text>
         </View>
     );

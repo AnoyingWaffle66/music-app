@@ -29,6 +29,9 @@ export interface PlayerSnapshot {
     position: number;
     duration: number;
     queueVersion: number;
+    /** What next/previous would play: for the covers either side of the current one. */
+    next: Track | null;
+    previous: Track | null;
     shuffle: boolean;
     looping: boolean;
     source: PlaybackSource | null;
@@ -137,7 +140,8 @@ export class PlayerController implements SyncedPlayer {
 
     // ---------- What's around the current song ----------
 
-    private peekNext(): Track | null {
+    /** What `next()` would play, or null at the end of the queue. */
+    peekNext(): Track | null {
         const priority = this.queue.getPriorityEntries();
         if (priority.length > 0) return priority[0].track;
         const tracks = this.queue.getTracks();
@@ -146,7 +150,8 @@ export class PlayerController implements SyncedPlayer {
         return this.queue.isLooping() && tracks.length > 0 ? tracks[0] : null;
     }
 
-    private peekPrevious(): Track | null {
+    /** What `previous()` would go back to, or null at the start of the queue. */
+    peekPrevious(): Track | null {
         if (this.queue.isPlayingFromPriority()) return this.queue.getMainTrack();
         const tracks = this.queue.getTracks();
         const index = this.queue.getCurrentIndex();
@@ -340,8 +345,9 @@ export class PlayerController implements SyncedPlayer {
         await this.moveTo();
     }
 
-    async previous(): Promise<void> {
-        if ((this.nativeStatus?.currentTime ?? 0) > RESTART_THRESHOLD_SECONDS) {
+    /** Back a song; with `restart` (the default), first back to this song's start. */
+    async previous({ restart = true }: { restart?: boolean } = {}): Promise<void> {
+        if (restart && (this.nativeStatus?.currentTime ?? 0) > RESTART_THRESHOLD_SECONDS) {
             await this.seek(0);
             return;
         }
@@ -394,8 +400,21 @@ export class PlayerController implements SyncedPlayer {
     }
 
     removeQueued(entryId: string): void {
-        this.queue.removeFromPriority(entryId);
-        this.queueChanged();
+        if (this.queue.removeFromPriority(entryId)) this.queueChanged();
+    }
+
+    moveQueued(entryId: string, toIndex: number): void {
+        if (this.queue.movePriority(entryId, toIndex)) this.queueChanged();
+    }
+
+    /** Moves an upcoming song of the source (indices into the playing order). */
+    moveUpcoming(from: number, to: number): void {
+        if (this.queue.moveUpcoming(from, to)) this.queueChanged();
+    }
+
+    /** Takes an upcoming song of the source out of the queue. */
+    removeUpcoming(index: number): void {
+        if (this.queue.removeUpcoming(index)) this.queueChanged();
     }
 
     setShuffle(enabled: boolean): void {
@@ -501,6 +520,8 @@ export class PlayerController implements SyncedPlayer {
             position: inWindow ? (status?.currentTime ?? 0) : this.restorePosition,
             duration: inWindow && status && status.duration > 0 ? status.duration : (track?.duration ?? 0),
             queueVersion: this.queue.getVersion(),
+            next: this.peekNext(),
+            previous: this.peekPrevious(),
             shuffle: this.queue.isShuffled() || settings().shuffle,
             looping: this.queue.isLooping(),
             source: this.queue.getSource(),
