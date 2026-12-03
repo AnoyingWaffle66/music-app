@@ -105,6 +105,14 @@ export class ServerUserLibraryStore implements UserLibraryStore {
     }
 
     /**
+     * Makes the next load ask the server, for changes made around this
+     * store (another client's import, say) that a shared load would miss.
+     */
+    invalidate(): void {
+        this.loading = null;
+    }
+
+    /**
      * Sends the queued changes. Resolves with how many were sent; stops
      * (keeping the rest) if the connection drops again.
      */

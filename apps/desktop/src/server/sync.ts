@@ -19,9 +19,6 @@ import { describeServerError, isConnected, serverClient } from "./server-session
  * 4. Songs of playlists marked for download are saved on this device.
  */
 
-const PLAYLISTS_PER_REQUEST = 20;
-const LIKES_PER_REQUEST = 5000;
-
 export interface SyncState {
     running: boolean;
     /** What's happening now, for Settings. */
@@ -114,30 +111,13 @@ async function sendOfflineChanges(): Promise<void> {
     }
 }
 
-function copiedKey(serverId: string): string {
-    return `music-collections-copied-${serverId}`;
-}
-
 /** This device's own playlists and likes, copied once per server. */
 async function copyCollectionsOnce(serverId: string): Promise<void> {
-    if (localStorage.getItem(copiedKey(serverId))) return;
-
     const { createLocalUserLibraryStore } = await import("../user-library/session");
-    const local = createLocalUserLibraryStore();
-    const [playlists, likes] = await Promise.all([local.listPlaylists(), local.listLikedTracks()]);
-    const client = await serverClient();
+    const { copyCollectionsOnce: copyOnce } = await import("@music/sync");
+    const copied = await copyOnce(serverId, createLocalUserLibraryStore(), await serverClient());
 
-    for (let i = 0; i < playlists.length; i += PLAYLISTS_PER_REQUEST) {
-        await client.importPlaylists(playlists.slice(i, i + PLAYLISTS_PER_REQUEST));
-    }
-
-    for (let i = 0; i < likes.length; i += LIKES_PER_REQUEST) {
-        await client.importLikes(likes.slice(i, i + LIKES_PER_REQUEST));
-    }
-
-    localStorage.setItem(copiedKey(serverId), new Date().toISOString());
-
-    if (playlists.length + likes.length > 0) {
+    if (copied) {
         const { refreshCollectionsQuietly } = await import("../stores/collections-store");
         await refreshCollectionsQuietly();
     }

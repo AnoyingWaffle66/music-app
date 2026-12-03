@@ -254,6 +254,9 @@ importers:
       '@music/shared-types':
         specifier: workspace:^
         version: link:../shared-types
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   workers/media-processor:
     dependencies:

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { LikedTrack, Playlist, UserLibraryStore } from "@music/shared-types";
-import { moveEntry } from "@music/sync";
+import { ServerUserLibraryStore, moveEntry } from "@music/sync";
 import { createUserLibraryStore } from "../user-library/session";
 import { confirmDialog, notify } from "./ui-store";
 
@@ -89,6 +89,8 @@ export function switchCollectionsToCurrentMode(): Promise<void> {
  */
 export async function refreshCollectionsQuietly(): Promise<void> {
     if (get().status !== "ready" || pendingLikeWrites > 0) return;
+    // A load from just before (the sync's own) would be reused otherwise.
+    if (store instanceof ServerUserLibraryStore) store.invalidate();
 
     try {
         const [playlists, likes] = await Promise.all([store.listPlaylists(), store.listLikedTracks()]);

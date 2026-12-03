@@ -1,6 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { moveEntry } from "@music/sync";
+import { syncPlatform } from "./platform";
+import { moveEntry } from "./reorder";
 import type {
     LikedTrack,
     Playlist,
@@ -98,8 +98,19 @@ const clonePlaylist = (playlist: Playlist): Playlist => ({
 });
 
 /**
- * Stores a user's playlists and likes as one JSON document on disk (via the
- * `read_user_library` / `write_user_library` Tauri commands).
+ * Where the document lives: the desktop reads and writes it through Tauri
+ * commands, the phone through music-core over JNI. Both keep it at
+ * `<app data>/users/<user id>/library.json`, written atomically.
+ */
+export interface UserLibraryFile {
+    /** The document's text, or null when there is none yet. */
+    read(userId: string): Promise<string | null>;
+    write(userId: string, contents: string): Promise<void>;
+}
+
+/**
+ * Stores a user's playlists and likes as one JSON document on disk: this
+ * device's own, used while it has no server.
  *
  * The document is loaded once and kept in memory; each mutation updates it and
  * writes the whole document. Writes run one at a time in call order. If a
@@ -114,12 +125,13 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
     private document: Promise<UserLibraryDocument> | null = null;
     private writeChain: Promise<unknown> = Promise.resolve();
 
-    constructor(readonly userId: string) {}
+    constructor(
+        readonly userId: string,
+        private readonly file: UserLibraryFile
+    ) {}
 
     private async read(): Promise<UserLibraryDocument> {
-        const raw = await invoke<string | null>("read_user_library", {
-            userId: this.userId,
-        });
+        const raw = await this.file.read(this.userId);
 
         return raw === null ? emptyDocument(this.userId) : parse(raw, this.userId);
     }
@@ -139,10 +151,7 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
             const result = mutate(document);
 
             try {
-                await invoke("write_user_library", {
-                    userId: this.userId,
-                    contents: JSON.stringify(document, null, 2),
-                });
+                await this.file.write(this.userId, JSON.stringify(document, null, 2));
             } catch (error) {
                 this.document = this.read();
                 throw error;
@@ -177,7 +186,7 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
         return this.mutate(document => {
             const timestamp = now();
             const playlist: Playlist = {
-                id: crypto.randomUUID(),
+                id: syncPlatform().uuid(),
                 ownerId: this.userId,
                 name,
                 ...(description ? { description } : {}),
@@ -216,7 +225,7 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
 
             playlist.entries.push(
                 ...trackIds.map(trackId => ({
-                    entryId: crypto.randomUUID(),
+                    entryId: syncPlatform().uuid(),
                     trackId,
                     addedAt: timestamp,
                 }))
@@ -269,6 +278,15 @@ export class LocalJsonUserLibraryStore implements UserLibraryStore {
                 );
             }
 
+            return document.likedTracks.map(like => ({ ...like }));
+        });
+    }
+
+    /** Changes when a song was liked (reordering Liked Songs). */
+    setLikedAt(trackId: string, likedAt: string): Promise<LikedTrack[]> {
+        return this.mutate(document => {
+            const like = document.likedTracks.find(l => l.trackId === trackId);
+            if (like) like.likedAt = likedAt;
             return document.likedTracks.map(like => ({ ...like }));
         });
     }

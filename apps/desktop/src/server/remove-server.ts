@@ -1,9 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import type { LikedTrack, Playlist } from "@music/shared-types";
 import { loadSettings, mergeSettings } from "../settings";
-import { clearOutbox } from "@music/sync";
+import { clearOutbox, copyCollectionsBack as copyCollectionsBackTo } from "@music/sync";
 import { describeServerError, forgetServer, isConnected, serverClient } from "./server-session";
 
 /**
@@ -29,36 +28,10 @@ function step(text: string, progress: { done: number; total: number } | null = n
     set({ phase: "working", step: text, progress });
 }
 
-/** Matches LOCAL_USER_ID's document in src/user-library (version 1). */
-interface LocalDocument {
-    version: number;
-    userId: string;
-    playlists: Playlist[];
-    likedTracks: LikedTrack[];
-}
-
 /** Merges the server's playlists and likes into this device's own store. */
 async function copyCollectionsBack(): Promise<void> {
-    const { LOCAL_USER_ID } = await import("../user-library/session");
-    const collections = await (await serverClient()).collections();
-
-    const raw = await invoke<string | null>("read_user_library", { userId: LOCAL_USER_ID });
-    const local: LocalDocument = raw
-        ? (JSON.parse(raw) as LocalDocument)
-        : { version: 1, userId: LOCAL_USER_ID, playlists: [], likedTracks: [] };
-
-    // The server's version of a playlist wins; ones only here are kept.
-    const fromServer = collections.playlists.map(playlist => ({ ...playlist, ownerId: LOCAL_USER_ID }));
-    const serverIds = new Set(fromServer.map(p => p.id));
-    const liked = new Set(local.likedTracks.map(l => l.trackId));
-
-    const merged: LocalDocument = {
-        ...local,
-        playlists: [...local.playlists.filter(p => !serverIds.has(p.id)), ...fromServer],
-        likedTracks: [...local.likedTracks, ...collections.likes.filter(l => !liked.has(l.trackId))],
-    };
-
-    await invoke("write_user_library", { userId: LOCAL_USER_ID, contents: JSON.stringify(merged, null, 2) });
+    const { LOCAL_USER_ID, userLibraryFile } = await import("../user-library/session");
+    await copyCollectionsBackTo(await serverClient(), userLibraryFile, LOCAL_USER_ID);
 }
 
 /** Keeps the server's deleted songs on this device's list (playlists show them). */
