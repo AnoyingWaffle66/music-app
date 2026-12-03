@@ -1,0 +1,17 @@
+[package]
+name = "music-mobile"
+version = "0.1.0"
+description = "music-core for the phone app, called from Kotlin over JNI (apps/mobile/modules/music-core)"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Android has no Recycle Bin: the phone deletes through MediaStore's trash.
+music-core = { path = "../music-core", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "sync", "time", "macros", "fs", "net"] }
+jni = "0.21"

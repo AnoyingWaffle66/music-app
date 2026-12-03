@@ -4,6 +4,7 @@ members = [
     "apps/desktop/src-tauri",
     "apps/server",
     "crates/music-core",
+    "crates/music-mobile",
 ]
 
 # Shared so the desktop app, the core and (later) the server agree on versions.

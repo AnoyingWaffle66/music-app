@@ -1,0 +1,57 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.musiccore'
+version = '0.1.0'
+
+// The repository root, which holds the Cargo workspace (crates/music-mobile).
+def repoRoot = file("../../../../..")
+def rustOut = layout.buildDirectory.dir("rustJniLibs")
+
+android {
+  namespace "expo.modules.musiccore"
+  ndkVersion rootProject.ext.has("ndkVersion") ? rootProject.ext.ndkVersion : null
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    consumerProguardFiles "proguard-rules.pro"
+  }
+  sourceSets {
+    main {
+      jniLibs.srcDirs += rustOut.get().asFile
+    }
+  }
+}
+
+repositories {
+  mavenCentral()
+}
+
+dependencies {
+  // yt-dlp with its own Python and QuickJS (for YouTube's JS challenges).
+  // Not its ffmpeg (35 MB): downloads are m4a already, and ffmpeg only
+  // tidies the container, as on a desktop without it.
+  implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+  // Android's trash dialog is started for a result (IntentSenderRequest).
+  implementation 'androidx.activity:activity:1.8.0'
+}
+
+// music-core (Rust) for the phone: library scan, track ids, covers,
+// online search/downloads, Spotify. Needs `cargo install cargo-ndk` and
+// `rustup target add aarch64-linux-android`. Cargo itself skips the work
+// when nothing changed.
+def cargoBuild = tasks.register("cargoBuildMusicCore", Exec) {
+  workingDir repoRoot
+  def ndk = android.ndkDirectory
+  environment "ANDROID_NDK_HOME", ndk.absolutePath
+  // Android 15 devices can use 16 KB memory pages.
+  environment "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384"
+  commandLine "cargo", "ndk", "-t", "arm64-v8a", "--platform", "24",
+    "-o", rustOut.get().asFile.absolutePath,
+    "build", "-p", "music-mobile", "--release"
+  outputs.upToDateWhen { false }
+}
+
+tasks.named("preBuild").configure { dependsOn cargoBuild }

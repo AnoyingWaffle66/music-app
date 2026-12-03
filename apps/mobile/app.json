@@ -38,6 +38,7 @@
       "expo-secure-store",
       "expo-image",
       "./modules/music-ssh/app.plugin.js",
+      "./modules/music-core/app.plugin.js",
       [
         "./plugins/with-android-abis.js",
         {
