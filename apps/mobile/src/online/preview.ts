@@ -87,6 +87,10 @@ export function stopPreview(): void {
         audio = null;
         old.pause();
         old.remove();
+        // On Android remove() only forgets the player: release() frees the native player and its
+        // audio output. Left to the garbage collector, a few dozen previews use up the app's audio
+        // outputs and nothing new can play.
+        old.release();
     }
     if (usePreview.getState().recordingId !== null) usePreview.setState({ recordingId: null, loading: false });
 }
