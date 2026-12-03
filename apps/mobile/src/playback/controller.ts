@@ -499,6 +499,32 @@ export class PlayerController implements SyncedPlayer {
         this.saveSoon();
     }
 
+    /**
+     * Takes a song out of the queue everywhere (it was deleted). If it's the
+     * current song, the next one takes its place: playing if it was.
+     */
+    removeTrack(trackId: string): void {
+        const wasCurrent = this.queue.getCurrentTrack()?.id === trackId;
+        const { removed, next } = this.queue.removeTrack(trackId);
+        if (!removed) return;
+        if (!wasCurrent) {
+            this.queueChanged();
+            return;
+        }
+        if (next) {
+            void this.loadCurrent(this.wantsPlaying);
+        } else {
+            this.loadToken++;
+            this.playlist?.clear();
+            this.windowIds = [];
+            this.nativeStatus = null;
+            this.statusTrackId = null;
+            this.wantsPlaying = false;
+            this.emit();
+        }
+        this.saveSoon();
+    }
+
     /** Stops and empties the queue (after signing out). */
     reset(): void {
         this.loadToken++;

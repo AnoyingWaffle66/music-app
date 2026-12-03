@@ -1,6 +1,7 @@
 import "./platform/storage";
 import { reportPlayback } from "@music/sync";
 import { syncCollections, loadCollections, forgetCollections } from "./library/collections-store";
+import { forgetDeletedSongs } from "./library/deleted-songs";
 import { forgetLibrary, loadSavedLibrary, refreshLibrary, useLibrary } from "./library/library-store";
 import { syncDownloads } from "./offline/downloads";
 import { player } from "./playback/controller";
@@ -69,6 +70,7 @@ export async function leaveServer(): Promise<void> {
     await signOut();
     forgetLibrary();
     forgetCollections();
+    forgetDeletedSongs();
     removeAllSongs();
     useDevices.setState({ devices: [], error: null });
     useHistory.setState({ plays: [], status: "idle", error: null });

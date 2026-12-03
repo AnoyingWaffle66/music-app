@@ -22,16 +22,13 @@ function matches(track: Track, words: string[]): boolean {
     return words.every(word => text.includes(word));
 }
 
-type Scope = "library" | "online";
-
 export default function SongsScreen() {
     const { tracks, status, error } = useLibrary();
     const kept = useOffline(state => state.kept);
     const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
     const online = useSession(state => state.status.kind === "online");
-    const { query, setQuery } = useSearchQuery();
-    const [scope, setScope] = useState<Scope>("library");
+    const { query, setQuery, scope, setScope } = useSearchQuery();
     const [refreshing, setRefreshing] = useState(false);
 
     const searchingOnline = scope === "online" && query.trim().length > 0;

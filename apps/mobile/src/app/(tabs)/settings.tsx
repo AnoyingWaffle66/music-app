@@ -1,9 +1,11 @@
 import { useCallback, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { MaterialIcons } from "@expo/vector-icons";
+import { router, useFocusEffect } from "expo-router";
 import { leaveServer } from "../../app-start";
 import { useCollections } from "../../library/collections-store";
-import { useLibrary } from "../../library/library-store";
+import { loadDeletedSongs, useDeletedSongs } from "../../library/deleted-songs";
+import { refreshLibrary, useLibrary } from "../../library/library-store";
 import { clearCache, storageUse, type StorageUse } from "../../playback/song-cache";
 import { deviceName, serverClient, SETUP_ON_DESKTOP, useSession } from "../../server/session";
 import { updateSettings, useSettings } from "../../settings";
@@ -22,10 +24,37 @@ export default function SettingsScreen() {
     const toastPosition = useSettings(state => state.toastPosition);
     const [use, setUse] = useState<StorageUse | null>(null);
     const [name, setName] = useState(deviceName());
+    const deleted = useDeletedSongs(state => state.songs.length);
+    const deletedLoaded = useDeletedSongs(state => state.loaded);
+    const [scanning, setScanning] = useState(false);
+    const online = status.kind === "online";
+
+    const rescan = async () => {
+        setScanning(true);
+        try {
+            const client = await serverClient();
+            await client.scanLibrary();
+            // The scan runs on the server: wait for it, then show what changed.
+            for (let i = 0; i < 120; i++) {
+                const state = await client.libraryStatus();
+                if (!state.scanning) {
+                    if (state.error) notify(`The scan failed: ${state.error}`);
+                    break;
+                }
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            await refreshLibrary();
+        } catch {
+            notify("Couldn't scan: the server can't be reached.");
+        } finally {
+            setScanning(false);
+        }
+    };
 
     useFocusEffect(
         useCallback(() => {
             setUse(storageUse());
+            void loadDeletedSongs();
             void serverClient()
                 .then(client => client.devices())
                 .then(devices => {
@@ -53,6 +82,14 @@ export default function SettingsScreen() {
                 <Line label="Status" value={statusText} />
                 <Line label="Library" value={songCount(tracks)} />
                 {pending > 0 && <Line label="Waiting to sync" value={pending === 1 ? "1 change" : `${pending} changes`} />}
+                <Pressable onPress={() => router.push("/deleted")} style={({ pressed }) => [styles.line, pressed && { opacity: 0.6 }]}>
+                    <Text style={styles.label}>Deleted songs</Text>
+                    <View style={styles.link}>
+                        <Text style={styles.value}>{deletedLoaded ? String(deleted) : "—"}</Text>
+                        <MaterialIcons name="chevron-right" size={22} color={colors.muted} />
+                    </View>
+                </Pressable>
+                <Button title="Rescan the library" kind="secondary" busy={scanning} disabled={!online} onPress={() => void rescan()} />
                 <Text style={styles.note}>
                     The server is set up and managed from the desktop app: installing and upgrading it, where the music is kept, and
                     removing it.
@@ -178,6 +215,7 @@ const styles = StyleSheet.create({
     },
     line: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 16 },
     choices: { flexDirection: "row", gap: 8 },
+    link: { flexDirection: "row", alignItems: "center", gap: 4 },
     choice: {
         paddingVertical: 6,
         paddingHorizontal: 14,

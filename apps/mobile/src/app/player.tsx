@@ -15,7 +15,24 @@ import { TrackCarousel } from "../ui/gestures/TrackCarousel";
 import { QueuePanel } from "../ui/QueuePanel";
 import { SeekBar } from "../ui/SeekBar";
 import { colors } from "../ui/theme";
+import { searchFor } from "../ui/search-query";
 import { openTrackSheet } from "../ui/track-sheet";
+import type { PlaybackSource } from "@music/shared-types";
+
+/** Shows where the playing songs come from: their playlist, or the Songs tab (with the search). */
+function openSource(source: PlaybackSource, close: () => void): void {
+    close();
+    setTimeout(() => {
+        if (source.kind === "playlist" && source.id) router.push({ pathname: "/playlist/[id]", params: { id: source.id } });
+        else if (source.kind === "liked") router.push({ pathname: "/playlist/[id]", params: { id: "liked" } });
+        else if (source.kind === "history") router.push({ pathname: "/playlist/[id]", params: { id: "history" } });
+        else {
+            // Search sources are named “query”.
+            searchFor(source.kind === "search" ? source.name.replace(/^“|”$/g, "") : "");
+            router.navigate("/");
+        }
+    }, 250);
+}
 
 /** How far the player must be pulled down before letting go closes it. */
 const CLOSE_DISTANCE = 120;
@@ -137,9 +154,11 @@ export default function PlayerScreen() {
                         <Pressable onPress={close} hitSlop={12}>
                             <MaterialIcons name="keyboard-arrow-down" size={32} color={colors.text} />
                         </Pressable>
-                        <Text style={styles.source} numberOfLines={1}>
-                            {source ? `Playing from ${source.name}` : ""}
-                        </Text>
+                        <Pressable style={styles.sourceBox} onPress={() => source && openSource(source, close)} disabled={!source}>
+                            <Text style={styles.source} numberOfLines={1}>
+                                {source ? `Playing from ${source.name}` : ""}
+                            </Text>
+                        </Pressable>
                         <Pressable onPress={() => track && openTrackSheet(track)} hitSlop={12} disabled={!track}>
                             <MaterialIcons name="more-vert" size={26} color={colors.text} />
                         </Pressable>
@@ -229,7 +248,8 @@ const styles = StyleSheet.create({
         paddingVertical: 8,
         gap: 12,
     },
-    source: { flex: 1, color: colors.muted, fontSize: 13, textAlign: "center" },
+    sourceBox: { flex: 1 },
+    source: { color: colors.muted, fontSize: 13, textAlign: "center" },
     body: { flex: 1, paddingHorizontal: 24, gap: 24, justifyContent: "center" },
     titleRow: { flexDirection: "row", alignItems: "center", gap: 16 },
     title: { color: colors.text, fontSize: 22, fontWeight: "700" },

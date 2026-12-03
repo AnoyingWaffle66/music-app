@@ -58,6 +58,7 @@ function Screens({ joined }: { joined: boolean }) {
                     <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                     <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
                     <Stack.Screen name="downloads" options={{ title: "Downloads" }} />
+                    <Stack.Screen name="deleted" options={{ title: "Deleted songs" }} />
                     <Stack.Screen name="player" options={{
                             presentation: "transparentModal",
                             animation: "none",

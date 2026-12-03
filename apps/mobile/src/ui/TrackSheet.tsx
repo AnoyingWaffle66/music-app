@@ -1,12 +1,15 @@
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { router } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addToPlaylist, createPlaylist, removeFromPlaylist, setLiked, useCollections } from "../library/collections-store";
+import { SERVER_TRASH_DAYS, deleteSong } from "../library/deleted-songs";
 import { YOUTUBE_LINK, redownload } from "../online/download-store";
 import { player } from "../playback/controller";
 import { Cover } from "./Cover";
 import { promptText } from "./prompt-store";
+import { searchFor } from "./search-query";
 import { colors } from "./theme";
 import { notify } from "./toast-store";
 import { closeTrackSheet, useTrackSheet } from "./track-sheet";
@@ -86,6 +89,26 @@ export function TrackSheet() {
                                     onPress={act(() => void removeFromPlaylist(context.playlistId!, context.entryId!))}
                                 />
                             )}
+                            {track.artist && (
+                                <Item
+                                    icon="person"
+                                    label={`Go to ${track.artist}`}
+                                    onPress={act(() => {
+                                        searchFor(track.artist!);
+                                        router.navigate("/");
+                                    })}
+                                />
+                            )}
+                            {track.album && (
+                                <Item
+                                    icon="album"
+                                    label={`Go to ${track.album}`}
+                                    onPress={act(() => {
+                                        searchFor(track.album!);
+                                        router.navigate("/");
+                                    })}
+                                />
+                            )}
                             <Item
                                 icon="autorenew"
                                 label="Re-download from YouTube…"
@@ -104,6 +127,22 @@ export function TrackSheet() {
                                             void redownload(song, url);
                                         },
                                         { confirm: "Re-download", keyboard: "url" },
+                                    );
+                                }}
+                            />
+                            <Item
+                                icon="delete-outline"
+                                label="Delete from library…"
+                                onPress={() => {
+                                    const song = track;
+                                    close();
+                                    Alert.alert(
+                                        `Delete “${song.title}” from the server?`,
+                                        `It's removed for every device and kept in the server's trash for ${SERVER_TRASH_DAYS} days. Restore it from Settings → Deleted songs.`,
+                                        [
+                                            { text: "Cancel", style: "cancel" },
+                                            { text: "Delete", style: "destructive", onPress: () => void deleteSong(song) },
+                                        ],
                                     );
                                 }}
                             />

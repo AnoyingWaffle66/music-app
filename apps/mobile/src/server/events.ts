@@ -3,6 +3,7 @@ import { ServerEvents, type ServerEvent } from "@music/sync";
 import * as Ssh from "../../modules/music-ssh";
 import type { DownloadUpdate, OnlineTrack } from "@music/shared-types";
 import { loadCollections } from "../library/collections-store";
+import { loadDeletedSongs, useDeletedSongs } from "../library/deleted-songs";
 import { refreshLibrary } from "../library/library-store";
 import { syncDownloads } from "../offline/downloads";
 import { applyDownloadUpdate, applyRedownloadDone, applyRedownloadUpdate } from "../online/download-store";
@@ -31,6 +32,7 @@ function catchUp(): void {
     void loadCollections().then(() => syncDownloads());
     void loadDevices();
     refreshHistory();
+    if (useDeletedSongs.getState().loaded) void loadDeletedSongs();
 }
 
 async function handle(event: ServerEvent): Promise<void> {
@@ -49,6 +51,9 @@ async function handle(event: ServerEvent): Promise<void> {
             void syncDownloads();
             return;
         }
+        case "deletedSongs":
+            void loadDeletedSongs();
+            return;
         case "cover":
             forgetCover((event.payload as { trackId: string }).trackId);
             return;
