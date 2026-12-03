@@ -1,17 +1,18 @@
 import { Directory, File, Paths } from "expo-file-system";
 import type { Track } from "@music/shared-types";
 import { serverClient } from "../server/session";
+import { settings } from "../settings";
 
 /**
  * Songs kept on the phone. The player plays files only (it can't sign its
  * own requests to the server), so every song is fetched here first:
  *
  * - `document/songs/`: kept for offline playlists, until no longer wanted;
- * - `cache/songs/`: played or prefetched, the oldest downloads removed above a cap
- *   (and by the system when it needs space).
+ * - `cache/songs/`: played or prefetched, the oldest downloads removed above
+ *   the cap set in Settings (and by the system when it needs space).
  */
 
-const CACHE_LIMIT_BYTES = 1024 * 1024 * 1024;
+export const CACHE_LIMITS_MB = [256, 512, 1024, 2048, 5120];
 
 const kept = new Directory(Paths.document, "songs");
 const cached = new Directory(Paths.cache, "songs");
@@ -140,12 +141,15 @@ function filesIn(dir: Directory): File[] {
 }
 
 /** Removes the oldest cached songs until the cache fits its cap. */
-async function trimCache(): Promise<void> {
+export async function trimCache(): Promise<void> {
+    const limit = settings().cacheLimitMb * 1024 * 1024;
     const files = filesIn(cached).sort((a, b) => (a.modificationTime ?? 0) - (b.modificationTime ?? 0));
     let total = files.reduce((sum, file) => sum + file.size, 0);
 
     for (const file of files) {
-        if (total <= CACHE_LIMIT_BYTES) break;
+        if (total <= limit) break;
+        // Not the song being fetched right now.
+        if (file.name.endsWith(".part") || inFlight.has(file.name.replace(/\.[^.]+$/, ""))) continue;
         total -= file.size;
         file.delete();
     }

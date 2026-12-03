@@ -7,7 +7,7 @@ import { settings, updateSettings } from "../settings";
 import { useSession } from "../server/session";
 
 /**
- * Playlists kept on the phone to play without the server. "liked" stands
+ * Playlists (and single songs) kept on the phone to play without the server. "liked" stands
  * for Liked Songs. Songs are fetched one at a time whenever the server can
  * be reached, and let go of when no downloaded playlist has them any more.
  */
@@ -30,7 +30,7 @@ export const useOffline = create<OfflineState>(() => ({
 function wantedIds(): Set<string> {
     const downloaded = new Set(settings().downloadedPlaylists);
     const { playlists, likedTracks } = useCollections.getState();
-    const ids = new Set<string>();
+    const ids = new Set<string>(settings().keptSongs);
 
     if (downloaded.has(LIKED_DOWNLOAD_ID)) likedTracks.forEach(like => ids.add(like.trackId));
     for (const playlist of playlists) {
@@ -103,6 +103,15 @@ export function toggleDownload(playlistId: string): void {
     const current = settings().downloadedPlaylists;
     updateSettings({
         downloadedPlaylists: current.includes(playlistId) ? current.filter(id => id !== playlistId) : [...current, playlistId],
+    });
+    void syncDownloads();
+}
+
+/** Keeps one song on the phone, or lets it go (unless a downloaded playlist has it). */
+export function toggleKeepSong(trackId: string): void {
+    const current = settings().keptSongs;
+    updateSettings({
+        keptSongs: current.includes(trackId) ? current.filter(id => id !== trackId) : [...current, trackId],
     });
     void syncDownloads();
 }

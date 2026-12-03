@@ -812,6 +812,15 @@ export class ApiClient {
         return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/artwork`;
     }
 
+    /**
+     * Where to PUT a song's raw bytes to add it to the library at `path`
+     * (relative, with an audio extension; send {@link authHeaders}).
+     * 201: added; 200: the server already had the same audio.
+     */
+    libraryUploadUrl(path: string): string {
+        return `${this.baseUrl}/api/library/files?path=${encodeURIComponent(path)}`;
+    }
+
     /** Headers that sign a request as this device. */
     authHeaders(): Record<string, string> {
         return this.token ? { Authorization: `Bearer ${this.token}` } : {};

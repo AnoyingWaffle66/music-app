@@ -24,6 +24,10 @@ export interface Settings {
     server: ServerConnection | null;
     /** Playlists (and "liked" for Liked Songs) kept on the phone to play offline. */
     downloadedPlaylists: string[];
+    /** Single songs kept on the phone to play offline. */
+    keptSongs: string[];
+    /** The most the cache of played songs may hold, in MB. */
+    cacheLimitMb: number;
     shuffle: boolean;
     /** Start over at the end of the queue. */
     looping: boolean;
@@ -39,6 +43,8 @@ const KEY = "music-settings";
 const DEFAULTS: Settings = {
     server: null,
     downloadedPlaylists: [],
+    keptSongs: [],
+    cacheLimitMb: 1024,
     shuffle: false,
     looping: true,
     repeatOne: false,

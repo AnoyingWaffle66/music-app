@@ -5,8 +5,10 @@ import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addToPlaylist, createPlaylist, removeFromPlaylist, setLiked, useCollections } from "../library/collections-store";
 import { SERVER_TRASH_DAYS, deleteSong } from "../library/deleted-songs";
+import { toggleKeepSong } from "../offline/downloads";
 import { YOUTUBE_LINK, redownload } from "../online/download-store";
 import { player } from "../playback/controller";
+import { useSettings } from "../settings";
 import { Cover } from "./Cover";
 import { promptText } from "./prompt-store";
 import { searchFor } from "./search-query";
@@ -19,6 +21,7 @@ export function TrackSheet() {
     const { track, context } = useTrackSheet();
     const liked = useCollections(state => (track ? state.likedIds.has(track.id) : false));
     const playlists = useCollections(state => state.playlists);
+    const pinned = useSettings(state => (track ? state.keptSongs.includes(track.id) : false));
     const [picking, setPicking] = useState(false);
     const insets = useSafeAreaInsets();
 
@@ -82,6 +85,11 @@ export function TrackSheet() {
                                 onPress={act(() => void setLiked(track.id, !liked))}
                             />
                             <Item icon="playlist-add" label="Add to playlist…" onPress={() => setPicking(true)} />
+                            <Item
+                                icon={pinned ? "offline-pin" : "download-for-offline"}
+                                label={pinned ? "Stop keeping on this phone" : "Keep on this phone"}
+                                onPress={act(() => toggleKeepSong(track.id))}
+                            />
                             {context.playlistId && context.entryId && (
                                 <Item
                                     icon="remove-circle-outline"

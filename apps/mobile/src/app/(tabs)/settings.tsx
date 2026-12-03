@@ -6,7 +6,8 @@ import { leaveServer } from "../../app-start";
 import { useCollections } from "../../library/collections-store";
 import { loadDeletedSongs, useDeletedSongs } from "../../library/deleted-songs";
 import { refreshLibrary, useLibrary } from "../../library/library-store";
-import { clearCache, storageUse, type StorageUse } from "../../playback/song-cache";
+import { uploadFromPhone, useUploads } from "../../online/upload";
+import { CACHE_LIMITS_MB, clearCache, storageUse, trimCache, type StorageUse } from "../../playback/song-cache";
 import { deviceName, serverClient, SETUP_ON_DESKTOP, useSession } from "../../server/session";
 import { updateSettings, useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
@@ -27,6 +28,9 @@ export default function SettingsScreen() {
     const deleted = useDeletedSongs(state => state.songs.length);
     const deletedLoaded = useDeletedSongs(state => state.loaded);
     const [scanning, setScanning] = useState(false);
+    const uploading = useUploads(state => state.progress);
+    const lastUpload = useUploads(state => state.last);
+    const cacheLimitMb = useSettings(state => state.cacheLimitMb);
     const online = status.kind === "online";
 
     const rescan = async () => {
@@ -105,6 +109,27 @@ export default function SettingsScreen() {
                     <Text style={styles.label}>Downloads</Text>
                     <MaterialIcons name="chevron-right" size={22} color={colors.muted} />
                 </Pressable>
+                <Pressable
+                    onPress={() => void uploadFromPhone()}
+                    disabled={!online || uploading !== null}
+                    style={({ pressed }) => [styles.line, (pressed || !online) && { opacity: 0.6 }]}
+                >
+                    <Text style={styles.label}>Upload songs from this phone</Text>
+                    {uploading ? (
+                        <Text style={styles.value}>
+                            {uploading.done + 1} of {uploading.total}
+                        </Text>
+                    ) : (
+                        <MaterialIcons name="upload" size={22} color={colors.muted} />
+                    )}
+                </Pressable>
+                {uploading ? (
+                    <Text style={styles.note} numberOfLines={1}>
+                        Sending “{uploading.current}”…
+                    </Text>
+                ) : (
+                    lastUpload && <Text style={styles.note}>{lastUpload}</Text>
+                )}
             </Section>
 
             <Section title="This phone">
@@ -159,6 +184,30 @@ export default function SettingsScreen() {
             <Section title="Storage">
                 <Line label="Downloaded songs" value={use ? `${use.keptFiles} · ${formatBytes(use.keptBytes)}` : "—"} />
                 <Line label="Recently played (cache)" value={use ? `${use.cachedFiles} · ${formatBytes(use.cachedBytes)}` : "—"} />
+                <Text style={styles.label}>Cache size</Text>
+                <View style={[styles.choices, { flexWrap: "wrap" }]}>
+                    {CACHE_LIMITS_MB.map(limit => {
+                        const chosen = cacheLimitMb === limit;
+                        return (
+                            <Pressable
+                                key={limit}
+                                onPress={() => {
+                                    updateSettings({ cacheLimitMb: limit });
+                                    void trimCache().then(() => setUse(storageUse()));
+                                }}
+                                style={[styles.choice, chosen && styles.chosen]}
+                            >
+                                <Text style={[styles.choiceText, chosen && styles.chosenText]}>
+                                    {limit < 1024 ? `${limit} MB` : `${limit / 1024} GB`}
+                                </Text>
+                            </Pressable>
+                        );
+                    })}
+                </View>
+                <Text style={styles.note}>
+                    Songs you play are kept here so they start straight away next time; the oldest go when it’s full. Downloaded songs don’t
+                    count.
+                </Text>
                 <Button
                     title="Clear cache"
                     kind="secondary"
