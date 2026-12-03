@@ -302,15 +302,17 @@ function Line({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
-    content: { padding: 16, gap: 24 },
-    section: { gap: 10 },
-    sectionTitle: {
-        color: colors.muted,
-        fontSize: 13,
-        fontWeight: "700",
-        textTransform: "uppercase",
-        letterSpacing: 0.6,
+    content: { padding: 16, gap: 16 },
+    /** A card, like the desktop app's settings sections. */
+    section: {
+        gap: 12,
+        padding: 16,
+        borderRadius: 12,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: colors.border,
+        backgroundColor: colors.surface,
     },
+    sectionTitle: { color: colors.text, fontSize: 17, fontWeight: "700" },
     line: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 16 },
     choices: { flexDirection: "row", gap: 8 },
     link: { flexDirection: "row", alignItems: "center", gap: 4 },
