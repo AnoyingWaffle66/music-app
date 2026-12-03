@@ -600,6 +600,11 @@ export class ApiClient {
         return this.request(liked ? "PUT" : "DELETE", `/api/likes/${encodeURIComponent(trackId)}`, likesSchema);
     }
 
+    /** Changes when a liked song was liked, which orders Liked Songs. */
+    setLikedAt(trackId: string, likedAt: string): Promise<LikedTrack[]> {
+        return this.request("PUT", `/api/likes/${encodeURIComponent(trackId)}/liked-at`, likesSchema, { likedAt });
+    }
+
     /** Likes many songs keeping their dates; liked ones stay as they are. */
     importLikes(likes: LikedTrack[]): Promise<LikedTrack[]> {
         return this.request("POST", "/api/likes/import", likesSchema, { likes });

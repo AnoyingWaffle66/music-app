@@ -151,6 +151,22 @@ pub async fn unlike(CurrentDevice(d): CurrentDevice, State(state): AppStateRef, 
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LikedAt {
+    liked_at: String,
+}
+
+pub async fn set_liked_at(
+    CurrentDevice(d): CurrentDevice,
+    State(state): AppStateRef,
+    Path(track_id): Path<String>,
+    Json(body): Json<LikedAt>,
+) -> ApiResult<Json<Vec<LikedTrack>>> {
+    let db = state.clone();
+    changed(&state, &d.id, blocking(move || collections::set_liked_at(&db.db, &track_id, &body.liked_at).map(Json)).await)
+}
+
+#[derive(Deserialize)]
 pub struct ImportLikes {
     likes: Vec<LikedTrack>,
 }

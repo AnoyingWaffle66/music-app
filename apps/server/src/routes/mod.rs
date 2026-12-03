@@ -63,6 +63,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/likes", get(collections::likes))
         .route("/api/likes/import", post(collections::import_likes))
         .route("/api/likes/{track_id}", put(collections::like).delete(collections::unlike))
+        .route("/api/likes/{track_id}/liked-at", put(collections::set_liked_at))
         .route("/api/track-ids/replace", post(collections::replace_track_ids))
         .route("/api/deleted-songs", get(collections::deleted))
         .route("/api/deleted-songs/{id}", delete(collections::forget))

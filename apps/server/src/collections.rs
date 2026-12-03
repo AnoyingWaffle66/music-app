@@ -378,6 +378,23 @@ pub fn set_liked(db: &Db, track_id: &str, liked: bool) -> ApiResult<Vec<LikedTra
     likes(db)
 }
 
+/// Changes when a liked song was liked, which is what orders Liked Songs.
+pub fn set_liked_at(db: &Db, track_id: &str, liked_at: &str) -> ApiResult<Vec<LikedTrack>> {
+    check_id("trackId", track_id)?;
+    if liked_at.is_empty() || liked_at.len() > 64 {
+        return Err(ApiError::invalid("likedAt", "Send the time as an ISO 8601 string."));
+    }
+
+    let changed = db.with(|db| {
+        Ok(db.execute("UPDATE likes SET liked_at = ?2 WHERE track_id = ?1", params![track_id, liked_at])?)
+    })?;
+    if changed == 0 {
+        return Err(ApiError::NotFound("That song isn't liked.".into()));
+    }
+
+    likes(db)
+}
+
 /// Likes many songs keeping their given dates; already liked ones stay as they are.
 pub fn like_tracks(db: &Db, liked: Vec<LikedTrack>) -> ApiResult<Vec<LikedTrack>> {
     if liked.len() > MAX_TRACK_IDS {
@@ -508,6 +525,20 @@ mod tests {
 
         let liked = set_liked(&db, "b", false).unwrap();
         assert!(liked.is_empty());
+    }
+
+    #[test]
+    fn liked_at_reorders_likes() {
+        let db = Db::open_in_memory();
+        like_tracks(&db, vec![
+            LikedTrack { track_id: "a".into(), liked_at: "2020-01-01T00:00:00.000Z".into() },
+            LikedTrack { track_id: "b".into(), liked_at: "2021-01-01T00:00:00.000Z".into() },
+        ]).unwrap();
+
+        let liked = set_liked_at(&db, "a", "2022-01-01T00:00:00.000Z").unwrap();
+        assert_eq!(liked.iter().map(|l| l.track_id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+        assert!(matches!(set_liked_at(&db, "x", "2022-01-01T00:00:00.000Z"), Err(ApiError::NotFound(_))));
+        assert!(set_liked_at(&db, "a", "").is_err());
     }
 
     #[test]

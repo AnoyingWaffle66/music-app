@@ -250,6 +250,15 @@ export class ServerUserLibraryStore implements UserLibraryStore {
         );
     }
 
+    /** Changes when a song was liked: that's what orders Liked Songs. */
+    async setLikedAt(trackId: string, likedAt: string): Promise<LikedTrack[]> {
+        return this.change(
+            { kind: "setLikedAt", trackId, likedAt },
+            async client => this.saveLikes(await client.setLikedAt(trackId, likedAt)),
+            copy => copy.likes
+        );
+    }
+
     async likeTracks(likes: LikedTrack[]): Promise<LikedTrack[]> {
         return this.change(
             { kind: "likeTracks", likes },

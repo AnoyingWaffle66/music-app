@@ -22,6 +22,7 @@ export type OutboxOp =
     | { kind: "moveEntry"; playlistId: string; entryId: string; toIndex: number }
     | { kind: "setLiked"; trackId: string; liked: boolean }
     | { kind: "likeTracks"; likes: LikedTrack[] }
+    | { kind: "setLikedAt"; trackId: string; likedAt: string }
     | { kind: "replaceTrackIds"; changes: [string, string][] };
 
 function now(): string {
@@ -95,6 +96,12 @@ export function applyOp(collections: Collections, op: OutboxOp): Collections {
             if (!op.liked && liked) return { ...collections, likes: collections.likes.filter(l => l.trackId !== op.trackId) };
             return collections;
         }
+
+        case "setLikedAt":
+            return {
+                ...collections,
+                likes: collections.likes.map(l => (l.trackId === op.trackId ? { ...l, likedAt: op.likedAt } : l)),
+            };
 
         case "likeTracks": {
             const liked = new Set(collections.likes.map(l => l.trackId));
@@ -178,6 +185,9 @@ export async function flushOps(client: ApiClient, ops: OutboxOp[]): Promise<Flus
                     break;
                 case "likeTracks":
                     await client.importLikes(op.likes);
+                    break;
+                case "setLikedAt":
+                    await client.setLikedAt(op.trackId, op.likedAt);
                     break;
                 case "replaceTrackIds":
                     await client.replaceTrackIds(new Map(op.changes));
