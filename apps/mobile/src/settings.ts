@@ -21,7 +21,10 @@ export interface ServerConnection {
 }
 
 export interface Settings {
+    /** The server this phone joined, or null: then it plays its own music folder. */
     server: ServerConnection | null;
+    /** The phone's music folder (a path such as /storage/emulated/0/Music), or null before one is chosen. */
+    musicFolder: string | null;
     /** Playlists (and "liked" for Liked Songs) kept on the phone to play offline. */
     downloadedPlaylists: string[];
     /** Single songs kept on the phone to play offline. */
@@ -41,11 +44,14 @@ export interface Settings {
     toasts: boolean;
     /** Where they show. */
     toastPosition: "top" | "bottom";
+    /** The Client ID of the user's own Spotify app, for logging in to Spotify. */
+    spotifyClientId: string | null;
 }
 
 const KEY = "music-settings";
 const DEFAULTS: Settings = {
     server: null,
+    musicFolder: null,
     downloadedPlaylists: [],
     keptSongs: [],
     cacheLimitMb: 1024,
@@ -56,6 +62,7 @@ const DEFAULTS: Settings = {
     ambientAfterSeconds: 0,
     toasts: true,
     toastPosition: "top",
+    spotifyClientId: null,
 };
 
 export const useSettings = create<Settings>(() => ({

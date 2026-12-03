@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { addToPlaylist, createPlaylist, removeFromPlaylist, setLiked, useCollections } from "../library/collections-store";
 import { albumKey, artistKey, primaryArtist } from "../library/browse";
 import { SERVER_TRASH_DAYS, deleteSong } from "../library/deleted-songs";
+import { useFolder } from "../library/folder";
 import { toggleKeepSong } from "../offline/downloads";
 import { YOUTUBE_LINK, redownload } from "../online/download-store";
 import { player } from "../playback/controller";
@@ -22,6 +23,9 @@ export function TrackSheet() {
     const liked = useCollections(state => (track ? state.likedIds.has(track.id) : false));
     const playlists = useCollections(state => state.playlists);
     const pinned = useSettings(state => (track ? state.keptSongs.includes(track.id) : false));
+    const hasServer = useSettings(state => state.server !== null);
+    // Songs in the music folder are on the phone already.
+    const inFolder = useFolder(state => (track ? state.paths.has(track.id) : false));
     const [picking, setPicking] = useState(false);
     const insets = useSafeAreaInsets();
 
@@ -85,11 +89,13 @@ export function TrackSheet() {
                                 onPress={act(() => void setLiked(track.id, !liked))}
                             />
                             <Item icon="playlist-add" label="Add to playlist…" onPress={() => setPicking(true)} />
-                            <Item
-                                icon={pinned ? "offline-pin" : "download-for-offline"}
-                                label={pinned ? "Stop keeping on this phone" : "Keep on this phone"}
-                                onPress={act(() => toggleKeepSong(track.id))}
-                            />
+                            {!inFolder && (
+                                <Item
+                                    icon={pinned ? "offline-pin" : "download-for-offline"}
+                                    label={pinned ? "Stop keeping on this phone" : "Keep on this phone"}
+                                    onPress={act(() => toggleKeepSong(track.id))}
+                                />
+                            )}
                             {context.playlistId && context.entryId && (
                                 <Item
                                     icon="remove-circle-outline"
@@ -140,6 +146,11 @@ export function TrackSheet() {
                                 onPress={() => {
                                     const song = track;
                                     close();
+                                    // Android asks itself before anything goes to its trash.
+                                    if (!hasServer) {
+                                        void deleteSong(song);
+                                        return;
+                                    }
                                     Alert.alert(
                                         `Delete “${song.title}” from the server?`,
                                         `It's removed for every device and kept in the server's trash for ${SERVER_TRASH_DAYS} days. Restore it from Settings → Deleted songs.`,

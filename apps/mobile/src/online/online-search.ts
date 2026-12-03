@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "@music/api-client";
 import type { OnlineTrack } from "@music/shared-types";
-import { describeServerError, serverClient } from "../server/session";
+import { CoreError } from "../../modules/music-core";
+import { describeServerError } from "../server/session";
+import { onlineSearch } from "./local-online";
 
 /**
- * Searching for songs online, through the server (Deezer, falling back to
- * MusicBrainz). Waits for typing to stop: the fallback allows about one
- * request a second.
+ * Searching for songs online (Deezer, falling back to MusicBrainz): through
+ * the server while it's connected, else on the phone. Waits for typing to
+ * stop: the fallback allows about one request a second.
  */
 
 const DEBOUNCE_MS = 400;
@@ -28,10 +30,12 @@ function remember(key: string, results: OnlineTrack[]): void {
 
 /** A newer search replaced this one: not an error. */
 function isSuperseded(error: unknown): boolean {
+    if (error instanceof CoreError) return error.kind === "superseded";
     return error instanceof ApiError && error.kind === "online" && error.online?.kind === "superseded";
 }
 
 export function describeOnlineError(error: unknown): string {
+    if (error instanceof CoreError) return error.kind === "cancelled" ? "Cancelled." : error.message;
     if (error instanceof ApiError && error.online) {
         if (error.online.kind === "cancelled") return "Cancelled.";
         if (error.online.kind !== "superseded") return error.online.message;
@@ -73,7 +77,7 @@ export function useOnlineSearch(query: string, enabled: boolean): OnlineSearch {
         setState(previous => ({ ...previous, loading: true }));
         const timer = setTimeout(async () => {
             try {
-                const results = await (await serverClient()).onlineSearch(key);
+                const results = await onlineSearch(key);
                 remember(key, results);
                 if (!stale) setState({ key, results, error: null, loading: false });
             } catch (error) {

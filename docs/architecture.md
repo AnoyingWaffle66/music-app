@@ -66,9 +66,17 @@ React and TypeScript implement the interface and application logic. Rust provide
 
 ### `apps/mobile/`
 
-**Technology:** React Native, Expo (SDK 58, Expo Router), TypeScript, and a local Kotlin module for SSH.
+**Technology:** React Native, Expo (SDK 58, Expo Router), TypeScript, a local Kotlin module for SSH, and one for `crates/music-core` (Rust, over JNI).
 
-The mobile player, Android first. It joins a server the desktop app has set up. Installing, upgrading, the music folder and removing the server stay on the desktop, and the app says so on its setup screen.
+The mobile player, Android first. Like the desktop, it works on its own and can join a server later; there's no mode to choose (see §8). It can join a server the desktop app has set up. Installing, upgrading, the server's music folder and removing the server stay on the desktop, and the app says so on its setup screen.
+
+Without a server (`modules/music-core`, `crates/music-mobile`):
+
+- **music-core on the phone:** `crates/music-mobile` is a `cdylib` that wraps `music-core`, built without its `recycle-bin` feature, behind one JNI call: a method name and JSON arguments in, `{ok}` or `{err}` out. Download progress and the Spotify login page go to Kotlin through a listener. The module's Gradle build runs `cargo ndk` for arm64. On Android, reqwest trusts the system's CA files (`music-core/src/http.rs`), not rustls-platform-verifier, which would need JNI setup.
+- **Music folder:** chosen with Android's folder picker and turned into a path (`src/library/folder.ts`), then read by path with the "Music and audio" permission. The same scan, index and content ids as the desktop, so ids match a server's.
+- **Playlists and likes:** `LocalJsonUserLibraryStore` from `@music/sync`, in `<app files>/users/local/library.json`, written by music-core.
+- **Search, downloads, Spotify:** music-core's own `online` and `spotify` code. yt-dlp comes from youtubedl-android: its Python and QuickJS, without its ffmpeg. Kotlin hands music-core the command and environment it needs (`ToolPaths` with `prefix_args` and `env`, `OnlineService::with_tools`). Spotify imports run in the app, as on the desktop (`src/spotify/import-store.ts`).
+- **Deleting:** songs go to Android's trash through `MediaStore.createTrashRequest`, which Android asks about itself. The list is kept in `music-deleted-songs`.
 
 How it reaches the server:
 
@@ -77,12 +85,12 @@ How it reaches the server:
 
 What it does:
 
-- **Playback:** a `@music/queue` queue, played through an `expo-audio` playlist that holds only the previous, current and next songs. That way the lock screen's next/previous buttons work and songs play without gaps. The player can't sign its own requests, so every song is fetched to a file first (`src/playback/song-cache.ts`), and the next songs are prefetched.
+- **Playback:** a `@music/queue` queue, played through an `expo-audio` playlist that holds only the previous, current and next songs. That way the lock screen's next/previous buttons work and songs play without gaps. Songs in the music folder play from it. The player can't sign its own requests, so every other song is fetched to a file first (`src/playback/song-cache.ts`), and the next songs are prefetched.
 - **Playlists, likes and sync:** from `@music/sync`, with offline changes queued in SQLite key-value storage.
 - **Offline playlists:** downloaded playlists keep their songs in the app's document folder. Other played songs sit in a size-capped cache.
 - **Devices:** playback reporting, Play here, remote control, carrying out other devices' commands, and history.
 
-Development needs a dev build (`expo run:android` or EAS `development`), because Expo Go can't load the SSH module.
+Development needs a dev build (`expo run:android`), because Expo Go can't load the native modules. Building needs Rust with the `aarch64-linux-android` target and `cargo-ndk`.
 
 ### `apps/server/`
 
@@ -378,7 +386,7 @@ flowchart TB
 
 The server is optional for local playback. A desktop or mobile client can play music available on its own device without connecting to a server.
 
-On the desktop there's no mode to choose: with a server, the library is the server's songs plus this device's music-folder songs the server doesn't have yet, which sync uploads. Without a server, the library is the music folder.
+On the desktop and the phone there's no mode to choose: with a server, the library is the server's songs plus this device's music-folder songs the server doesn't have yet, which sync uploads. Without a server, the library is the music folder. The phone follows the desktop's rules below (its sync is `apps/mobile/src/server/sync.ts`; leaving is `apps/mobile/src/server/leave.ts`, which offers copy back or leave, but not wipe). The parts both apps share are in `@music/sync`: the local store, `copyCollectionsOnce` and `copyCollectionsBack`.
 
 With a server:
 
@@ -392,8 +400,8 @@ With a server:
 
 Playlists, likes and the deleted-songs list are also the server's, shared by every device:
 
-- The desktop swaps its `UserLibraryStore` for a server-backed one (`src/user-library/server-store.ts`), so the UI is unchanged.
-- That store keeps the last copy on the device for browsing offline. Changes need the server.
+- The desktop swaps its `UserLibraryStore` for a server-backed one (`ServerUserLibraryStore` in `@music/sync`), so the UI is unchanged.
+- That store keeps the last copy on the device for browsing offline. Changes made offline are queued and sent later.
 - Devices pick up each other's changes when their window regains focus.
 
 A device's own playlists and likes can be copied to the server. Playlists keep their ids, so copying twice doesn't duplicate them.

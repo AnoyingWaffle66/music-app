@@ -1,33 +1,34 @@
 import "./platform/storage";
 import { reportPlayback } from "@music/sync";
-import { syncCollections, loadCollections, forgetCollections } from "./library/collections-store";
-import { forgetDeletedSongs } from "./library/deleted-songs";
-import { forgetImports } from "./spotify/import-store";
-import { forgetLibrary, loadSavedLibrary, refreshLibrary, useLibrary } from "./library/library-store";
-import { syncDownloads } from "./offline/downloads";
+import { loadCollections } from "./library/collections-store";
+import { loadSavedLibrary, refreshLibrary, rescanFolder, useLibrary } from "./library/library-store";
+import { startOnline } from "./online/local-online";
 import { player } from "./playback/controller";
-import { removeAllSongs } from "./playback/song-cache";
-import { useDevices } from "./server/devices";
 import { events } from "./server/events";
-import { useHistory } from "./server/history";
-import { hasServer, onConnected, serverClient, signOut, startSession, useSession } from "./server/session";
+import { hasServer, onConnected, serverClient, startSession, useSession } from "./server/session";
+import { runSync } from "./server/sync";
+import { resumeImports } from "./spotify/import-store";
 
 /**
- * Starts everything that runs for the app's whole life: the connection,
- * live events, syncing on every reconnect, and sharing playback.
+ * Starts everything that runs for the app's whole life: the phone's own
+ * library, and with a server the connection, live events, syncing on every
+ * reconnect, and sharing playback.
  */
 export function startApp(): () => void {
     loadSavedLibrary();
     void loadCollections();
     restoreWhenLibraryLoads();
+    startOnline();
+    resumeImports();
+
+    // Without a server the folder is the library; with one, its songs the
+    // server lacks show before the connection is up.
+    if (hasServer()) void rescanFolder();
+    else void refreshLibrary();
 
     const stopConnected = onConnected(() => {
         events.restart();
-        void (async () => {
-            await refreshLibrary();
-            await syncCollections();
-            await syncDownloads();
-        })();
+        void runSync();
     });
 
     // The tunnel went away: stop the socket until it's back.
@@ -62,18 +63,4 @@ function restoreWhenLibraryLoads(): void {
         stop();
         player.restore(state.byId);
     });
-}
-
-/** Signs out and removes this server's data from the phone. */
-export async function leaveServer(): Promise<void> {
-    events.stop();
-    player.reset();
-    await signOut();
-    forgetLibrary();
-    forgetCollections();
-    forgetDeletedSongs();
-    forgetImports();
-    removeAllSongs();
-    useDevices.setState({ devices: [], error: null });
-    useHistory.setState({ plays: [], status: "idle", error: null });
 }

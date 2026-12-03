@@ -2,7 +2,7 @@ import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { create } from "zustand";
 import type { OnlineTrack } from "@music/shared-types";
 import { player } from "../playback/controller";
-import { serverClient } from "../server/session";
+import { onlinePreviewUrl } from "./local-online";
 import { notify } from "../ui/toast-store";
 
 /**
@@ -32,7 +32,7 @@ function failed(): void {
 async function previewUrl(track: OnlineTrack): Promise<string | null> {
     // Signed links expire: ask the server for a fresh one, falling back to the result's.
     try {
-        return (await (await serverClient()).onlinePreviewUrl(track.recordingId)) ?? track.previewUrl;
+        return (await onlinePreviewUrl(track.recordingId)) ?? track.previewUrl;
     } catch {
         return track.previewUrl;
     }

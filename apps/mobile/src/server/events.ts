@@ -13,6 +13,8 @@ import { player } from "../playback/controller";
 import { notify } from "../ui/toast-store";
 import { applyPlaybackEvent, applyPresenceEvent, loadDevices, runRemoteCommand } from "./devices";
 import { refreshHistory } from "./history";
+import { settings } from "../settings";
+import { forgetServerData } from "./leave";
 import { connectionLost, hasServer, serverClient, useSession } from "./session";
 
 /** Library events come in bursts (a scan, an album upload). */
@@ -89,11 +91,14 @@ async function handle(event: ServerEvent): Promise<void> {
         case "history":
             refreshHistory();
             return;
-        case "serverRemoved":
+        case "serverRemoved": {
+            // As on the desktop: the phone goes back to its own music folder.
+            const server = settings().server;
             events.stop();
-            notify("The server was removed from the desktop app. Sign out in Settings, then join again once it's set up.");
-            connectionLost("The server was removed.");
+            if (server) void forgetServerData(server.serverId);
+            notify("The server was removed from the desktop app. This phone now plays its own music folder.");
             return;
+        }
         case "unauthorized":
             // The server forgot this phone: reconnecting pairs it again.
             events.stop();

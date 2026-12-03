@@ -1,11 +1,13 @@
 import { Directory, File, Paths } from "expo-file-system";
 import type { Track } from "@music/shared-types";
+import { fileUri, folderPath } from "../library/folder";
 import { serverClient } from "../server/session";
 import { settings } from "../settings";
 
 /**
- * Songs kept on the phone. The player plays files only (it can't sign its
- * own requests to the server), so every song is fetched here first:
+ * Songs on the phone. The player plays files only (it can't sign its own
+ * requests to the server), so songs in the music folder play from there,
+ * and every other song is fetched here first:
  *
  * - `document/songs/`: kept for offline playlists, until no longer wanted;
  * - `cache/songs/`: played or prefetched, the oldest downloads removed above
@@ -37,8 +39,10 @@ function cachedFile(track: Track): File {
     return new File(cached, fileName(track));
 }
 
-/** The song's file on the phone, if it has one. */
+/** The song's file on the phone, if it has one: in the music folder, kept or cached. */
 export function localSong(track: Track): string | null {
+    const inFolder = folderPath(track.id);
+    if (inFolder) return fileUri(inFolder);
     const keptCopy = keptFile(track);
     if (keptCopy.exists) return keptCopy.uri;
     const cachedCopy = cachedFile(track);
@@ -46,7 +50,7 @@ export function localSong(track: Track): string | null {
 }
 
 export function isKept(track: Track): boolean {
-    return keptFile(track).exists;
+    return folderPath(track.id) !== null || keptFile(track).exists;
 }
 
 const inFlight = new Map<string, Promise<string>>();
@@ -93,6 +97,7 @@ export function ensureSong(track: Track, onProgress?: (fraction: number) => void
 
 /** Keeps the song on the phone (for an offline playlist). */
 export async function keepSong(track: Track, onProgress?: (fraction: number) => void): Promise<void> {
+    if (folderPath(track.id)) return; // In the music folder already.
     const target = keptFile(track);
     if (target.exists) return;
     ensureDir(kept);

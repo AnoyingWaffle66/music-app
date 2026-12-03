@@ -1,16 +1,27 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
+import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { joinServer, SETUP_ON_DESKTOP, useSession } from "../server/session";
+import { useSettings } from "../settings";
 import { Button } from "../ui/Button";
 import { notify } from "../ui/toast-store";
 import { colors } from "../ui/theme";
 
-/** Joining the user's server: the one the desktop app set up. */
+/**
+ * Joining the user's server: the one the desktop app set up. Opened from
+ * Settings; the phone works without one. Once joined, its own playlists,
+ * likes and music-folder songs go to the server (see server/sync.ts).
+ */
 export default function SetupScreen() {
     const setup = useSession(state => state.setup);
+    const joined = useSettings(state => state.server !== null);
+
+    useEffect(() => {
+        if (joined && router.canGoBack()) router.back();
+    }, [joined]);
     const [host, setHost] = useState("");
     const [port, setPort] = useState("22");
     const [user, setUser] = useState("");
@@ -20,7 +31,7 @@ export default function SetupScreen() {
     const join = () => void joinServer({ host, port: Number(port) || 22, user, password });
 
     return (
-        <SafeAreaView style={styles.screen} edges={["top", "left", "right"]}>
+        <SafeAreaView style={styles.screen} edges={["left", "right"]}>
             <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
                 <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
                     <Text style={styles.heading}>Join your music server</Text>
@@ -29,7 +40,7 @@ export default function SetupScreen() {
                         <MaterialIcons name="desktop-windows" size={22} color={colors.accent} />
                         <Text style={styles.noticeText}>
                             {SETUP_ON_DESKTOP} The phone signs in over SSH (for example through Tailscale), gets its own key, and pairs by
-                            itself.
+                            itself. Its playlists, likes and music-folder songs are copied to the server.
                         </Text>
                     </View>
 
@@ -111,7 +122,6 @@ const styles = StyleSheet.create({
         color: colors.text,
         fontSize: 26,
         fontWeight: "700",
-        marginTop: 12,
     },
     notice: {
         flexDirection: "row",

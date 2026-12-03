@@ -2,14 +2,16 @@ import { useCallback, useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
-import { leaveServer } from "../../app-start";
 import { useCollections } from "../../library/collections-store";
 import { loadDeletedSongs, useDeletedSongs } from "../../library/deleted-songs";
-import { refreshLibrary, useLibrary } from "../../library/library-store";
+import { ensureFolderPermission, pickMusicFolder, chooseDefaultMusicFolder, useFolder } from "../../library/folder";
+import { refreshLibrary, rescanFolder, useLibrary } from "../../library/library-store";
+import { leaveServer, resetLeaving, useLeaving, type LeaveChoice } from "../../server/leave";
+import { runSync, useSync } from "../../server/sync";
 import { uploadFromPhone, useUploads } from "../../online/upload";
 import { CACHE_LIMITS_MB, clearCache, storageUse, trimCache, type StorageUse } from "../../playback/song-cache";
-import { deviceName, serverClient, SETUP_ON_DESKTOP, useSession } from "../../server/session";
-import { updateSettings, useSettings } from "../../settings";
+import { deviceName, serverClient, useSession } from "../../server/session";
+import { settings, updateSettings, useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
 import { formatBytes, songCount } from "../../ui/format";
 import { promptText } from "../../ui/prompt-store";
@@ -36,10 +38,22 @@ export default function SettingsScreen() {
     const keepAwake = useSettings(state => state.playerKeepAwake);
     const ambientAfter = useSettings(state => state.ambientAfterSeconds);
     const online = status.kind === "online";
+    const musicFolder = useSettings(state => state.musicFolder);
+    const folderSongs = useFolder(state => state.paths.size);
+    const permission = useFolder(state => state.permission);
+    const sync = useSync();
+    const leaving = useLeaving();
 
+    /** Rescans the music folder; with a server, the server's library too. */
     const rescan = async () => {
+        if (!server) {
+            setScanning(true);
+            await refreshLibrary().finally(() => setScanning(false));
+            return;
+        }
         setScanning(true);
         try {
+            await rescanFolder();
             const client = await serverClient();
             await client.scanLibrary();
             // The scan runs on the server: wait for it, then show what changed.
@@ -63,6 +77,8 @@ export default function SettingsScreen() {
         useCallback(() => {
             setUse(storageUse());
             void loadDeletedSongs();
+            void ensureFolderPermission(false);
+            if (!settings().server) return;
             void serverClient()
                 .then(client => client.devices())
                 .then(devices => {
@@ -82,13 +98,58 @@ export default function SettingsScreen() {
                 ? `Offline: ${status.message}`
                 : "Not joined";
 
+    const chooseFolder = async () => {
+        if (await pickMusicFolder()) void rescanFolder();
+    };
+
+    const askLeave = () =>
+        Alert.alert(
+            "Leave the server?",
+            "This phone goes back to its own music folder, playlists and likes. The server keeps running for your other devices.",
+            [
+                { text: "Cancel", style: "cancel" },
+                { text: "Just leave", style: "destructive", onPress: () => void leave("leave") },
+                { text: "Copy back first", onPress: () => void leave("copyBack") },
+            ],
+        );
+
+    const leave = async (choice: LeaveChoice) => {
+        if (await leaveServer(choice)) notify("Left the server. This phone plays its own music again.");
+    };
+
     return (
         <ScrollView contentContainerStyle={styles.content}>
-            <Section title="Server">
-                <Line label="Name" value={server?.serverName ?? "—"} />
-                <Line label="Address" value={server ? `${server.user}@${server.host}` : "—"} />
-                <Line label="Status" value={statusText} />
-                <Line label="Library" value={songCount(tracks)} />
+            <Section title="Music folder">
+                <Line label="Folder" value={musicFolder ?? "Not chosen"} />
+                <Line label="Songs in it" value={musicFolder ? songCount(folderSongs) : "—"} />
+                {permission === "denied" && (
+                    <Text style={styles.note}>The app can’t see your music: allow “Music and audio” when asked, or in Android’s settings.</Text>
+                )}
+                <View style={styles.row}>
+                    <Button title={musicFolder ? "Change" : "Choose a folder"} kind="secondary" onPress={() => void chooseFolder()} />
+                    {!musicFolder && (
+                        <Button
+                            title="Use Music"
+                            kind="secondary"
+                            onPress={() =>
+                                void ensureFolderPermission(true).then(granted => {
+                                    if (!granted) return;
+                                    chooseDefaultMusicFolder();
+                                    void rescanFolder();
+                                })
+                            }
+                        />
+                    )}
+                </View>
+                <Text style={styles.note}>
+                    {server
+                        ? "Its songs that the server doesn't have are uploaded to it, keeping their folders, and play from here."
+                        : "The songs on this phone. Downloads go here too."}
+                </Text>
+            </Section>
+
+            <Section title="Library">
+                <Line label="Songs" value={songCount(tracks)} />
                 {pending > 0 && <Line label="Waiting to sync" value={pending === 1 ? "1 change" : `${pending} changes`} />}
                 <Pressable onPress={() => router.push("/deleted")} style={({ pressed }) => [styles.line, pressed && { opacity: 0.6 }]}>
                     <Text style={styles.label}>Deleted songs</Text>
@@ -97,11 +158,59 @@ export default function SettingsScreen() {
                         <MaterialIcons name="chevron-right" size={22} color={colors.muted} />
                     </View>
                 </Pressable>
-                <Button title="Rescan the library" kind="secondary" busy={scanning} disabled={!online} onPress={() => void rescan()} />
-                <Text style={styles.note}>
-                    The server is set up and managed from the desktop app: installing and upgrading it, where the music is kept, and
-                    removing it.
-                </Text>
+                <Button
+                    title="Rescan the library"
+                    kind="secondary"
+                    busy={scanning}
+                    disabled={server !== null && !online}
+                    onPress={() => void rescan()}
+                />
+            </Section>
+
+            <Section title="Server">
+                {server ? (
+                    <>
+                        <Line label="Name" value={server.serverName} />
+                        <Line label="Address" value={`${server.user}@${server.host}`} />
+                        <Line label="Status" value={statusText} />
+                        {sync.running && (
+                            <Line
+                                label="Syncing"
+                                value={sync.upload ? `Uploading ${sync.upload.done} of ${sync.upload.total}` : (sync.step ?? "…")}
+                            />
+                        )}
+                        {!sync.running && sync.error && <Text style={styles.note}>Sync failed: {sync.error}</Text>}
+                        {!sync.running && sync.syncedAt && (
+                            <Line label="Synced" value={new Date(sync.syncedAt).toLocaleTimeString()} />
+                        )}
+                        {online && !sync.running && <Button title="Sync now" kind="secondary" onPress={() => void runSync()} />}
+                        <Text style={styles.note}>
+                            The server is set up and managed from the desktop app: installing and upgrading it, where the music is kept,
+                            and removing it.
+                        </Text>
+                        {leaving.phase === "working" ? (
+                            <Line
+                                label={leaving.step}
+                                value={leaving.progress ? `${leaving.progress.done} of ${leaving.progress.total}` : ""}
+                            />
+                        ) : (
+                            <Button title="Leave this server" kind="danger" onPress={askLeave} />
+                        )}
+                        {leaving.phase === "error" && (
+                            <Pressable onPress={resetLeaving}>
+                                <Text style={styles.note}>{leaving.message}</Text>
+                            </Pressable>
+                        )}
+                    </>
+                ) : (
+                    <>
+                        <Text style={styles.note}>
+                            This phone plays its own music. Join the server you set up in the desktop app to share one library,
+                            playlists and likes between your devices; this phone’s songs, playlists and likes are copied to it.
+                        </Text>
+                        <Button title="Join a server" kind="secondary" onPress={() => router.push("/setup")} />
+                    </>
+                )}
             </Section>
 
             <Section title="Add music">
@@ -115,10 +224,10 @@ export default function SettingsScreen() {
                 </Pressable>
                 <Pressable
                     onPress={() => void uploadFromPhone()}
-                    disabled={!online || uploading !== null}
-                    style={({ pressed }) => [styles.line, (pressed || !online) && { opacity: 0.6 }]}
+                    disabled={(server !== null && !online) || uploading !== null}
+                    style={({ pressed }) => [styles.line, (pressed || (server !== null && !online)) && { opacity: 0.6 }]}
                 >
-                    <Text style={styles.label}>Upload songs from this phone</Text>
+                    <Text style={styles.label}>{server ? "Upload songs from this phone" : "Add songs from your files"}</Text>
                     {uploading ? (
                         <Text style={styles.value}>
                             {uploading.done + 1} of {uploading.total}
@@ -136,7 +245,7 @@ export default function SettingsScreen() {
                 )}
             </Section>
 
-            <Section title="This phone">
+            {server && <Section title="This phone">
                 <Line label="Name on the server" value={name} />
                 <Button
                     title="Rename"
@@ -152,7 +261,7 @@ export default function SettingsScreen() {
                         })
                     }
                 />
-            </Section>
+            </Section>}
 
             <Section title="Player">
                 <View style={styles.line}>
@@ -255,28 +364,6 @@ export default function SettingsScreen() {
                     }}
                 />
             </Section>
-
-            <Section title="Leave">
-                <Text style={styles.note}>Signing out unpairs this phone and removes its downloaded songs. {SETUP_ON_DESKTOP}</Text>
-                <Button
-                    title="Sign out of this server"
-                    kind="danger"
-                    onPress={() =>
-                        Alert.alert(
-                            "Sign out?",
-                            "This phone is unpaired and its downloaded songs are removed. Your music stays on the server.",
-                            [
-                                { text: "Cancel", style: "cancel" },
-                                {
-                                    text: "Sign out",
-                                    style: "destructive",
-                                    onPress: () => void leaveServer(),
-                                },
-                            ],
-                        )
-                    }
-                />
-            </Section>
         </ScrollView>
     );
 }
@@ -315,6 +402,7 @@ const styles = StyleSheet.create({
     sectionTitle: { color: colors.text, fontSize: 17, fontWeight: "700" },
     line: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 16 },
     choices: { flexDirection: "row", gap: 8 },
+    row: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
     link: { flexDirection: "row", alignItems: "center", gap: 4 },
     choice: {
         paddingVertical: 6,

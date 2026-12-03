@@ -35,6 +35,8 @@ export default function CollectionScreen() {
     const likedTracks = useCollections(state => state.likedTracks);
     const plays = useHistory(state => state.plays);
     const downloaded = useSettings(state => state.downloadedPlaylists.includes(id));
+    // Without a server every song is on the phone already.
+    const hasServer = useSettings(state => state.server !== null);
     const { kept, progress } = useOffline();
     const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
@@ -244,7 +246,7 @@ export default function CollectionScreen() {
                                 />
                                 <Button title="Play" disabled={rows.length === 0} onPress={() => playFrom(null)} style={{ flex: 1 }} />
                             </View>
-                            {!isHistory && (
+                            {!isHistory && hasServer && (
                                 <View style={styles.download}>
                                     <View style={{ flex: 1 }}>
                                         <Text style={styles.downloadTitle}>Download to this phone</Text>

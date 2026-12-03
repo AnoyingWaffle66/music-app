@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import type { OnlineTrack, Track } from "@music/shared-types";
-import { refreshLibrary, useLibrary } from "../../library/library-store";
+import { refreshLibrary, rescanFolder, useLibrary } from "../../library/library-store";
 import { useOffline } from "../../offline/downloads";
 import { findInLibrary } from "../../online/library-match";
 import { ONLINE_ROW_HEIGHT, OnlineRow } from "../../online/OnlineRow";
@@ -9,6 +9,8 @@ import { MIN_QUERY_LENGTH, useOnlineSearch } from "../../online/online-search";
 import { player } from "../../playback/controller";
 import { usePlayerSelector } from "../../playback/use-player";
 import { useSession } from "../../server/session";
+import { useSettings } from "../../settings";
+import { pickMusicFolder } from "../../library/folder";
 import { Button } from "../../ui/Button";
 import { songCount } from "../../ui/format";
 import { useSearchQuery } from "../../ui/search-query";
@@ -27,7 +29,10 @@ export default function SongsScreen() {
     const kept = useOffline(state => state.kept);
     const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
-    const online = useSession(state => state.status.kind === "online");
+    // Online search runs on the phone without a server; with one, through it.
+    const hasServer = useSettings(state => state.server !== null);
+    const musicFolder = useSettings(state => state.musicFolder);
+    const online = useSession(state => !hasServer || state.status.kind === "online");
     const { query, setQuery, scope, setScope } = useSearchQuery();
     const [refreshing, setRefreshing] = useState(false);
 
@@ -166,9 +171,30 @@ export default function SongsScreen() {
             }
             ListHeaderComponent={header}
             ListEmptyComponent={
-                <Text style={styles.empty}>
-                    {query ? "No songs match. Try Online to find it and download it." : "No songs on the server yet. Search Online to add some."}
-                </Text>
+                !query && !hasServer && !musicFolder ? (
+                    <View style={styles.welcome}>
+                        <Text style={styles.empty}>
+                            Choose the folder with your music (usually Music). You can also join the server you set up in the desktop app,
+                            in Settings.
+                        </Text>
+                        <Button
+                            title="Choose your music folder"
+                            onPress={() =>
+                                void pickMusicFolder().then(path => {
+                                    if (path) void rescanFolder();
+                                })
+                            }
+                        />
+                    </View>
+                ) : (
+                    <Text style={styles.empty}>
+                        {query
+                            ? "No songs match. Try Online to find it and download it."
+                            : hasServer
+                              ? "No songs on the server yet. Search Online to add some."
+                              : "No songs in your music folder yet. Search Online to add some."}
+                    </Text>
+                )
             }
             renderItem={renderItem}
         />
@@ -198,6 +224,7 @@ const styles = StyleSheet.create({
     actions: { flexDirection: "row", alignItems: "center", gap: 10 },
     count: { flex: 1, color: colors.muted, fontSize: 13 },
     error: { color: colors.danger, fontSize: 13 },
+    welcome: { alignItems: "center", gap: 20, paddingHorizontal: 16 },
     empty: {
         color: colors.muted,
         textAlign: "center",

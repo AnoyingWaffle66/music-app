@@ -1,16 +1,46 @@
 import { create } from "zustand";
 import type { LikedTrack, Playlist } from "@music/shared-types";
 import { ApiError } from "@music/api-client";
-import { ServerUserLibraryStore, likedAtForOrder, moveEntry, visibleToFullIndex } from "@music/sync";
+import {
+    LocalJsonUserLibraryStore,
+    ServerUserLibraryStore,
+    likedAtForOrder,
+    moveEntry,
+    visibleToFullIndex,
+    type UserLibraryFile,
+} from "@music/sync";
+import * as Core from "../../modules/music-core";
 import { settings } from "../settings";
 import { serverClient } from "../server/session";
 import { notify } from "../ui/toast-store";
 
 /**
- * The server's playlists and likes (shared by every device). Works offline:
- * changes are applied to a saved copy and queued (see @music/sync), then
- * sent when the server is back.
+ * Playlists and likes, as on the desktop:
+ *
+ * - without a server, the phone's own, in one JSON document
+ *   (`<app files>/users/local/library.json`, written by music-core);
+ * - with one, the server's (shared by every device). That works offline:
+ *   changes are applied to a saved copy and queued (see @music/sync), then
+ *   sent when the server is back.
  */
+
+/** The phone's own playlists and likes belong to this user, as on the desktop. */
+export const LOCAL_USER_ID = "local";
+
+/** The phone's own document, through music-core. */
+export const userLibraryFile: UserLibraryFile = {
+    read: () => Core.call<string | null>("readUserLibrary"),
+    write: async (_userId, contents) => {
+        await Core.call("writeUserLibrary", { contents });
+    },
+};
+
+/** This phone's own playlists and likes, whether or not it has a server. */
+export function localUserStore(): LocalJsonUserLibraryStore {
+    return new LocalJsonUserLibraryStore(LOCAL_USER_ID, userLibraryFile);
+}
+
+type LibraryStore = ServerUserLibraryStore | LocalJsonUserLibraryStore;
 
 interface CollectionsState {
     status: "idle" | "loading" | "ready" | "error";
@@ -33,13 +63,24 @@ export const useCollections = create<CollectionsState>(() => ({
 const set = useCollections.setState;
 const get = useCollections.getState;
 
-let store: ServerUserLibraryStore | null = null;
+let store: LibraryStore | null = null;
 
-function userStore(): ServerUserLibraryStore | null {
+function userStore(): LibraryStore {
     const server = settings().server;
-    if (!server) return (store = null);
-    if (store?.userId !== server.serverId) store = new ServerUserLibraryStore(server.serverId, serverClient);
+    if (!server) {
+        if (!(store instanceof LocalJsonUserLibraryStore)) store = localUserStore();
+        return store;
+    }
+    if (!(store instanceof ServerUserLibraryStore) || store.userId !== server.serverId) {
+        store = new ServerUserLibraryStore(server.serverId, serverClient);
+    }
     return store;
+}
+
+/** The server's store, when there is one. */
+export function serverStore(): ServerUserLibraryStore | null {
+    const library = userStore();
+    return library instanceof ServerUserLibraryStore ? library : null;
 }
 
 function setLikes(likes: LikedTrack[]): void {
@@ -51,7 +92,7 @@ function setLikes(likes: LikedTrack[]): void {
 }
 
 function updatePending(): void {
-    set({ pending: userStore()?.pending() ?? 0 });
+    set({ pending: serverStore()?.pending() ?? 0 });
 }
 
 function replacePlaylist(playlist: Playlist): void {
@@ -65,7 +106,7 @@ let writes = 0;
 
 export async function loadCollections(): Promise<void> {
     const library = userStore();
-    if (!library || writes > 0) return;
+    if (writes > 0) return;
     if (get().status === "idle") set({ status: "loading" });
 
     try {
@@ -82,8 +123,8 @@ export async function loadCollections(): Promise<void> {
 
 /** Sends offline changes, then reloads. Called whenever the connection comes up. */
 export async function syncCollections(): Promise<void> {
-    const library = userStore();
-    if (!library) return;
+    const library = serverStore();
+    if (!library) return loadCollections();
     try {
         await library.flush();
     } catch (error) {
@@ -92,9 +133,8 @@ export async function syncCollections(): Promise<void> {
     await loadCollections();
 }
 
-async function run<T>(description: string, operation: (library: ServerUserLibraryStore) => Promise<T>): Promise<T | null> {
+async function run<T>(description: string, operation: (library: LibraryStore) => Promise<T>): Promise<T | null> {
     const library = userStore();
-    if (!library) return null;
     writes++;
     try {
         return await operation(library);
@@ -137,6 +177,19 @@ export async function addToPlaylist(playlistId: string, trackIds: string[]): Pro
         replacePlaylist(playlist);
         notify(trackIds.length === 1 ? `Added to ${playlist.name}` : `Added ${trackIds.length} songs to ${playlist.name}`);
     }
+}
+
+/** Adds songs without a message (imports); returns the playlist. */
+export async function appendToPlaylist(playlistId: string, trackIds: string[]): Promise<Playlist | null> {
+    const playlist = await run("add to the playlist", library => library.addTracks(playlistId, trackIds));
+    if (playlist) replacePlaylist(playlist);
+    return playlist;
+}
+
+/** Likes songs with their own like times (imports); songs liked already stay as they are. */
+export async function likeTracks(likes: LikedTrack[]): Promise<void> {
+    const result = await run("like the songs", library => library.likeTracks(likes));
+    if (result) setLikes(result);
 }
 
 export async function removeFromPlaylist(playlistId: string, entryId: string): Promise<void> {
@@ -216,7 +269,6 @@ export async function saveLikedEdits(shown: string[], order: string[]): Promise<
     setLikes(remaining.map(like => ({ ...like, likedAt: changed.get(like.trackId) ?? like.likedAt })));
 
     const library = userStore();
-    if (!library) return;
     writes++;
     try {
         for (const trackId of removed) await library.setLiked(trackId, false);
@@ -233,6 +285,17 @@ export async function saveLikedEdits(shown: string[], order: string[]): Promise<
         updatePending();
         if (writes === 0) void loadCollections();
     }
+}
+
+/** Points playlists and likes at a song's new id (its audio was replaced). */
+export async function replaceTrackId(oldId: string, newId: string): Promise<void> {
+    await run("update playlists", library => library.replaceTrackId(oldId, newId));
+}
+
+/** Drops the current store (the server was joined or left) and loads the next. */
+export function switchCollections(): void {
+    forgetCollections();
+    void loadCollections();
 }
 
 export function forgetCollections(): void {

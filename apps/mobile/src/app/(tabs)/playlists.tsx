@@ -11,9 +11,15 @@ import { colors } from "../../ui/theme";
 
 /** Quick ways in, as one row of icons above the playlists. */
 const SHORTCUTS = [
-    { icon: "history", label: "Recently played", open: () => router.push({ pathname: "/playlist/[id]", params: { id: "history" } }) },
-    { icon: "album", label: "Albums", open: () => router.push("/albums") },
-    { icon: "person", label: "Artists", open: () => router.push("/artists") },
+    {
+        icon: "history",
+        label: "Recently played",
+        // Listening history is the server's, as on the desktop.
+        server: true,
+        open: () => router.push({ pathname: "/playlist/[id]", params: { id: "history" } }),
+    },
+    { icon: "album", label: "Albums", server: false, open: () => router.push("/albums") },
+    { icon: "person", label: "Artists", server: false, open: () => router.push("/artists") },
 ] as const;
 
 interface Row {
@@ -27,6 +33,7 @@ interface Row {
 export default function PlaylistsScreen() {
     const { playlists, likedTracks, pending } = useCollections();
     const downloaded = useSettings(state => state.downloadedPlaylists);
+    const hasServer = useSettings(state => state.server !== null);
 
     const rows: Row[] = [
         {
@@ -65,7 +72,7 @@ export default function PlaylistsScreen() {
                         <Text style={styles.newText}>New playlist</Text>
                     </Pressable>
                     <View style={styles.shortcuts}>
-                        {SHORTCUTS.map(shortcut => (
+                        {SHORTCUTS.filter(shortcut => hasServer || !shortcut.server).map(shortcut => (
                             <Pressable
                                 key={shortcut.icon}
                                 onPress={shortcut.open}

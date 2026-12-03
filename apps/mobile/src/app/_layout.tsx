@@ -6,7 +6,6 @@ import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { startApp } from "../app-start";
-import { useSettings } from "../settings";
 import { Prompt } from "../ui/Prompt";
 import { Toast } from "../ui/Toast";
 import { TrackSheet } from "../ui/TrackSheet";
@@ -25,8 +24,6 @@ const theme = {
 };
 
 export default function RootLayout() {
-    const joined = useSettings(state => state.server !== null);
-
     useEffect(() => startApp(), []);
 
     return (
@@ -34,7 +31,7 @@ export default function RootLayout() {
             <SafeAreaProvider>
                 <ThemeProvider value={theme}>
                     <StatusBar style="light" />
-                    <Screens joined={joined} />
+                    <Screens />
                 </ThemeProvider>
             </SafeAreaProvider>
         </GestureHandlerRootView>
@@ -42,7 +39,7 @@ export default function RootLayout() {
 }
 
 /** Every screen, ending above Android's navigation buttons. */
-function Screens({ joined }: { joined: boolean }) {
+function Screens() {
     const insets = useSafeAreaInsets();
 
     return (
@@ -54,27 +51,23 @@ function Screens({ joined }: { joined: boolean }) {
                     contentStyle: { backgroundColor: colors.background },
                 }}
             >
-                <Stack.Protected guard={joined}>
-                    <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                    <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
-                    <Stack.Screen name="downloads" options={{ title: "Downloads" }} />
-                    <Stack.Screen name="albums" options={{ title: "Albums" }} />
-                    <Stack.Screen name="artists" options={{ title: "Artists" }} />
-                    <Stack.Screen name="album/[key]" options={{ title: "" }} />
-                    <Stack.Screen name="artist/[key]" options={{ title: "" }} />
-                    <Stack.Screen name="deleted" options={{ title: "Deleted songs" }} />
-                    <Stack.Screen name="spotify" options={{ title: "Import from Spotify" }} />
-                    <Stack.Screen name="player" options={{
-                            presentation: "transparentModal",
-                            animation: "none",
-                            headerShown: false,
-                            // Clear, so the screen behind shows as the player slides away.
-                            contentStyle: { backgroundColor: "transparent" },
-                        }} />
-                </Stack.Protected>
-                <Stack.Protected guard={!joined}>
-                    <Stack.Screen name="setup" options={{ headerShown: false }} />
-                </Stack.Protected>
+                <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+                <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
+                <Stack.Screen name="downloads" options={{ title: "Downloads" }} />
+                <Stack.Screen name="albums" options={{ title: "Albums" }} />
+                <Stack.Screen name="artists" options={{ title: "Artists" }} />
+                <Stack.Screen name="album/[key]" options={{ title: "" }} />
+                <Stack.Screen name="artist/[key]" options={{ title: "" }} />
+                <Stack.Screen name="deleted" options={{ title: "Deleted songs" }} />
+                <Stack.Screen name="spotify" options={{ title: "Import from Spotify" }} />
+                <Stack.Screen name="player" options={{
+                        presentation: "transparentModal",
+                        animation: "none",
+                        headerShown: false,
+                        // Clear, so the screen behind shows as the player slides away.
+                        contentStyle: { backgroundColor: "transparent" },
+                    }} />
+                <Stack.Screen name="setup" options={{ title: "Join a server" }} />
             </Stack>
             <TrackSheet />
             <Prompt />

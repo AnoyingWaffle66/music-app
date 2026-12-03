@@ -4,16 +4,24 @@ import { ApiError } from "@music/api-client";
 import type { Track } from "@music/shared-types";
 import { settings } from "../settings";
 import { describeServerError, serverClient } from "../server/session";
+import { dropReturnedSongs } from "./deleted-songs";
+import { scanFolder } from "./folder";
 
 /**
- * The server's songs: fresh when connected, else the copy saved last time,
- * so the library can be browsed (and downloaded songs played) offline.
+ * The songs, as on the desktop:
+ *
+ * - without a server, the phone's music folder (see folder.ts);
+ * - with one, the server's songs (fresh when connected, else the copy saved
+ *   last time, so the library can be browsed and kept songs played offline)
+ *   plus the folder's songs the server doesn't have yet.
  */
 
 interface LibraryState {
     tracks: Track[];
     byId: Map<string, Track>;
     status: "idle" | "loading" | "ready" | "error";
+    /** "folder": the phone's own; "server": the server's (and the folder's). */
+    source: "folder" | "server";
     /** Showing the saved copy: the server can't be reached. */
     offline: boolean;
     error: string | null;
@@ -23,22 +31,49 @@ export const useLibrary = create<LibraryState>(() => ({
     tracks: [],
     byId: new Map(),
     status: "idle",
+    source: settings().server ? "server" : "folder",
     offline: false,
     error: null,
 }));
+
+/** The folder's songs from the last scan, kept to merge with the server's. */
+let folderTracks: Track[] = [];
+/** The server's songs last shown, kept to merge with a rescan. */
+let serverTracks: Track[] = [];
+
+/** The server's songs, then the folder's that the server lacks. */
+function merged(server: Track[], folder: Track[]): Track[] {
+    const onServer = new Set(server.map(track => track.id));
+    return [...server, ...folder.filter(track => !onServer.has(track.id))];
+}
 
 function savedCopy(serverId: string): File {
     return new File(Paths.document, `library-${serverId.replace(/[^A-Za-z0-9-]/g, "_")}.json`);
 }
 
 function show(tracks: Track[], offline: boolean): void {
+    const server = settings().server !== null;
+    if (server) serverTracks = tracks;
+    const all = server ? merged(tracks, folderTracks) : tracks;
     useLibrary.setState({
-        tracks,
-        byId: new Map(tracks.map(track => [track.id, track])),
+        tracks: all,
+        byId: new Map(all.map(track => [track.id, track])),
         status: "ready",
+        source: server ? "server" : "folder",
         offline,
         error: null,
     });
+}
+
+/** Scans the music folder; failures are logged (the server's songs still show). */
+async function scanQuietly(): Promise<Track[]> {
+    try {
+        folderTracks = await scanFolder();
+        dropReturnedSongs(new Set(folderTracks.map(track => track.id)));
+    } catch (error) {
+        console.warn(`Couldn't scan the music folder: ${error}`);
+    }
+    return folderTracks;
 }
 
 /** Shows the saved copy straight away (before the connection is up). */
@@ -56,12 +91,34 @@ export function loadSavedLibrary(): void {
 
 let loading: Promise<void> | null = null;
 
+/** Scans the music folder: the whole library without a server. */
+function refreshFolder(): Promise<void> {
+    return (async () => {
+        if (useLibrary.getState().status === "idle") useLibrary.setState({ status: "loading" });
+        try {
+            const tracks = await scanFolder();
+            dropReturnedSongs(new Set(tracks.map(track => track.id)));
+            show(tracks, false);
+        } catch (error) {
+            useLibrary.setState({ status: "error", error: String(error instanceof Error ? error.message : error) });
+        }
+    })();
+}
+
+/** Rescans the music folder only (after a download into it, say). */
+export async function rescanFolder(): Promise<void> {
+    if (!settings().server) return refreshLibrary();
+    await scanQuietly();
+    const state = useLibrary.getState();
+    if (state.status === "ready") show(serverTracks, state.offline);
+}
+
 export function refreshLibrary(): Promise<void> {
     const server = settings().server;
-    if (!server) return Promise.resolve();
 
-    loading ??= (async () => {
+    loading ??= (!server ? refreshFolder() : (async () => {
         if (useLibrary.getState().status === "idle") useLibrary.setState({ status: "loading" });
+        await scanQuietly();
 
         try {
             const { tracks } = await (await serverClient()).library();
@@ -86,18 +143,21 @@ export function refreshLibrary(): Promise<void> {
                 });
             }
         }
-    })().finally(() => {
+    })()).finally(() => {
         loading = null;
     });
 
     return loading;
 }
 
+/** Forgets the server's songs (it was left): the folder's own are next. */
 export function forgetLibrary(): void {
+    serverTracks = [];
     useLibrary.setState({
         tracks: [],
         byId: new Map(),
         status: "idle",
+        source: settings().server ? "server" : "folder",
         offline: false,
         error: null,
     });

@@ -4,13 +4,15 @@ import { MaterialIcons } from "@expo/vector-icons";
 import { router, useFocusEffect } from "expo-router";
 import type { ServerDeletedSong } from "@music/api-client";
 import { SERVER_TRASH_DAYS, forgetSong, loadDeletedSongs, restoreSong, useDeletedSongs } from "../library/deleted-songs";
+import { useSettings } from "../settings";
 import { searchFor } from "../ui/search-query";
 import { colors } from "../ui/theme";
 
-/** Songs deleted from the server: put back from its trash, find online again, or forget. */
+/** Deleted songs: put back from the server's trash (or Android's), find online again, or forget. */
 export default function DeletedSongsScreen() {
     const songs = useDeletedSongs(state => state.songs);
     const loaded = useDeletedSongs(state => state.loaded);
+    const hasServer = useSettings(state => state.server !== null);
 
     useFocusEffect(
         useCallback(() => {
@@ -26,8 +28,8 @@ export default function DeletedSongsScreen() {
             keyExtractor={song => song.id}
             ListHeaderComponent={
                 <Text style={styles.note}>
-                    Deleted songs stay in the server’s trash for {SERVER_TRASH_DAYS} days. Restoring one puts it back in its
-                    playlists and Liked Songs.
+                    Deleted songs stay in {hasServer ? "the server’s" : "Android’s"} trash for {SERVER_TRASH_DAYS} days.
+                    Restoring one puts it back in its playlists and Liked Songs.
                 </Text>
             }
             ListEmptyComponent={<Text style={styles.empty}>No deleted songs.</Text>}
@@ -38,6 +40,7 @@ export default function DeletedSongsScreen() {
 
 function DeletedRow({ song }: { song: ServerDeletedSong }) {
     const busy = useDeletedSongs(state => state.busy.has(song.id));
+    const hasServer = useSettings(state => state.server !== null);
     const when = new Date(song.deletedAt).toLocaleDateString();
 
     const findOnline = () => {
@@ -46,10 +49,16 @@ function DeletedRow({ song }: { song: ServerDeletedSong }) {
     };
 
     const forget = () =>
-        Alert.alert(`Forget “${song.title}”?`, "It's taken off this list and out of the server's trash. This can't be undone.", [
-            { text: "Cancel", style: "cancel" },
-            { text: "Forget", style: "destructive", onPress: () => void forgetSong(song) },
-        ]);
+        Alert.alert(
+            `Forget “${song.title}”?`,
+            hasServer
+                ? "It's taken off this list and out of the server's trash. This can't be undone."
+                : "It's taken off this list. Android empties its trash itself.",
+            [
+                { text: "Cancel", style: "cancel" },
+                { text: "Forget", style: "destructive", onPress: () => void forgetSong(song) },
+            ],
+        );
 
     return (
         <View style={styles.row}>

@@ -1,14 +1,23 @@
 import { create } from "zustand";
 import type { DownloadUpdate, OnlineError, OnlineTrack, Track, VideoCandidate } from "@music/shared-types";
-import { serverClient } from "../server/session";
 import { notify } from "../ui/toast-store";
+import {
+    cancelOnlineDownload,
+    cancelSongRedownload,
+    onLocalDownload,
+    onLocalRedownload,
+    redownloadSong,
+    startOnlineDownload,
+} from "./local-online";
 import { describeOnlineError } from "./online-search";
 
 /**
- * Songs being downloaded into the server's library (yt-dlp on the server).
- * The server reports progress as `download` events, for downloads started
- * here or anywhere else (the desktop, a Spotify import); finished and
- * cancelled ones leave the list.
+ * Songs being downloaded: into the server's library while it's connected
+ * (yt-dlp on the server), else into the phone's music folder (yt-dlp on
+ * the phone). The server reports progress as `download` events, for
+ * downloads started here or anywhere else (the desktop, a Spotify import);
+ * the phone's own in the same shape. Finished and cancelled ones leave the
+ * list.
  */
 
 export type JobState = "queued" | "preparing" | "matching" | "downloading" | "tagging" | "needsChoice" | "failed";
@@ -74,7 +83,7 @@ export async function startDownload(track: OnlineTrack, sourceUrl: string | null
     // "Queued" at once; the server's events take over from here.
     setJob(track.recordingId, { ...idle, track, jobId: null, state: "queued" });
     try {
-        const jobId = await (await serverClient()).startDownload(track, sourceUrl);
+        const jobId = await startOnlineDownload(track, sourceUrl);
         const job = useDownloads.getState().jobs[track.recordingId];
         // It may already have finished.
         if (job && job.jobId === null) setJob(track.recordingId, { ...job, jobId });
@@ -91,8 +100,7 @@ export function cancelDownload(recordingId: string): void {
         return;
     }
     const jobId = job.jobId;
-    void serverClient()
-        .then(client => client.cancelDownload(jobId))
+    void cancelOnlineDownload(jobId)
         .then(found => {
             // The server had already forgotten it.
             if (!found) setJob(recordingId, null);
@@ -114,7 +122,16 @@ function describe(error: OnlineError | undefined): string {
     return error.message;
 }
 
-/** A `download` event from the server. */
+type DoneListener = (recordingId: string, track: Track) => void;
+const doneListeners = new Set<DoneListener>();
+
+/** Told each finished download and its song (Spotify imports place them). */
+export function onDownloadDone(listener: DoneListener): () => void {
+    doneListeners.add(listener);
+    return () => doneListeners.delete(listener);
+}
+
+/** A `download` event from the server, or the phone's own. */
 export function applyDownloadUpdate(update: DownloadUpdate & { onlineTrack?: OnlineTrack }): void {
     const { recordingId, jobId } = update;
     let existing = useDownloads.getState().jobs[recordingId];
@@ -122,6 +139,7 @@ export function applyDownloadUpdate(update: DownloadUpdate & { onlineTrack?: Onl
     if (update.state === "done") {
         if (existing) notify(`Downloaded “${existing.track.title}”`);
         setJob(recordingId, null);
+        doneListeners.forEach(listener => listener(recordingId, update.track));
         return;
     }
     if (update.state === "cancelled") {
@@ -159,8 +177,10 @@ export async function redownload(track: Track, url: string): Promise<void> {
     if (useDownloads.getState().redownloads[track.id]) return;
     setRedownload(track.id, { trackId: track.id, title: track.title, phase: "preparing", progress: null });
     try {
-        await (await serverClient()).redownload(track.id, url);
+        const done = redownloadSong(track, url);
         notify(`Re-downloading “${track.title}”`);
+        // On the phone it's finished here; the server sends `redownloadDone`.
+        if ((await done) === "phone") applyRedownloadDone(track.id);
     } catch (error) {
         setRedownload(track.id, null);
         notify(`Couldn't re-download: ${describeOnlineError(error)}`);
@@ -168,8 +188,7 @@ export async function redownload(track: Track, url: string): Promise<void> {
 }
 
 export function cancelRedownload(trackId: string): void {
-    void serverClient()
-        .then(client => client.cancelRedownload(trackId))
+    void cancelSongRedownload(trackId)
         .catch(() => undefined)
         .finally(() => setRedownload(trackId, null));
 }
@@ -218,6 +237,10 @@ export function applyRedownloadDone(oldId: string): void {
     if (job) notify(`Re-downloaded “${job.title}”`);
     setRedownload(oldId, null);
 }
+
+// The phone's own downloads report like the server's.
+onLocalDownload(update => applyDownloadUpdate(update));
+onLocalRedownload(update => applyRedownloadUpdate(update));
 
 /** How many downloads are running or waiting for a choice, for the badge. */
 export function useActiveDownloadCount(): number {

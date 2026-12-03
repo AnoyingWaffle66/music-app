@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { Directory, File, Paths } from "expo-file-system";
+import * as Core from "../../modules/music-core";
+import { folderPath } from "../library/folder";
 import { serverClient } from "../server/session";
 
 /**
- * Song covers, fetched from the server (which needs this phone's token, so
- * images can't load straight from it) and kept in the cache folder.
+ * Song covers, kept in the cache folder: read from the file by music-core
+ * for songs in the music folder, else fetched from the server (which needs
+ * this phone's token, so images can't load straight from it).
  */
 
 // "covers" could hold covers cut off mid-download (they were written in
@@ -68,7 +71,24 @@ export function cachedCover(trackId: string): string | null {
     return file.exists && file.size > 0 ? file.uri : null;
 }
 
+/** The cover embedded in (or beside) a song in the music folder. */
+async function fromFolder(trackId: string, path: string): Promise<string | null> {
+    const extracted = await Core.call<string | null>("artwork", { path });
+    if (!extracted) {
+        missing.add(trackId);
+        return null;
+    }
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    const file = coverFile(trackId);
+    if (file.exists) file.delete();
+    new File(`file://${extracted}`).copy(file);
+    return file.uri;
+}
+
 async function download(trackId: string): Promise<string | null> {
+    const path = folderPath(trackId);
+    if (path) return fromFolder(trackId, path);
+
     const client = await serverClient();
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
     const file = coverFile(trackId);

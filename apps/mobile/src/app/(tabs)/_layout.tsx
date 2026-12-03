@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { useActiveDownloadCount } from "../../online/download-store";
 import { ConnectionBanner } from "../../ui/ConnectionBanner";
+import { useSettings } from "../../settings";
 import { MiniPlayer } from "../../ui/MiniPlayer";
 import { colors } from "../../ui/theme";
 
@@ -42,6 +43,9 @@ function DownloadsButton() {
 }
 
 export default function TabsLayout() {
+    // Devices are the server's: other devices playing, and remote control.
+    const hasServer = useSettings(state => state.server !== null);
+
     return (
         <Tabs
             safeAreaInsets={{ bottom: 0 }}
@@ -89,6 +93,7 @@ export default function TabsLayout() {
             <Tabs.Screen
                 name="devices"
                 options={{
+                    href: hasServer ? undefined : null,
                     title: "Devices",
                     tabBarIcon: props => <TabIcon name="devices" {...props} />,
                 }}

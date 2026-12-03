@@ -1,24 +1,46 @@
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
 import type { SpotifyLibrary, SpotifyStatus } from "@music/shared-types";
-import { describeServerError, serverClient } from "../server/session";
+import { updateSettings, useSettings } from "../settings";
+import {
+    describeSpotifyError,
+    SPOTIFY_DASHBOARD_URL,
+    SPOTIFY_REDIRECT_URI,
+    spotifyCancelConnect,
+    spotifyConnect,
+    spotifyDisconnect,
+    spotifyLibrary,
+    spotifyOnServer,
+    spotifyStatus,
+} from "../spotify/spotify-api";
 import { Button } from "../ui/Button";
 import { colors } from "../ui/theme";
 import { notify } from "../ui/toast-store";
-import { cancelAll, clearFinished, loadImports, retryItem, skipItem, useImports, type ImportItem } from "../spotify/import-store";
+import {
+    cancelAll,
+    clearFinished,
+    importFromSpotify,
+    loadImports,
+    retryItem,
+    skipItem,
+    useImports,
+    type ImportItem,
+} from "../spotify/import-store";
 
 type Loaded =
     | { phase: "loading" }
     | { phase: "error"; message: string }
-    | { phase: "disconnected" }
+    | { phase: "disconnected"; clientId: string | null }
     | { phase: "ready"; status: SpotifyStatus; library: SpotifyLibrary };
 
 /**
- * Import from Spotify through the server's Spotify connection (made in the
- * desktop app): choose Liked Songs and playlists; the server finds and
- * downloads what's missing.
+ * Import from Spotify, as on the desktop: choose Liked Songs and playlists;
+ * what's missing is found online and downloaded. Without a server the phone
+ * holds the Spotify login and downloads into its music folder; with one,
+ * the server holds it (the phone can log in for it) and downloads.
  */
 export default function SpotifyScreen() {
     const [loaded, setLoaded] = useState<Loaded>({ phase: "loading" });
@@ -28,15 +50,14 @@ export default function SpotifyScreen() {
 
     const load = useCallback(async () => {
         try {
-            const client = await serverClient();
-            const status = await client.spotifyStatus();
+            const status = await spotifyStatus();
             if (!status.connected) {
-                setLoaded({ phase: "disconnected" });
+                setLoaded({ phase: "disconnected", clientId: status.clientId });
                 return;
             }
-            setLoaded({ phase: "ready", status, library: await client.spotifyLibrary() });
+            setLoaded({ phase: "ready", status, library: await spotifyLibrary() });
         } catch (error) {
-            setLoaded({ phase: "error", message: describeServerError(error) });
+            setLoaded({ phase: "error", message: describeSpotifyError(error) });
         }
     }, []);
 
@@ -52,28 +73,24 @@ export default function SpotifyScreen() {
         setStarting(true);
         try {
             const playlists = loaded.library.playlists.filter(playlist => chosen.has(playlist.id));
-            const result = await (await serverClient()).startImport({ liked, playlists });
+            const result = await importFromSpotify({ liked, playlists });
             notify(`${result.inLibrary} already in your library; ${result.queued} to download.`);
             setLiked(false);
             setChosen(new Set());
-            void loadImports();
         } catch (error) {
-            notify(`Couldn't start the import: ${describeServerError(error)}`);
+            notify(`Couldn't start the import: ${describeSpotifyError(error)}`);
         } finally {
             setStarting(false);
         }
     };
 
     if (loaded.phase === "loading") return <ActivityIndicator style={{ marginTop: 48 }} color={colors.muted} />;
-    if (loaded.phase === "error" || loaded.phase === "disconnected") {
+    if (loaded.phase === "disconnected") return <Connect knownClientId={loaded.clientId} onConnected={() => void load()} />;
+    if (loaded.phase === "error") {
         return (
             <View style={styles.center}>
                 <MaterialIcons name="link-off" size={44} color={colors.faint} />
-                <Text style={styles.note}>
-                    {loaded.phase === "error"
-                        ? loaded.message
-                        : "Spotify isn't connected to your server yet. Connect it in the desktop app (Settings → Import from Spotify); this phone then uses the same connection."}
-                </Text>
+                <Text style={styles.note}>{loaded.message}</Text>
                 <Button title="Try again" kind="secondary" onPress={() => void load()} />
             </View>
         );
@@ -92,7 +109,8 @@ export default function SpotifyScreen() {
         <ScrollView contentContainerStyle={styles.content}>
             <Text style={styles.note}>
                 Signed in to Spotify as {status.user?.displayName ?? status.user?.id ?? "you"}. Songs already in your library are added
-                straight away; the rest are found online and downloaded by the server.
+                straight away; the rest are found online and downloaded{" "}
+                {spotifyOnServer() ? "by the server" : "into this phone's music folder"}.
             </Text>
 
             <ImportProgress />
@@ -120,6 +138,85 @@ export default function SpotifyScreen() {
                 onPress={() => void start()}
                 style={{ marginTop: 8 }}
             />
+            <Button
+                title="Disconnect Spotify"
+                kind="secondary"
+                onPress={() => void spotifyDisconnect().catch(() => undefined).then(() => load())}
+                style={{ marginTop: 8 }}
+            />
+        </ScrollView>
+    );
+}
+
+/**
+ * Logging in to Spotify with the user's own Spotify app (Spotify only lets
+ * apps like this one in for their owner's allowlist), as on the desktop:
+ * its Client ID, and this redirect URI registered in it.
+ */
+function Connect({ knownClientId, onConnected }: { knownClientId: string | null; onConnected: () => void }) {
+    const saved = useSettings(state => state.spotifyClientId);
+    const [clientId, setClientId] = useState(saved ?? knownClientId ?? "");
+    const [connecting, setConnecting] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+
+    const connect = async () => {
+        const id = clientId.trim();
+        if (!id) return;
+        updateSettings({ spotifyClientId: id });
+        setConnecting(true);
+        setError(null);
+        try {
+            await spotifyConnect(id);
+            onConnected();
+        } catch (failure) {
+            const cancelled = typeof failure === "object" && failure !== null && "kind" in failure && failure.kind === "cancelled";
+            if (!cancelled) setError(describeSpotifyError(failure));
+        } finally {
+            setConnecting(false);
+        }
+    };
+
+    return (
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+            <Text style={styles.note}>
+                Spotify only lets apps like this one in through an app of your own. Make one at {SPOTIFY_DASHBOARD_URL} (its owner needs
+                Premium), add this redirect URI to it, and paste its Client ID here. The desktop app can use the same one.
+            </Text>
+            <Pressable
+                onPress={() => {
+                    void Clipboard.setStringAsync(SPOTIFY_REDIRECT_URI);
+                    notify("Copied");
+                }}
+                style={styles.copyRow}
+            >
+                <Text selectable style={styles.code}>
+                    {SPOTIFY_REDIRECT_URI}
+                </Text>
+                <MaterialIcons name="content-copy" size={18} color={colors.muted} />
+            </Pressable>
+            <Button title="Open the Spotify dashboard" kind="secondary" onPress={() => void Linking.openURL(SPOTIFY_DASHBOARD_URL)} />
+            <Text style={styles.section}>Client ID</Text>
+            <TextInput
+                value={clientId}
+                onChangeText={setClientId}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="From your Spotify app's settings"
+                placeholderTextColor={colors.faint}
+                style={styles.input}
+            />
+            <Button
+                title={connecting ? "Waiting for Spotify…" : "Connect Spotify"}
+                busy={connecting}
+                disabled={!clientId.trim()}
+                onPress={() => void connect()}
+                style={{ marginTop: 8 }}
+            />
+            {connecting && <Button title="Cancel" kind="secondary" onPress={() => void spotifyCancelConnect()} />}
+            {error && <Text style={styles.error}>{error}</Text>}
+            {spotifyOnServer() && (
+                <Text style={styles.note}>The login is handed to your server, which then runs imports for every device.</Text>
+            )}
         </ScrollView>
     );
 }
@@ -221,4 +318,15 @@ const styles = StyleSheet.create({
     unmatched: { flexDirection: "row", alignItems: "center", gap: 8 },
     icon: { padding: 4 },
     row: { flexDirection: "row", gap: 10 },
+    copyRow: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.surface, borderRadius: 8, padding: 10 },
+    code: { flex: 1, color: colors.text, fontFamily: Platform.OS === "android" ? "monospace" : "Menlo", fontSize: 12 },
+    input: {
+        color: colors.text,
+        fontSize: 15,
+        backgroundColor: colors.surface,
+        borderRadius: 10,
+        paddingHorizontal: 14,
+        paddingVertical: 12,
+    },
+    error: { color: colors.danger, fontSize: 14, lineHeight: 20 },
 });
