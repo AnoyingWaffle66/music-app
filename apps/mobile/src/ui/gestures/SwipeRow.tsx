@@ -22,9 +22,9 @@ const SPRING = { damping: 22, stiffness: 260, mass: 0.6 };
 interface Props {
     children: ReactNode;
     height: number;
-    /** Swipe left: add to the queue. */
+    /** Swipe right: add to the queue. */
     onQueue: () => void;
-    /** Swipe right: remove (only where something can be removed). */
+    /** Swipe left: remove (only where something can be removed). */
     onRemove?: () => void;
 }
 
@@ -33,8 +33,8 @@ function tick() {
 }
 
 /**
- * A row that follows the finger sideways. Left past the threshold adds the
- * song to the queue and springs back; right (when `onRemove` is given)
+ * A row that follows the finger sideways. Right past the threshold adds the
+ * song to the queue and springs back; left (when `onRemove` is given)
  * slides the row away, folds it up and removes it. Vertical moves are left
  * to the list's scrolling.
  */
@@ -42,7 +42,7 @@ export function SwipeRow({ children, height, onQueue, onRemove }: Props) {
     const { width } = useWindowDimensions();
     const x = useSharedValue(0);
     const rowHeight = useSharedValue(height);
-    /** -1: letting go queues; 1: letting go removes; 0: nothing. */
+    /** 1: letting go queues; -1: letting go removes; 0: nothing. */
     const armed = useSharedValue(0);
     const canRemove = onRemove !== undefined;
 
@@ -61,23 +61,23 @@ export function SwipeRow({ children, height, onQueue, onRemove }: Props) {
         .failOffsetY([-12, 12])
         .onUpdate(event => {
             let travel = event.translationX;
-            // Nothing to the right here: give a little, then stop.
-            if (travel > 0 && !canRemove) travel = Math.min(travel * 0.15, 14);
+            // Nothing to the left here: give a little, then stop.
+            if (travel < 0 && !canRemove) travel = Math.max(travel * 0.15, -14);
             x.set(travel);
 
-            const now = travel <= -THRESHOLD ? -1 : canRemove && travel >= THRESHOLD ? 1 : 0;
+            const now = travel >= THRESHOLD ? 1 : canRemove && travel <= -THRESHOLD ? -1 : 0;
             if (now !== armed.value) {
                 armed.set(now);
                 if (now !== 0) scheduleOnRN(tick);
             }
         })
         .onEnd(() => {
-            if (armed.value === -1) {
+            if (armed.value === 1) {
                 scheduleOnRN(queue);
                 x.set(withSpring(0, SPRING));
-            } else if (armed.value === 1) {
+            } else if (armed.value === -1) {
                 x.set(
-                    withTiming(width, { duration: 180 }, finished => {
+                    withTiming(-width, { duration: 180 }, finished => {
                         if (!finished) return;
                         rowHeight.set(
                             withTiming(0, { duration: 160 }, done => {
@@ -91,7 +91,7 @@ export function SwipeRow({ children, height, onQueue, onRemove }: Props) {
             }
         })
         .onFinalize(() => {
-            if (armed.value !== 1 && x.value !== 0 && Math.abs(x.value) < width) x.set(withSpring(0, SPRING));
+            if (armed.value !== -1 && x.value !== 0 && Math.abs(x.value) < width) x.set(withSpring(0, SPRING));
             armed.set(0);
         });
 
@@ -99,18 +99,18 @@ export function SwipeRow({ children, height, onQueue, onRemove }: Props) {
     const wrapStyle = useAnimatedStyle(() => ({ height: rowHeight.value }));
 
     const queueStripStyle = useAnimatedStyle(() => ({
-        opacity: interpolate(-x.value, [0, 24], [0, 1], Extrapolation.CLAMP),
-        backgroundColor: interpolateColor(-x.value, [THRESHOLD - 1, THRESHOLD], [colors.raised, colors.accentFill]),
+        opacity: interpolate(x.value, [0, 24], [0, 1], Extrapolation.CLAMP),
+        backgroundColor: interpolateColor(x.value, [THRESHOLD - 1, THRESHOLD], [colors.raised, colors.accentFill]),
     }));
     const queueIconStyle = useAnimatedStyle(() => ({
-        transform: [{ scale: withSpring(armed.value === -1 ? 1.25 : 1, SPRING) }],
+        transform: [{ scale: withSpring(armed.value === 1 ? 1.25 : 1, SPRING) }],
     }));
     const removeStripStyle = useAnimatedStyle(() => ({
-        opacity: interpolate(x.value, [0, 24], [0, 1], Extrapolation.CLAMP),
-        backgroundColor: interpolateColor(x.value, [THRESHOLD - 1, THRESHOLD], [colors.raised, colors.danger]),
+        opacity: interpolate(-x.value, [0, 24], [0, 1], Extrapolation.CLAMP),
+        backgroundColor: interpolateColor(-x.value, [THRESHOLD - 1, THRESHOLD], [colors.raised, colors.danger]),
     }));
     const removeIconStyle = useAnimatedStyle(() => ({
-        transform: [{ scale: withSpring(armed.value === 1 ? 1.25 : 1, SPRING) }],
+        transform: [{ scale: withSpring(armed.value === -1 ? 1.25 : 1, SPRING) }],
     }));
 
     return (
@@ -139,6 +139,6 @@ export function SwipeRow({ children, height, onQueue, onRemove }: Props) {
 const styles = StyleSheet.create({
     wrap: { overflow: "hidden" },
     row: { backgroundColor: colors.background },
-    queueStrip: { alignItems: "flex-end", justifyContent: "center", paddingRight: 28 },
-    removeStrip: { alignItems: "flex-start", justifyContent: "center", paddingLeft: 28 },
+    queueStrip: { alignItems: "flex-start", justifyContent: "center", paddingLeft: 28 },
+    removeStrip: { alignItems: "flex-end", justifyContent: "center", paddingRight: 28 },
 });

@@ -57,7 +57,13 @@ function Screens({ joined }: { joined: boolean }) {
                 <Stack.Protected guard={joined}>
                     <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                     <Stack.Screen name="playlist/[id]" options={{ title: "" }} />
-                    <Stack.Screen name="player" options={{ presentation: "transparentModal", animation: "none", headerShown: false }} />
+                    <Stack.Screen name="player" options={{
+                            presentation: "transparentModal",
+                            animation: "none",
+                            headerShown: false,
+                            // Clear, so the screen behind shows as the player slides away.
+                            contentStyle: { backgroundColor: "transparent" },
+                        }} />
                 </Stack.Protected>
                 <Stack.Protected guard={!joined}>
                     <Stack.Screen name="setup" options={{ headerShown: false }} />

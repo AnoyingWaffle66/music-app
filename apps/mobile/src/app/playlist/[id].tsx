@@ -257,6 +257,7 @@ export default function CollectionScreen() {
                                         value={downloaded}
                                         onValueChange={() => toggleDownload(id)}
                                         trackColor={{ true: colors.accent }}
+                                        thumbColor={colors.text}
                                     />
                                 </View>
                             )}

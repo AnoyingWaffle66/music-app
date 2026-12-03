@@ -43,9 +43,9 @@ The Devices tab shows what your other devices are playing. You can take their pl
 
 Gestures:
 
-- **Any song:** swipe left to add it to the queue.
-- **Queue:** swipe right to remove a song, and drag the ≡ handle to move it.
-- **Player:** swipe up to open the queue and down to close the player. On the queue, pull the header (or the list, from the top) down to return to the player.
+- **Any song:** swipe right to add it to the queue.
+- **Queue:** swipe left to remove a song, and drag the ≡ handle to move it. Drag a song from "Next from …" up into "Queued" to queue it there.
+- **Player:** swipe up (or tap the queue icon at the bottom right) to open the queue, and down to close the player. On the queue, pull the header (or the list, from the top) down to return to the player.
 - **Artwork and mini player:** swipe sideways for the next or previous song.
 - **Playlists and Liked Songs:** tap Edit to remove or reorder songs, then Save.
 

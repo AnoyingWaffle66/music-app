@@ -1,15 +1,30 @@
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text } from "react-native";
+import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useSettings } from "../settings";
 import { useToast } from "./toast-store";
 import { colors } from "./theme";
 
 export function Toast() {
     const message = useToast(state => state.message);
+    const id = useToast(state => state.id);
+    const position = useSettings(state => state.toastPosition);
+    const insets = useSafeAreaInsets();
     if (!message) return null;
 
+    // At the top by default: little up there is tapped, so it covers nothing in use.
+    const place = position === "bottom" ? { bottom: 140 } : { top: insets.top + 8 };
+
     return (
-        <View pointerEvents="none" style={[styles.wrap, { bottom: 140 }]}>
+        <Animated.View
+            key={id}
+            entering={FadeIn.duration(150)}
+            exiting={FadeOut.duration(200)}
+            pointerEvents="none"
+            style={[styles.wrap, place]}
+        >
             <Text style={styles.text}>{message}</Text>
-        </View>
+        </Animated.View>
     );
 }
 

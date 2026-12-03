@@ -21,7 +21,7 @@ interface Props {
     downloaded?: boolean;
     context?: TrackContext;
     /**
-     * Swipe left adds to the queue; `onRemove` also lets a swipe right
+     * Swipe right adds to the queue; `onRemove` also lets a swipe left
      * remove the row. `false` turns swiping off.
      */
     swipe?: false | { onRemove?: () => void };

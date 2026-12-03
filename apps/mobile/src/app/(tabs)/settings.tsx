@@ -1,16 +1,16 @@
 import { useCallback, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, View } from "react-native";
 import { useFocusEffect } from "expo-router";
 import { leaveServer } from "../../app-start";
 import { useCollections } from "../../library/collections-store";
 import { useLibrary } from "../../library/library-store";
 import { clearCache, storageUse, type StorageUse } from "../../playback/song-cache";
 import { deviceName, serverClient, SETUP_ON_DESKTOP, useSession } from "../../server/session";
-import { useSettings } from "../../settings";
+import { updateSettings, useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
 import { formatBytes, songCount } from "../../ui/format";
 import { promptText } from "../../ui/prompt-store";
-import { notify } from "../../ui/toast-store";
+import { notify, previewToast } from "../../ui/toast-store";
 import { colors } from "../../ui/theme";
 
 export default function SettingsScreen() {
@@ -18,6 +18,8 @@ export default function SettingsScreen() {
     const status = useSession(state => state.status);
     const tracks = useLibrary(state => state.tracks.length);
     const pending = useCollections(state => state.pending);
+    const toasts = useSettings(state => state.toasts);
+    const toastPosition = useSettings(state => state.toastPosition);
     const [use, setUse] = useState<StorageUse | null>(null);
     const [name, setName] = useState(deviceName());
 
@@ -73,6 +75,37 @@ export default function SettingsScreen() {
                         })
                     }
                 />
+            </Section>
+
+            <Section title="Messages">
+                <View style={styles.line}>
+                    <Text style={styles.label}>Show messages</Text>
+                    <Switch value={toasts} onValueChange={value => updateSettings({ toasts: value })}
+                        trackColor={{ true: colors.accent }}
+                        thumbColor={colors.text}
+                    />
+                </View>
+                <View style={styles.line}>
+                    <Text style={styles.label}>Position</Text>
+                    <View style={styles.choices}>
+                        {(["top", "bottom"] as const).map(position => {
+                            const chosen = toastPosition === position;
+                            return (
+                                <Pressable
+                                    key={position}
+                                    onPress={() => updateSettings({ toastPosition: position })}
+                                    style={[styles.choice, chosen && styles.chosen]}
+                                >
+                                    <Text style={[styles.choiceText, chosen && styles.chosenText]}>
+                                        {position === "top" ? "Top" : "Bottom"}
+                                    </Text>
+                                </Pressable>
+                            );
+                        })}
+                    </View>
+                </View>
+                <Text style={styles.note}>Short messages such as “Added to the queue” or why a song couldn’t play.</Text>
+                <Button title="Show an example" kind="secondary" onPress={previewToast} />
             </Section>
 
             <Section title="Storage">
@@ -143,7 +176,18 @@ const styles = StyleSheet.create({
         textTransform: "uppercase",
         letterSpacing: 0.6,
     },
-    line: { flexDirection: "row", justifyContent: "space-between", gap: 16 },
+    line: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 16 },
+    choices: { flexDirection: "row", gap: 8 },
+    choice: {
+        paddingVertical: 6,
+        paddingHorizontal: 14,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
+    chosen: { borderColor: colors.accent, backgroundColor: colors.raised },
+    choiceText: { color: colors.muted, fontSize: 14 },
+    chosenText: { color: colors.accent, fontWeight: "600" },
     label: { color: colors.text, fontSize: 15 },
     value: {
         color: colors.muted,

@@ -16,7 +16,6 @@ export function Cover({ trackId, size, style }: { trackId: string | null | undef
                     height: size,
                     borderRadius: radius,
                     backgroundColor: colors.raised,
-                    overflow: "hidden",
                     alignItems: "center",
                     justifyContent: "center",
                 },
@@ -24,7 +23,9 @@ export function Cover({ trackId, size, style }: { trackId: string | null | undef
             ]}
         >
             {uri ? (
-                <Image source={{ uri }} style={{ width: size, height: size }} contentFit="cover" transition={150} />
+                // Rounded by the image itself: clipping the box (overflow: hidden) is a
+                // costly path clip on Android, redrawn whenever anything on screen moves.
+                <Image source={{ uri }} style={{ width: size, height: size, borderRadius: radius }} contentFit="cover" transition={150} />
             ) : (
                 <MaterialIcons name="music-note" size={size * 0.45} color={colors.faint} />
             )}

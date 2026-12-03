@@ -10,6 +10,7 @@ import { setLiked, useCollections } from "../library/collections-store";
 import { player, type PlayerSnapshot } from "../playback/controller";
 import { shallowEqual, usePlayerSelector } from "../playback/use-player";
 import { Cover } from "../ui/Cover";
+import { Marquee } from "../ui/Marquee";
 import { TrackCarousel } from "../ui/gestures/TrackCarousel";
 import { QueuePanel } from "../ui/QueuePanel";
 import { SeekBar } from "../ui/SeekBar";
@@ -157,9 +158,7 @@ export default function PlayerScreen() {
 
                             <View style={styles.titleRow}>
                                 <View style={{ flex: 1 }}>
-                                    <Text style={styles.title} numberOfLines={2}>
-                                        {track.title}
-                                    </Text>
+                                    <Marquee text={track.title} style={styles.title} />
                                     <Text style={styles.artist} numberOfLines={1}>
                                         {[track.artist, track.album].filter(Boolean).join(" · ") || "Unknown artist"}
                                     </Text>
@@ -197,9 +196,8 @@ export default function PlayerScreen() {
                                 </Pressable>
                             </View>
 
-                            <Pressable onPress={openQueue} style={styles.queueButton}>
-                                <MaterialIcons name="keyboard-arrow-up" size={22} color={colors.muted} />
-                                <Text style={styles.queueText}>Queue</Text>
+                            <Pressable onPress={openQueue} hitSlop={14} style={styles.queueButton} accessibilityLabel="Queue">
+                                <MaterialIcons name="queue-music" size={28} color={colors.muted} />
                             </Pressable>
                         </View>
                     ) : (
@@ -249,13 +247,6 @@ const styles = StyleSheet.create({
         alignItems: "center",
         justifyContent: "center",
     },
-    queueButton: {
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 6,
-        alignSelf: "center",
-        padding: 8,
-    },
-    queueText: { color: colors.muted, fontSize: 14 },
+    queueButton: { alignSelf: "flex-end", padding: 4 },
     nothing: { color: colors.muted, textAlign: "center", marginTop: 64 },
 });

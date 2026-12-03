@@ -27,6 +27,10 @@ export interface Settings {
     shuffle: boolean;
     /** Start over at the end of the queue. */
     looping: boolean;
+    /** Show short messages ("Added to …", errors). */
+    toasts: boolean;
+    /** Where they show. */
+    toastPosition: "top" | "bottom";
 }
 
 const KEY = "music-settings";
@@ -35,6 +39,8 @@ const DEFAULTS: Settings = {
     downloadedPlaylists: [],
     shuffle: false,
     looping: true,
+    toasts: true,
+    toastPosition: "top",
 };
 
 export const useSettings = create<Settings>(() => ({

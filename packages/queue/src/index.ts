@@ -376,43 +376,73 @@ export class PlaybackQueue {
     }
 
     /**
-     * Moves an upcoming main-queue track (an index after the current one in
-     * the playing order) to another upcoming position. While shuffled the
-     * shuffle order moves with it, so the original order is untouched.
+     * The main-queue indices still to play after the current track, in the
+     * order they'll play: the rest of the queue, then (when looping) the
+     * tracks before the current one, since it starts over.
+     */
+    getUpcomingIndices(): number[] {
+        const indices: number[] = [];
+
+        for (let i = this.currentIndex + 1; i < this.tracks.length; i++) indices.push(i);
+
+        if (this.looping) {
+            for (let i = 0; i < this.currentIndex; i++) indices.push(i);
+        }
+
+        return indices;
+    }
+
+    /**
+     * Moves an upcoming main-queue track from one position to another, both
+     * positions in {@link getUpcomingIndices}. While shuffled the shuffle
+     * order moves with it, so the original order is untouched.
      */
     moveUpcoming(from: number, to: number): boolean {
-        const last = this.tracks.length - 1;
+        const upcoming = this.getUpcomingIndices();
+        const last = upcoming.length - 1;
 
-        if (from <= this.currentIndex || from > last) return false;
+        if (from < 0 || from > last) return false;
 
-        const target = Math.min(Math.max(to, this.currentIndex + 1), last);
+        const target = Math.min(Math.max(to, 0), last);
 
         if (target === from) return false;
 
-        const move = <T>(items: T[]): T[] => {
-            const result = [...items];
-            const [moved] = result.splice(from, 1);
+        const reordered = [...upcoming];
+        const [moved] = reordered.splice(from, 1);
 
-            result.splice(target, 0, moved);
-            return result;
-        };
+        reordered.splice(target, 0, moved);
 
-        this.tracks = move(this.tracks);
+        // Only the rest of the queue is involved: move it in place. Otherwise
+        // (a wrapped track) the current track becomes the first and the rest
+        // follow in their new order, the same loop as before.
+        const tail = this.tracks.length - 1 - this.currentIndex;
+        const order =
+            Math.max(from, target) < tail
+                ? [...Array.from({ length: this.currentIndex + 1 }, (_, i) => i), ...reordered.slice(0, tail)]
+                : [this.currentIndex, ...reordered];
 
-        if (this.shuffleOrder) this.shuffleOrder = move(this.shuffleOrder);
+        this.tracks = order.map(i => this.tracks[i]);
 
+        if (this.shuffleOrder) {
+            const shuffleOrder = this.shuffleOrder;
+
+            this.shuffleOrder = order.map(i => shuffleOrder[i]);
+        }
+
+        this.currentIndex = order.indexOf(this.currentIndex);
         this.changed();
 
         return true;
     }
 
     /**
-     * Removes one upcoming main-queue track (an index after the current one
-     * in the playing order). While shuffled it also leaves the original order,
-     * so turning shuffle off doesn't bring it back.
+     * Removes one upcoming main-queue track (an index in the playing order
+     * other than the current one; one before it only while looping). While
+     * shuffled it also leaves the original order, so turning shuffle off
+     * doesn't bring it back.
      */
     removeUpcoming(index: number): boolean {
-        if (index <= this.currentIndex || index >= this.tracks.length) return false;
+        if (!this.getUpcomingIndices().includes(index)) return false;
 
         if (this.originalTracks && this.shuffleOrder) {
             const originalIndex = this.shuffleOrder[index];
@@ -424,9 +454,23 @@ export class PlaybackQueue {
         }
 
         this.tracks = this.tracks.filter((_, i) => i !== index);
+
+        if (index < this.currentIndex) this.currentIndex--;
+
         this.changed();
 
         return true;
+    }
+
+    /** Queues a track ("Add to queue") at `index` among the queued entries. */
+    insertPriority(track: Track, index: number): QueueEntry {
+        const entry = this.createEntry(track);
+        const at = Math.min(Math.max(index, 0), this.priority.length);
+
+        this.priority = [...this.priority.slice(0, at), entry, ...this.priority.slice(at)];
+        this.changed();
+
+        return entry;
     }
 
     /** Selects a main-queue track. The priority queue is left intact. */

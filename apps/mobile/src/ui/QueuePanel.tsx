@@ -21,7 +21,8 @@ type QueueItem =
     | { kind: "header"; key: string; title: string; clear?: boolean }
     | { kind: "now"; key: string; track: Track }
     | { kind: "queued"; key: string; track: Track; entryId: string }
-    | { kind: "next"; key: string; track: Track; index: number };
+    /** `index`: in the playing order; `offset`: among the upcoming songs. */
+    | { kind: "next"; key: string; track: Track; index: number; offset: number };
 
 /** How far (px) the queue must be pulled down before letting go closes it. */
 const CLOSE_DISTANCE = 110;
@@ -43,8 +44,9 @@ interface Props {
 
 /**
  * The queue over the player: the playing song, songs added with "Add to
- * queue", then the rest of the source. Drag the ≡ handles to reorder, swipe
- * right to remove, swipe left to queue again. Pull the header down, or the
+ * queue", then the rest of the source (round to its start, with repeat on).
+ * Drag the ≡ handles to reorder, or a song of the source up into the queued
+ * songs; swipe left to remove, right to queue again. Pull the header down, or the
  * list down while it's at the top, to go back to the player.
  */
 export function QueuePanel({ sheet, height, topInset, active, onOpen, onClose }: Props) {
@@ -87,11 +89,18 @@ function QueueList({ sheet, height, onOpen, onClose }: Pick<Props, "sheet" | "he
     const queueVersion = useDeferredValue(usePlayerSelector(snapshot => snapshot.queueVersion));
     const items = useMemo(() => queueItems(), [queueVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    /** Each section's item indices: a drag stays within its own section. */
-    const sections = useSharedValue<{ queued: Range | null; next: Range | null }>({ queued: null, next: null });
+    /**
+     * Each section's item indices: a queued song's drag stays within the
+     * queued songs; a source song's can also go up into them.
+     */
+    const sections = useSharedValue<Sections>({ queued: null, next: null, nextHeader: -1 });
     const dragBounds = useSharedValue<Range | null>(null);
     useEffect(() => {
-        sections.set({ queued: rangeOf(items, "queued"), next: rangeOf(items, "next") });
+        sections.set({
+            queued: rangeOf(items, "queued"),
+            next: rangeOf(items, "next"),
+            nextHeader: items.findIndex(item => item.key === "h-next"),
+        });
     }, [items, sections]);
 
     const scrollY = useSharedValue(0);
@@ -113,6 +122,8 @@ function QueueList({ sheet, height, onOpen, onClose }: Pick<Props, "sheet" | "he
             scheduleOnRN(travel > CLOSE_DISTANCE || velocity > 600 ? onClose : onOpen);
         };
         return Gesture.Pan()
+            // Only up and down: sideways is the rows' swipe to queue or remove.
+            .activeOffsetY([-10, 10])
             .onChange(event => {
                 if (reordering.get()) return;
                 if (pullFrom.get() >= 0) {
@@ -135,14 +146,24 @@ function QueueList({ sheet, height, onOpen, onClose }: Pick<Props, "sheet" | "he
             });
     }, [height, onOpen, onClose, reordering, pullFrom, pullVelocity, scrollY, sheet]);
 
-    // Drops are kept within the section (see dragBounds), so the move is exactly from → to.
+    // Drops are kept within bounds (see dragBounds), so the move is exactly from → to.
     const onReorder = useCallback(
         ({ from, to }: ReorderableListReorderEvent) => {
             const item = items[from];
             if (item.kind !== "queued" && item.kind !== "next") return;
             const first = items.findIndex(other => other.kind === item.kind);
-            if (item.kind === "queued") player.moveQueued(item.entryId, to - first);
-            else player.moveUpcoming(item.index, player.queue.getCurrentIndex() + 1 + (to - first));
+            if (item.kind === "queued") {
+                player.moveQueued(item.entryId, to - first);
+                return;
+            }
+            const nextHeader = items.findIndex(other => other.key === "h-next");
+            if (to <= nextHeader) {
+                // Up above "Next from": into the queued songs (the first one when there are none).
+                const firstQueued = items.findIndex(other => other.kind === "queued");
+                player.queueUpcoming(item.index, to - (firstQueued >= 0 ? firstQueued : nextHeader));
+            } else {
+                player.moveUpcoming(item.offset, to - first);
+            }
         },
         [items],
     );
@@ -151,9 +172,11 @@ function QueueList({ sheet, height, onOpen, onClose }: Pick<Props, "sheet" | "he
         ({ index }: ReorderableListDragStartEvent) => {
             "worklet";
             reordering.set(true);
-            const { queued, next } = sections.get();
+            const { queued, next, nextHeader } = sections.get();
             const inside = (range: Range | null) => range !== null && index >= range.min && index <= range.max;
-            dragBounds.set(inside(queued) ? queued : inside(next) ? next : { min: index, max: index });
+            if (inside(queued)) dragBounds.set(queued);
+            else if (next !== null && inside(next)) dragBounds.set({ min: queued?.min ?? nextHeader, max: next.max });
+            else dragBounds.set({ min: index, max: index });
         },
         [reordering, sections, dragBounds],
     );
@@ -233,6 +256,13 @@ interface Range {
     max: number;
 }
 
+interface Sections {
+    queued: Range | null;
+    next: Range | null;
+    /** The "Next from" header's index (-1: none). */
+    nextHeader: number;
+}
+
 /** The first and last index of a section's songs. */
 function rangeOf(items: QueueItem[], kind: "queued" | "next"): Range | null {
     const min = items.findIndex(item => item.kind === kind);
@@ -259,18 +289,18 @@ function queueItems(): QueueItem[] {
     }
 
     const tracks = queue.getTracks();
-    const start = queue.getCurrentIndex() + 1;
-    if (start < tracks.length) {
+    const upcoming = queue.getUpcomingIndices();
+    if (upcoming.length > 0) {
         const source = queue.getSource();
         items.push({ kind: "header", key: "h-next", title: source ? `Next from ${source.name}` : "Next" });
         // Keys follow the song, not its position, so moved rows keep theirs.
         const seen = new Map<string, number>();
-        for (let index = start; index < tracks.length; index++) {
+        upcoming.forEach((index, offset) => {
             const track = tracks[index];
             const copy = seen.get(track.id) ?? 0;
             seen.set(track.id, copy + 1);
-            items.push({ kind: "next", key: `next-${track.id}-${copy}`, track, index });
-        }
+            items.push({ kind: "next", key: `next-${track.id}-${copy}`, track, index, offset });
+        });
     }
     return items;
 }

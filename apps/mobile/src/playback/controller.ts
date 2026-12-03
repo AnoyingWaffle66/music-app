@@ -462,9 +462,17 @@ export class PlayerController implements SyncedPlayer {
         if (this.queue.movePriority(entryId, toIndex)) this.queueChanged();
     }
 
-    /** Moves an upcoming song of the source (indices into the playing order). */
+    /** Moves an upcoming song of the source (positions among the upcoming songs). */
     moveUpcoming(from: number, to: number): void {
         if (this.queue.moveUpcoming(from, to)) this.queueChanged();
+    }
+
+    /** Takes an upcoming song of the source (an index into the playing order) into the queued songs at `position`. */
+    queueUpcoming(index: number, position: number): void {
+        const track = this.queue.getTracks()[index];
+        if (!track || !this.queue.removeUpcoming(index)) return;
+        this.queue.insertPriority(track, position);
+        this.queueChanged();
     }
 
     /** Takes an upcoming song of the source out of the queue. */
