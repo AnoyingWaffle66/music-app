@@ -1,0 +1,13 @@
+diff --git a/android/build.gradle b/android/build.gradle
+index cd195cb99ade25e2234f84ca5824fd6d01e7d936..85296d4cea82aa95742c7536cb63f68fef8fe6f0 100644
+--- a/android/build.gradle
++++ b/android/build.gradle
+@@ -26,7 +26,7 @@ dependencies {
+   implementation 'androidx.appcompat:appcompat:1.7.1'
+   implementation 'androidx.core:core-ktx:1.15.0'
+ 
+-  def androidxMedia3Version = "1.9.1"
++  def androidxMedia3Version = "1.11.1"
+   implementation "androidx.media3:media3-session:$androidxMedia3Version"
+   implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
+   implementation "androidx.media3:media3-exoplayer-dash:$androidxMedia3Version"

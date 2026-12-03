@@ -25,7 +25,8 @@
   },
   "pnpm": {
     "patchedDependencies": {
-      "react-native-reorderable-list@0.18.3": "patches/react-native-reorderable-list@0.18.3.patch"
+      "react-native-reorderable-list@0.18.3": "patches/react-native-reorderable-list@0.18.3.patch",
+      "expo-audio@58.0.12": "patches/expo-audio@58.0.12.patch"
     }
   }
 }

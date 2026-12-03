@@ -47,5 +47,14 @@
         "typecheck": "tsc --noEmit",
         "lint": "expo lint"
     },
+    "expo": {
+        "autolinking": {
+            "android": {
+                "buildFromSource": [
+                    "expo-audio"
+                ]
+            }
+        }
+    },
     "private": true
 }
