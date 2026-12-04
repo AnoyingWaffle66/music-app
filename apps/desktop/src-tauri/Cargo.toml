@@ -1,6 +1,6 @@
 [package]
 name = "music-player"
-version = "0.9.0"
+version.workspace = true
 description = "Self-hosted music player"
 authors = ["you"]
 edition = "2021"

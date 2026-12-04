@@ -7,6 +7,10 @@ members = [
     "crates/music-mobile",
 ]
 
+# The desktop app's version; music-core uses it too, so its User-Agent names a real release.
+[workspace.package]
+version = "0.9.0"
+
 # Shared so the desktop app, the core and (later) the server agree on versions.
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

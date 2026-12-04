@@ -1,6 +1,6 @@
 [package]
 name = "music-core"
-version = "0.1.0"
+version.workspace = true
 description = "Library, tagging, online search/downloads and Spotify import, shared by the desktop app and the server"
 edition = "2021"
 publish = false
