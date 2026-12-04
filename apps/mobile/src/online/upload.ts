@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { getDocumentAsync, type DocumentPickerAsset } from "expo-document-picker";
 import { File } from "expo-file-system";
 import * as Core from "../../modules/music-core";
-import { ensureFolderPermission, fileUri, chooseDefaultMusicFolder } from "../library/folder";
+import { ensureFolderPermission, ensureFolderWritable, fileUri, chooseDefaultMusicFolder } from "../library/folder";
 import { refreshLibrary } from "../library/library-store";
 import { connectServer, describeServerError, serverClient } from "../server/session";
 import { settings } from "../settings";
@@ -74,6 +74,10 @@ async function copyIntoFolder(files: DocumentPickerAsset[], failures: string[]):
         return 0;
     }
     const folder = settings().musicFolder ?? chooseDefaultMusicFolder();
+    if (!(await ensureFolderWritable(folder))) {
+        failures.push(`The app can't save songs in ${folder}: allow “All files access”, or choose a folder in Music.`);
+        return 0;
+    }
     const added: string[] = [];
     for (const [index, file] of files.entries()) {
         const name = serverName(file);

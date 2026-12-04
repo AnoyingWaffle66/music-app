@@ -1,3 +1,4 @@
+import { Alert } from "react-native";
 import { Directory } from "expo-file-system";
 import { create } from "zustand";
 import type { Track } from "@music/shared-types";
@@ -79,6 +80,52 @@ export async function ensureFolderPermission(ask: boolean): Promise<boolean> {
     return answer.granted;
 }
 
+/** Folders a song was saved into this session, so they aren't tested again. */
+const writable = new Set<string>();
+/** The question in progress, so a batch of downloads asks once. */
+let asking: Promise<boolean> | null = null;
+
+/**
+ * Whether songs can be saved into `folder`. Android 11+ lets apps save
+ * by path only in its standard folders (Music, Download…); for any other
+ * folder this asks for "All files access" (with `ask`).
+ */
+export async function ensureFolderWritable(folder: string, ask = true): Promise<boolean> {
+    if (writable.has(folder)) return true;
+    if (await Core.canWriteFolder(folder)) {
+        writable.add(folder);
+        return true;
+    }
+    if (!ask || Core.hasAllFilesAccess()) return false;
+
+    asking ??= askForAllFilesAccess(folder).finally(() => {
+        asking = null;
+    });
+    if (!(await asking) || !(await Core.canWriteFolder(folder))) return false;
+    writable.add(folder);
+    return true;
+}
+
+async function askForAllFilesAccess(folder: string): Promise<boolean> {
+    const proceed = await new Promise<boolean>(resolve =>
+        Alert.alert(
+            "Allow saving to this folder?",
+            `Android only lets apps save songs in Music or Download. To save them in ${folder}, turn on “All files access” for the app on the next screen.`,
+            [
+                { text: "Not now", style: "cancel", onPress: () => resolve(false) },
+                { text: "Continue", onPress: () => resolve(true) },
+            ],
+            { cancelable: true, onDismiss: () => resolve(false) },
+        ),
+    );
+    return proceed && (await Core.requestAllFilesAccess());
+}
+
+/** The error for a folder songs can't be saved into. */
+export function unwritableFolderError(folder: string): Error {
+    return new Error(`Can't save songs in ${folder}: allow “All files access” for the app, or choose a folder in Music`);
+}
+
 /**
  * Lets the user pick the music folder (Android's folder picker, starting
  * in Music). Returns the path, or null if cancelled or not usable.
@@ -98,6 +145,9 @@ export async function pickMusicFolder(): Promise<string | null> {
     const path = treeUriToPath(picked.uri);
     if (!path) return null;
     updateSettings({ musicFolder: path });
+    // Reading needs only "Music and audio"; ask now for saving too, rather
+    // than at the first download.
+    await ensureFolderWritable(path);
     return path;
 }
 

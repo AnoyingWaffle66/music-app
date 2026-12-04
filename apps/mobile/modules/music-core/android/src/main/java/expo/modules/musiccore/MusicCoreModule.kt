@@ -39,6 +39,7 @@ class MusicCoreModule : Module() {
     get() = appContext.reactContext ?: throw MusicCoreException("No React context")
 
   private var trashLauncher: AppContextActivityResultLauncher<TrashInput, Boolean>? = null
+  private var allFilesLauncher: AppContextActivityResultLauncher<AllFilesAccessInput, Boolean>? = null
 
   private val listener = object : NativeCore.Listener {
     override fun onEvent(name: String, json: String) {
@@ -56,11 +57,15 @@ class MusicCoreModule : Module() {
     }
   }
 
-  private val audioPermission: String
-    get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-      Manifest.permission.READ_EXTERNAL_STORAGE
+  /**
+   * "Music and audio" (Android 13+), else storage. Up to Android 10 that
+   * includes writing, which later versions grant by folder instead.
+   */
+  private val audioPermissions: Array<String>
+    get() = when {
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.READ_MEDIA_AUDIO)
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+      else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
     }
 
   override fun definition() = ModuleDefinition {
@@ -71,6 +76,7 @@ class MusicCoreModule : Module() {
     RegisterActivityContracts {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         trashLauncher = registerForActivityResult(TrashContract())
+        allFilesLauncher = registerForActivityResult(AllFilesAccessContract())
       }
     }
 
@@ -102,11 +108,36 @@ class MusicCoreModule : Module() {
     }
 
     AsyncFunction("getAudioPermission") { promise: Promise ->
-      Permissions.getPermissionsWithPermissionsManager(appContext.permissions, promise, audioPermission)
+      Permissions.getPermissionsWithPermissionsManager(appContext.permissions, promise, *audioPermissions)
     }
 
     AsyncFunction("requestAudioPermission") { promise: Promise ->
-      Permissions.askForPermissionsWithPermissionsManager(appContext.permissions, promise, audioPermission)
+      Permissions.askForPermissionsWithPermissionsManager(appContext.permissions, promise, *audioPermissions)
+    }
+
+    /**
+     * Whether the app can create songs in a folder by path, which is what
+     * music-core does. Android 11+ allows that only in its standard folders
+     * (Music, Download…) unless the app has "All files access". Tries it,
+     * with an audio file name, as Music/ takes nothing else.
+     */
+    AsyncFunction("canWriteFolder") Coroutine { path: String ->
+      withContext(Dispatchers.IO) { canWrite(File(path)) }
+    }
+
+    /** Whether the app has "All files access" (always, before Android 11). */
+    Function("hasAllFilesAccess") {
+      Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+    }
+
+    /** Opens Android's "All files access" screen; returns whether it's on afterwards. */
+    AsyncFunction("requestAllFilesAccess") Coroutine { ->
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()) {
+        return@Coroutine true
+      }
+      val launcher = allFilesLauncher ?: throw MusicCoreException("Android's settings aren't available")
+      launcher.launch(AllFilesAccessInput())
+      Environment.isExternalStorageManager()
     }
 
     /**
@@ -206,7 +237,19 @@ class MusicCoreModule : Module() {
     return NativeCore.init(setup.toString(), listener)
   }
 
-  /** The media index's uri for a file, adding the file to it if needed. */
+  private fun canWrite(folder: File): Boolean {
+    val probe = File(folder, ".music-write-test-${System.nanoTime()}.m4a")
+    return try {
+      folder.mkdirs()
+      probe.outputStream().use { it.write(0) }
+      true
+    } catch (error: Exception) {
+      false
+    } finally {
+      probe.delete()
+    }
+  }
+
   /** Whether a media item is in Android's trash (false once it's gone for good). */
   @RequiresApi(Build.VERSION_CODES.R)
   private fun isTrashed(uri: Uri): Boolean {
@@ -219,6 +262,7 @@ class MusicCoreModule : Module() {
     return false
   }
 
+  /** The media index's uri for a file, adding the file to it if needed. */
   private suspend fun mediaUri(path: String): Uri? = suspendCancellableCoroutine { continuation ->
     MediaScannerConnection.scanFile(context, arrayOf(path), null) { _, uri ->
       if (continuation.isActive) continuation.resume(uri)

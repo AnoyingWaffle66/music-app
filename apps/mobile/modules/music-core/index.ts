@@ -19,6 +19,9 @@ interface MusicCoreNative {
     defaultMusicFolder(): string;
     getAudioPermission(): Promise<PermissionResponse>;
     requestAudioPermission(): Promise<PermissionResponse>;
+    canWriteFolder(path: string): Promise<boolean>;
+    hasAllFilesAccess(): boolean;
+    requestAllFilesAccess(): Promise<boolean>;
     scanFiles(paths: string[]): Promise<(string | null)[]>;
     trash(paths: string[]): Promise<string[] | null>;
     untrash(uris: string[]): Promise<boolean>;
@@ -92,6 +95,21 @@ export function getAudioPermission(): Promise<PermissionResponse> {
 
 export function requestAudioPermission(): Promise<PermissionResponse> {
     return native.requestAudioPermission();
+}
+
+/** Whether songs can be saved into a folder by path (see MusicCoreModule.kt). */
+export function canWriteFolder(path: string): Promise<boolean> {
+    return native.canWriteFolder(path);
+}
+
+/** Android's "All files access" (always true before Android 11). */
+export function hasAllFilesAccess(): boolean {
+    return native.hasAllFilesAccess();
+}
+
+/** Opens Android's "All files access" screen; whether it's on afterwards. */
+export function requestAllFilesAccess(): Promise<boolean> {
+    return native.requestAllFilesAccess();
 }
 
 export function scanFiles(paths: string[]): Promise<(string | null)[]> {

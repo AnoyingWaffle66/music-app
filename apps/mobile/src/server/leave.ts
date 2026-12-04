@@ -5,7 +5,7 @@ import { clearOutbox, copyCollectionsBack, forgetCollectionsCopied } from "@musi
 import * as Core from "../../modules/music-core";
 import { LOCAL_USER_ID, switchCollections, userLibraryFile } from "../library/collections-store";
 import { forgetDeletedSongs, type DeletedSong } from "../library/deleted-songs";
-import { ensureFolderPermission, fileUri, folderPath, chooseDefaultMusicFolder, safeRelativePath } from "../library/folder";
+import { ensureFolderPermission, ensureFolderWritable, fileUri, folderPath, chooseDefaultMusicFolder, safeRelativePath, unwritableFolderError } from "../library/folder";
 import { forgetLibrary, refreshLibrary } from "../library/library-store";
 import { player } from "../playback/controller";
 import { localSong, removeAllSongs } from "../playback/song-cache";
@@ -50,6 +50,7 @@ async function copySongsBack(tracks: Track[]): Promise<void> {
     let folder = settings().musicFolder;
     if (!(await ensureFolderPermission(true))) throw new Error("The app needs to see your music to save songs to it.");
     folder ??= chooseDefaultMusicFolder();
+    if (!(await ensureFolderWritable(folder))) throw unwritableFolderError(folder);
 
     const onPhone = tracks.filter(track => !folderPath(track.id) && localSong(track));
     const copied: string[] = [];

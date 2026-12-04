@@ -1,7 +1,7 @@
 import type { DownloadUpdate, OnlineTrack, Track } from "@music/shared-types";
 import * as Core from "../../modules/music-core";
 import { replaceTrackId } from "../library/collections-store";
-import { folderPath, chooseDefaultMusicFolder } from "../library/folder";
+import { folderPath, chooseDefaultMusicFolder, ensureFolderWritable, unwritableFolderError } from "../library/folder";
 import { rescanFolder } from "../library/library-store";
 import { readJson, writeJson } from "../platform/storage";
 import { serverClient, useSession } from "../server/session";
@@ -41,9 +41,14 @@ export async function onlineMatch(
     return Core.call<OnlineTrack | null>("match", { title, artist, isrc, lengthMs });
 }
 
-/** Where downloads made on the phone go: the music folder (the phone's Music folder if none was chosen). */
-function downloadFolder(): string {
-    return settings().musicFolder ?? chooseDefaultMusicFolder();
+/**
+ * Where downloads made on the phone go: the music folder (the phone's
+ * Music folder if none was chosen), once the app may save songs there.
+ */
+async function downloadFolder(): Promise<string> {
+    const folder = settings().musicFolder ?? chooseDefaultMusicFolder();
+    if (!(await ensureFolderWritable(folder))) throw unwritableFolderError(folder);
+    return folder;
 }
 
 /** Ids of downloads running on the phone, which the server doesn't list. */
@@ -56,7 +61,7 @@ export function isLocalJob(jobId: string): boolean {
 /** Starts a download and returns its job id; progress arrives as updates. */
 export async function startOnlineDownload(track: OnlineTrack, sourceUrl: string | null): Promise<string> {
     if (usingServer()) return (await serverClient()).startDownload(track, sourceUrl);
-    const jobId = await Core.call<string>("startDownload", { track, musicFolder: downloadFolder(), sourceUrl });
+    const jobId = await Core.call<string>("startDownload", { track, musicFolder: await downloadFolder(), sourceUrl });
     localJobs.add(jobId);
     return jobId;
 }
@@ -86,7 +91,7 @@ export async function redownloadSong(track: Track, url: string): Promise<"phone"
         return "server";
     }
 
-    const musicFolder = settings().musicFolder ?? downloadFolder();
+    const musicFolder = await downloadFolder();
     await Core.call("redownloadPrepare", { trackId: track.id, path, url, musicFolder });
     const result = await Core.call<{ track: Track; oldId: string }>("redownloadCommit", { trackId: track.id, path });
     if (result.track.id !== result.oldId) await replaceTrackId(result.oldId, result.track.id);

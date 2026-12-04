@@ -1,6 +1,8 @@
 // Android setup the music-core module needs:
 // - reading the music folder: READ_MEDIA_AUDIO (Android 13+), else the
 //   storage permissions; Android 10 needs legacy storage to read by path;
+// - saving songs into a folder outside Music/Download on Android 11+:
+//   MANAGE_EXTERNAL_STORAGE ("All files access"), asked for only then;
 // - yt-dlp's Python runs as a program from the app's native
 //   library folder, so native libraries are extracted on install.
 const { withAndroidManifest, withAppBuildGradle, AndroidConfig } = require("expo/config-plugins");
@@ -33,6 +35,7 @@ module.exports = function withMusicCore(config) {
         "android.permission.READ_MEDIA_AUDIO",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
     ]);
     config = withLegacyStorage(config);
     return withExtractedLibraries(config);
