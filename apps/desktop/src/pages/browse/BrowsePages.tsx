@@ -63,6 +63,7 @@ const artistText = (artist: Artist) => artist.name;
 function AlbumCard({ album }: { album: Album }) {
     const { actions } = usePlayback();
     const source = namedSource(album.name);
+    const artistKey = album.artistKey;
 
     return (
         <PlaylistCard
@@ -74,8 +75,8 @@ function AlbumCard({ album }: { album: Album }) {
             onPlay={() => actions.library.playTracks(source, album.tracks, 0)}
             getContextMenuItems={() => [
                 ...playMenuItems(album.name, album.tracks, actions.library),
-                ...(album.artistKey
-                    ? [{ label: "Go to artist", onSelect: () => navigate({ name: "artist", artistKey: album.artistKey! }) }]
+                ...(artistKey
+                    ? [{ label: "Go to artist", onSelect: () => navigate({ name: "album-artist", artistKey }) }]
                     : []),
             ]}
         />
@@ -178,7 +179,7 @@ export function AlbumPage({ albumKey }: { albumKey: string }) {
 
     if (!album) return <Gone message="No songs from this album are in the library." />;
 
-    const single = album.artistKey;
+    const artistKey = album.artistKey;
 
     return (
         <CollectionView
@@ -186,10 +187,10 @@ export function AlbumPage({ albumKey }: { albumKey: string }) {
             title={album.name}
             byline={
                 <>
-                    {single ? (
+                    {artistKey ? (
                         <button
                             className="collection-header__link"
-                            onClick={() => navigate({ name: "artist", artistKey: album.artistKey! })}
+                            onClick={() => navigate({ name: "album-artist", artistKey })}
                         >
                             {album.artist}
                         </button>
