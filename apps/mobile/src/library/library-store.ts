@@ -1,7 +1,8 @@
 import { File, Paths } from "expo-file-system";
 import { create } from "zustand";
+import { emptyLibrary, mergeLibraries } from "@music/library";
 import { ApiError } from "@music/api-client";
-import type { Track } from "@music/shared-types";
+import type { LibraryData, Track } from "@music/shared-types";
 import { settings } from "../settings";
 import { describeServerError, serverClient } from "../server/session";
 import { dropReturnedSongs } from "./deleted-songs";
@@ -18,6 +19,7 @@ import { scanFolder } from "./folder";
 
 interface LibraryState {
     tracks: Track[];
+    catalog: LibraryData;
     byId: Map<string, Track>;
     status: "idle" | "loading" | "ready" | "error";
     /** "folder": the phone's own; "server": the server's (and the folder's). */
@@ -29,6 +31,7 @@ interface LibraryState {
 
 export const useLibrary = create<LibraryState>(() => ({
     tracks: [],
+    catalog: emptyLibrary,
     byId: new Map(),
     status: "idle",
     source: settings().server ? "server" : "folder",
@@ -36,28 +39,21 @@ export const useLibrary = create<LibraryState>(() => ({
     error: null,
 }));
 
-/** The folder's songs from the last scan, kept to merge with the server's. */
-let folderTracks: Track[] = [];
-/** The server's songs last shown, kept to merge with a rescan. */
-let serverTracks: Track[] = [];
-
-/** The server's songs, then the folder's that the server lacks. */
-function merged(server: Track[], folder: Track[]): Track[] {
-    const onServer = new Set(server.map(track => track.id));
-    return [...server, ...folder.filter(track => !onServer.has(track.id))];
-}
+let folderCatalog = emptyLibrary;
+let serverCatalog = emptyLibrary;
 
 function savedCopy(serverId: string): File {
     return new File(Paths.document, `library-${serverId.replace(/[^A-Za-z0-9-]/g, "_")}.json`);
 }
 
-function show(tracks: Track[], offline: boolean): void {
+function show(data: LibraryData, offline: boolean): void {
     const server = settings().server !== null;
-    if (server) serverTracks = tracks;
-    const all = server ? merged(tracks, folderTracks) : tracks;
+    if (server) serverCatalog = data;
+    const catalog = server ? mergeLibraries(data, folderCatalog) : data;
     useLibrary.setState({
-        tracks: all,
-        byId: new Map(all.map(track => [track.id, track])),
+        tracks: catalog.tracks,
+        catalog,
+        byId: new Map(catalog.tracks.map(track => [track.id, track])),
         status: "ready",
         source: server ? "server" : "folder",
         offline,
@@ -66,14 +62,13 @@ function show(tracks: Track[], offline: boolean): void {
 }
 
 /** Scans the music folder; failures are logged (the server's songs still show). */
-async function scanQuietly(): Promise<Track[]> {
+async function scanQuietly(): Promise<void> {
     try {
-        folderTracks = await scanFolder();
-        dropReturnedSongs(new Set(folderTracks.map(track => track.id)));
+        folderCatalog = await scanFolder();
+        dropReturnedSongs(new Set(folderCatalog.tracks.map(track => track.id)));
     } catch (error) {
         console.warn(`Couldn't scan the music folder: ${error}`);
     }
-    return folderTracks;
 }
 
 /** Shows the saved copy straight away (before the connection is up). */
@@ -83,7 +78,10 @@ export function loadSavedLibrary(): void {
 
     try {
         const file = savedCopy(server.serverId);
-        if (file.exists) show(JSON.parse(file.textSync()) as Track[], true);
+        if (file.exists) {
+            const catalog = JSON.parse(file.textSync()) as LibraryData;
+            if (Array.isArray(catalog?.tracks)) show(catalog, true);
+        }
     } catch {
         // No usable copy: wait for the server.
     }
@@ -96,9 +94,9 @@ function refreshFolder(): Promise<void> {
     return (async () => {
         if (useLibrary.getState().status === "idle") useLibrary.setState({ status: "loading" });
         try {
-            const tracks = await scanFolder();
-            dropReturnedSongs(new Set(tracks.map(track => track.id)));
-            show(tracks, false);
+            const catalog = await scanFolder();
+            dropReturnedSongs(new Set(catalog.tracks.map(track => track.id)));
+            show(catalog, false);
         } catch (error) {
             useLibrary.setState({ status: "error", error: String(error instanceof Error ? error.message : error) });
         }
@@ -110,7 +108,7 @@ export async function rescanFolder(): Promise<void> {
     if (!settings().server) return refreshLibrary();
     await scanQuietly();
     const state = useLibrary.getState();
-    if (state.status === "ready") show(serverTracks, state.offline);
+    if (state.status === "ready") show(serverCatalog, state.offline);
 }
 
 export function refreshLibrary(): Promise<void> {
@@ -121,10 +119,10 @@ export function refreshLibrary(): Promise<void> {
         await scanQuietly();
 
         try {
-            const { tracks } = await (await serverClient()).library();
-            show(tracks, false);
+            const catalog = await (await serverClient()).library();
+            show(catalog, false);
             try {
-                savedCopy(server.serverId).write(JSON.stringify(tracks));
+                savedCopy(server.serverId).write(JSON.stringify(catalog));
             } catch (error) {
                 console.warn(`Couldn't save the library for offline use: ${error}`);
             }
@@ -152,9 +150,10 @@ export function refreshLibrary(): Promise<void> {
 
 /** Forgets the server's songs (it was left): the folder's own are next. */
 export function forgetLibrary(): void {
-    serverTracks = [];
+    serverCatalog = emptyLibrary;
     useLibrary.setState({
         tracks: [],
+        catalog: emptyLibrary,
         byId: new Map(),
         status: "idle",
         source: settings().server ? "server" : "folder",

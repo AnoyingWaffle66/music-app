@@ -349,11 +349,28 @@ impl ServerCache {
                 return Ok(None);
             }
             let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-            if !name.starts_with(blake3::hash(&bytes).to_hex().as_str()) {
+            if name.split_once('.').is_some_and(|(stem, _)| stem.len() == 64)
+                && !name.starts_with(blake3::hash(&bytes).to_hex().as_str())
+            {
                 return Err("The server returned a different album cover than requested.".into());
             }
             music_core::storage::atomic_write(&path, &bytes)?;
         }
+        // Tauri's asset scope checks a relative link target without its parent.
+        // Give it the resolved image under the configured artwork directory.
+        let path = if path.is_symlink() {
+            let directory = self
+                .artwork_dir
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            let target = path.canonicalize().map_err(|error| error.to_string())?;
+            let relative = target
+                .strip_prefix(directory)
+                .map_err(|_| "The cached artwork points outside the artwork folder.")?;
+            self.artwork_dir.join(relative)
+        } else {
+            path
+        };
         Ok(Some(path.to_string_lossy().into_owned()))
     }
 
@@ -947,6 +964,39 @@ mod tests {
         assert_eq!(parse_server_uri("C:\\Music\\a.mp3"), None);
         assert_eq!(parse_server_uri("musicserver:../x.mp3"), None);
         assert_eq!(parse_server_uri("musicserver:abc"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolves_relative_artwork_links_for_the_asset_protocol() {
+        use std::os::unix::fs::symlink;
+
+        let dir = std::env::temp_dir().join(format!("cache-artwork-{}", uuid_suffix()));
+        let artwork_dir = dir.join("artwork");
+        fs::create_dir_all(&artwork_dir).unwrap();
+        let cache = ServerCache::in_dirs(&dir, artwork_dir.clone()).unwrap();
+
+        let track = "00000000-0000-0000-0000-000000000001.jpg";
+        let release = "00000000-0000-0000-0000-000000000002.jpg";
+        let artist = "00000000-0000-0000-0000-000000000003.jpg";
+        let fallback_track = "00000000-0000-0000-0000-000000000004.jpg";
+        let outside = "00000000-0000-0000-0000-000000000005.jpg";
+        fs::write(artwork_dir.join(track), b"cover").unwrap();
+        symlink(track, artwork_dir.join(release)).unwrap();
+        symlink(release, artwork_dir.join(artist)).unwrap();
+        symlink(release, artwork_dir.join(fallback_track)).unwrap();
+        fs::write(dir.join("outside.jpg"), b"outside").unwrap();
+        symlink("../outside.jpg", artwork_dir.join(outside)).unwrap();
+
+        tauri::async_runtime::block_on(async {
+            for name in [track, release, artist, fallback_track] {
+                let resolved = cache.album_artwork(name).await.unwrap().unwrap();
+                assert_eq!(PathBuf::from(resolved), artwork_dir.join(track));
+            }
+            assert!(cache.album_artwork(outside).await.is_err());
+        });
+
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Against a running music-server whose library holds at least one song:

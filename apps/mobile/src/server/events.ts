@@ -1,9 +1,10 @@
-import type { RemoteCommand } from "@music/api-client";
+import { scanProgressSchema, type RemoteCommand } from "@music/api-client";
 import { ServerEvents, type ServerEvent } from "@music/sync";
 import * as Ssh from "../../modules/music-ssh";
 import type { DownloadUpdate, OnlineTrack } from "@music/shared-types";
 import { loadCollections } from "../library/collections-store";
 import { loadDeletedSongs, useDeletedSongs } from "../library/deleted-songs";
+import { recoverServerScanProgress, setServerScanProgress } from "../library/folder";
 import { refreshLibrary } from "../library/library-store";
 import { syncDownloads } from "../offline/downloads";
 import { applyImportEvent, loadImports, useImports } from "../spotify/import-store";
@@ -31,6 +32,7 @@ function reloadLibrarySoon(): void {
 
 /** Everything that may have changed while not listening. */
 function catchUp(): void {
+    void recoverServerScanProgress(async () => (await serverClient()).libraryStatus()).catch(() => {});
     reloadLibrarySoon();
     void loadCollections().then(() => syncDownloads());
     void loadDevices();
@@ -48,6 +50,11 @@ async function handle(event: ServerEvent): Promise<void> {
         case "library":
             reloadLibrarySoon();
             return;
+        case "libraryProgress": {
+            const progress = scanProgressSchema.nullable().safeParse(event.payload);
+            if (progress.success) setServerScanProgress(progress.data);
+            return;
+        }
         case "collections": {
             const by = (event.payload as { by?: string | null } | undefined)?.by;
             if (by && by === events.deviceId) return;
@@ -95,6 +102,7 @@ async function handle(event: ServerEvent): Promise<void> {
             // As on the desktop: the phone goes back to its own music folder.
             const server = settings().server;
             events.stop();
+            setServerScanProgress(null);
             if (server) void forgetServerData(server.serverId);
             notify("The server was removed from the desktop app. This phone now plays its own music folder.");
             return;
@@ -102,6 +110,7 @@ async function handle(event: ServerEvent): Promise<void> {
         case "unauthorized":
             // The server forgot this phone: reconnecting pairs it again.
             events.stop();
+            setServerScanProgress(null);
             connectionLost("The server asked this phone to pair again.");
             return;
     }
@@ -112,5 +121,8 @@ export const events = new ServerEvents({
     client: serverClient,
     onEvent: handle,
     transportUp: async () => Ssh.isConnected(),
-    onTransportLost: () => connectionLost(),
+    onTransportLost: () => {
+        setServerScanProgress(null);
+        connectionLost();
+    },
 });

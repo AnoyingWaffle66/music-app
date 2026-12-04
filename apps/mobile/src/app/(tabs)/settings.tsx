@@ -13,6 +13,7 @@ import { CACHE_LIMITS_MB, clearCache, storageUse, trimCache, type StorageUse } f
 import { deviceName, serverClient, useSession } from "../../server/session";
 import { settings, updateSettings, useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
+import { LibraryScanBars } from "../../ui/LibraryScanBars";
 import { formatBytes, songCount } from "../../ui/format";
 import { promptText } from "../../ui/prompt-store";
 import { notify, previewToast } from "../../ui/toast-store";
@@ -148,6 +149,7 @@ export default function SettingsScreen() {
                         />
                     )}
                 </View>
+                <LibraryScanBars />
                 <Text style={styles.note}>
                     {server
                         ? "Its songs that the server doesn't have are uploaded to it, keeping their folders, and play from here."

@@ -15,7 +15,8 @@ use std::{
     time::Duration,
 };
 
-use music_core::{library as core_library, track::Track};
+use music_core::{library::{self as core_library, LibraryData}, track::Track};
+use core_library::progress::{CallbackProgress, ScanProgress};
 use notify::{RecursiveMode, Watcher};
 use serde::Serialize;
 
@@ -33,6 +34,7 @@ pub const UPLOAD_TEMP_PREFIX: &str = ".upload-";
 pub struct LibraryStatus {
     pub library_path: Option<String>,
     pub scanning: bool,
+    pub progress: Option<ScanProgress>,
     pub track_count: usize,
     /// Unix ms of the last finished scan.
     pub scanned_at: Option<i64>,
@@ -43,49 +45,79 @@ pub struct LibraryStatus {
 #[derive(Default)]
 struct Snapshot {
     root: Option<PathBuf>,
-    /// Sorted by title, with relative uris.
-    tracks: Vec<Track>,
+    /// Scanner query results, with relative URIs.
+    data: LibraryData,
     /// Track id → absolute path.
     paths: HashMap<String, PathBuf>,
     scanning: bool,
+    progress: Option<(uuid::Uuid, ScanProgress)>,
     scanned_at: Option<i64>,
     error: Option<String>,
 }
 
 pub struct Library {
     snapshot: RwLock<Snapshot>,
-    /// Where the scan index (unchanged files aren't re-read) is kept.
-    index_path: PathBuf,
+    /// Owns the scanner database and its artwork cache.
+    cache_dir: PathBuf,
     /// Set when another scan is wanted while one runs; it runs once more.
     rescan: AtomicBool,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// Told whenever the songs change (scan, upload, removal).
     on_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    on_progress: Mutex<Option<ProgressListener>>,
 }
+
+type ProgressListener = Box<dyn Fn(Option<ScanProgress>) + Send + Sync>;
 
 /// `path` relative to `root`, with `/` separators.
 pub fn relative_uri(root: &Path, path: &Path) -> String {
     path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
 
-fn by_title(tracks: &mut [Track]) {
-    tracks.sort_by_cached_key(|track| track.title.to_lowercase());
-}
-
 impl Library {
-    pub fn new(index_path: PathBuf) -> Arc<Self> {
+    pub fn new(cache_dir: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             snapshot: RwLock::new(Snapshot::default()),
-            index_path,
+            cache_dir,
             rescan: AtomicBool::new(false),
             watcher: Mutex::new(None),
             on_change: Mutex::new(None),
+            on_progress: Mutex::new(None),
         })
     }
 
     /// Sets what to call when the songs change. Called without locks held.
     pub fn set_on_change(&self, callback: impl Fn() + Send + Sync + 'static) {
         *self.on_change.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::new(callback));
+    }
+
+    /// The listener receives ordered updates and must not call back into the library.
+    pub fn set_on_progress(&self, callback: impl Fn(Option<ScanProgress>) + Send + Sync + 'static) {
+        *self.on_progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(callback));
+    }
+
+    fn notify_progress(&self, progress: Option<ScanProgress>) {
+        if let Some(callback) = self.on_progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+            callback(progress);
+        }
+    }
+
+    fn report_progress(&self, root: &Path, scan_id: uuid::Uuid, progress: Option<ScanProgress>) {
+        let mut snapshot = self.write();
+        if snapshot.root.as_deref() == Some(root)
+            && (progress.is_some() || snapshot.progress.is_some_and(|(active, _)| active == scan_id))
+        {
+            snapshot.progress = progress.map(|progress| (scan_id, progress));
+            self.notify_progress(progress);
+        }
+    }
+
+    fn scan_path(&self, root: &Path) -> Result<LibraryData, String> {
+        let scan_id = uuid::Uuid::new_v4();
+        let reporter = CallbackProgress(|progress| self.report_progress(root, scan_id, Some(progress)));
+        let result = core_library::scan_music_folder_with_progress(root, &self.cache_dir, None, &reporter);
+        self.report_progress(root, scan_id, None);
+        result
     }
 
     fn changed(&self) {
@@ -109,14 +141,19 @@ impl Library {
         LibraryStatus {
             library_path: snapshot.root.as_ref().map(|root| root.to_string_lossy().into_owned()),
             scanning: snapshot.scanning,
-            track_count: snapshot.tracks.len(),
+            progress: snapshot.progress.map(|(_, progress)| progress),
+            track_count: snapshot.data.tracks.len(),
             scanned_at: snapshot.scanned_at,
             error: snapshot.error.clone(),
         }
     }
 
     pub fn tracks(&self) -> Vec<Track> {
-        self.read().tracks.clone()
+        self.read().data.tracks.clone()
+    }
+
+    pub fn catalog(&self) -> LibraryData {
+        self.read().data.clone()
     }
 
     pub fn root(&self) -> Option<PathBuf> {
@@ -132,7 +169,7 @@ impl Library {
     }
 
     pub fn track(&self, id: &str) -> Option<Track> {
-        self.read().tracks.iter().find(|track| track.id == id).cloned()
+        self.read().data.tracks.iter().find(|track| track.id == id).cloned()
     }
 
     /// Points the library at `root` (None: no library) and whether to watch
@@ -143,6 +180,9 @@ impl Library {
             let changed = snapshot.root != root;
 
             if changed {
+                if snapshot.progress.is_some() {
+                    self.notify_progress(None);
+                }
                 *snapshot = Snapshot { root: root.clone(), scanning: snapshot.scanning, ..Snapshot::default() };
             }
 
@@ -187,11 +227,11 @@ impl Library {
                 self.write().scanning = false;
                 break;
             };
-            let index_path = self.index_path.clone();
+            let library = Arc::clone(&self);
             let scan_root = root.clone();
 
             let result = tokio::task::spawn_blocking(move || {
-                core_library::scan_music_folder(scan_root.to_string_lossy().into_owned(), index_path)
+                library.scan_path(&scan_root)
             })
             .await
             .map_err(|error| error.to_string())
@@ -205,21 +245,9 @@ impl Library {
                     self.rescan.store(true, Ordering::SeqCst);
                 } else {
                     match result {
-                        Ok(tracks) => {
-                            snapshot.paths = tracks
-                                .iter()
-                                .map(|track| (track.id.clone(), PathBuf::from(&track.uri)))
-                                .collect();
-                            snapshot.tracks = tracks
-                                .into_iter()
-                                .map(|mut track| {
-                                    track.uri = relative_uri(&root, Path::new(&track.uri));
-                                    track.source_id = "server".into();
-                                    track
-                                })
-                                .collect();
-                            snapshot.error = None;
-                            println!("Library scanned: {} songs", snapshot.tracks.len());
+                        Ok(data) => {
+                            Self::publish(&mut snapshot, &root, data);
+                            println!("Library scanned: {} songs", snapshot.data.tracks.len());
                         }
                         Err(error) => {
                             eprintln!("Library scan failed: {}", error);
@@ -246,47 +274,56 @@ impl Library {
         self.changed();
     }
 
-    /// Takes a song out of the library (its file was moved away).
-    pub fn remove(&self, id: &str) {
-        let mut snapshot = self.write();
-        snapshot.tracks.retain(|track| track.id != id);
-        snapshot.paths.remove(id);
-        drop(snapshot);
-        self.changed();
+    fn publish(snapshot: &mut Snapshot, root: &Path, mut data: LibraryData) {
+        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        snapshot.paths = data.tracks.iter()
+            .map(|track| (track.id.clone(), PathBuf::from(&track.uri)))
+            .collect();
+        for track in &mut data.tracks {
+            track.uri = relative_uri(&canonical_root, Path::new(&track.uri));
+            track.source_id = "server".into();
+        }
+        snapshot.data = data;
+        snapshot.error = None;
     }
 
-    /// Adds a file just placed in the library (an upload) without a full
-    /// rescan. Returns its track with a relative uri.
-    pub fn add_file(&self, path: &Path) -> Option<Track> {
-        let mut track = core_library::create_track(path)?;
-        let mut snapshot = self.write();
-        let root = snapshot.root.clone()?;
-
-        track.uri = relative_uri(&root, path);
-        track.source_id = "server".into();
-
-        let album = track.album.as_ref().map(|name| name.to_lowercase());
-        track.album_art = snapshot.tracks.iter().find_map(|existing| {
-            let same_album = album.as_ref().is_some_and(|album| {
-                existing.album.as_ref().is_some_and(|name| name.to_lowercase() == *album)
-            });
-            if existing.id == track.id || same_album { existing.album_art.clone() } else { None }
-        });
-
-        snapshot.tracks.retain(|existing| existing.id != track.id);
-        snapshot.tracks.push(track.clone());
-        by_title(&mut snapshot.tracks);
-        snapshot.paths.insert(track.id.clone(), path.to_path_buf());
-
-        // A scan that's running may have walked past this file already.
-        if snapshot.scanning {
-            self.rescan.store(true, Ordering::SeqCst);
+    fn refresh_catalog(&self, root: &Path) -> Option<()> {
+        let data = match self.scan_path(root) {
+            Ok(data) => data,
+            Err(error) => {
+                self.set_problem(Some(error));
+                return None;
+            }
+        };
+        {
+            let mut snapshot = self.write();
+            if snapshot.root.as_deref() != Some(root) {
+                return None;
+            }
+            if snapshot.scanning {
+                self.rescan.store(true, Ordering::SeqCst);
+            }
+            Self::publish(&mut snapshot, root, data);
         }
-
-        drop(snapshot);
         self.changed();
+        Some(())
+    }
 
-        Some(track)
+    /// Updates scanner queries after a song's file was moved away.
+    pub fn remove(&self, _id: &str) {
+        if let Some(root) = self.root() {
+            self.refresh_catalog(&root);
+        }
+    }
+
+    /// Indexes an uploaded, edited, or restored file and returns its listing entry.
+    pub fn add_file(&self, path: &Path) -> Option<Track> {
+        let root = self.root()?;
+        let path = path.canonicalize().ok()?;
+        self.refresh_catalog(&root)?;
+        let snapshot = self.read();
+        let id = snapshot.paths.iter().find_map(|(id, stored)| (stored == &path).then_some(id))?;
+        snapshot.data.tracks.iter().find(|track| &track.id == id).cloned()
     }
 
     fn set_watch(self: &Arc<Self>, root: Option<PathBuf>) {

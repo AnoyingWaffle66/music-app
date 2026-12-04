@@ -131,6 +131,8 @@ mod tests {
 
     fn track(id: &str, title: &str, artist: &str, duration: f64) -> Track {
         Track {
+            album_key: None,
+            artist_keys: vec![],
             id: id.into(),
             title: title.into(),
             artist: Some(artist.into()),

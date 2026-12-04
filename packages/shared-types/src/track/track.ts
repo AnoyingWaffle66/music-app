@@ -3,6 +3,8 @@ export interface Track {
     title: string;
     artist?: string;
     album?: string;
+    albumKey?: string;
+    artistKeys?: string[];
     genre?: string;
     year?: number;
     trackNumber?: number;
@@ -12,7 +14,7 @@ export interface Track {
     isrc?: string;
     musicbrainzRecordingId?: string;
     coverArt?: string;
-    /** Content-addressed image shared by the album’s tracks. */
+    /** Scanner artwork shared by the album’s tracks. */
     albumArt?: string;
 
     // Identifies where the track is located.

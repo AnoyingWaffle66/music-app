@@ -1,21 +1,33 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use music_core::{library, track::Track};
-use tauri::{AppHandle, Manager};
+use music_core::library::{
+    self,
+    progress::{CallbackProgress, ScanProgress},
+    LibraryData,
+};
+use tauri::{ipc::Channel, AppHandle, Manager};
 
 use super::artwork_cache_dir;
 
 #[tauri::command]
-pub async fn scan_music_folder(app: AppHandle, path: String) -> Result<Vec<Track>, String> {
-    let index_path = app
+pub async fn scan_music_folder(
+    app: AppHandle,
+    path: String,
+    progress: Channel<ScanProgress>,
+) -> Result<LibraryData, String> {
+    let cache_dir = app
         .path()
         .app_cache_dir()
-        .map_err(|error| format!("Failed to locate application cache: {}", error))?
-        .join("library-index.json");
+        .map_err(|error| format!("Failed to locate application cache: {}", error))?;
 
-    tauri::async_runtime::spawn_blocking(move || library::scan_music_folder(path, index_path))
-        .await
-        .map_err(|error| format!("Music scanning task failed: {}", error))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let reporter = CallbackProgress(|update| {
+            let _ = progress.send(update);
+        });
+        library::scan_music_folder_with_progress(path, &cache_dir, None, &reporter)
+    })
+    .await
+    .map_err(|error| format!("Music scanning task failed: {}", error))?
 }
 
 /// The cached cover of the song at `path` (a file, or a server song).
@@ -65,6 +77,7 @@ pub fn default_music_folder(app: AppHandle) -> Result<String, String> {
         .map_err(|error| format!("Can't find a folder for music: {}", error))?;
     let folder = base.join("Music Player");
 
-    std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't create {}: {}", folder.display(), error))?;
+    std::fs::create_dir_all(&folder)
+        .map_err(|error| format!("Couldn't create {}: {}", folder.display(), error))?;
     Ok(folder.to_string_lossy().into_owned())
 }

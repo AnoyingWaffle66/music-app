@@ -12,6 +12,7 @@ import { useSession } from "../../server/session";
 import { useSettings } from "../../settings";
 import { pickMusicFolder } from "../../library/folder";
 import { Button } from "../../ui/Button";
+import { LibraryScanBars } from "../../ui/LibraryScanBars";
 import { songCount } from "../../ui/format";
 import { useSearchQuery } from "../../ui/search-query";
 import { colors } from "../../ui/theme";
@@ -117,6 +118,7 @@ export default function SongsScreen() {
             ) : (
                 search.pending && <ActivityIndicator color={colors.muted} />
             )}
+            <LibraryScanBars />
             {status === "error" && scope === "library" && <Text style={styles.error}>{error}</Text>}
             {scope === "online" && search.error && (
                 <Pressable onPress={search.retry}>

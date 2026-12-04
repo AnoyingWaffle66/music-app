@@ -1,6 +1,7 @@
+import { emptyLibrary } from "@music/library";
 import { Directory } from "expo-file-system";
 import { create } from "zustand";
-import type { Track } from "@music/shared-types";
+import { initialScanProgress, type LibraryData, type ScanProgress, type Track } from "@music/shared-types";
 import * as Core from "../../modules/music-core";
 import { settings, updateSettings } from "../settings";
 
@@ -25,6 +26,25 @@ export const useFolder = create<FolderState>(() => ({
     paths: new Map(),
     permission: "unknown",
 }));
+
+export const useLibraryScanProgress = create<{ local: ScanProgress | null; server: ScanProgress | null }>(() => ({
+    local: null,
+    server: null,
+}));
+
+let activeScan = 0;
+let serverProgressVersion = 0;
+
+export function setServerScanProgress(progress: ScanProgress | null) {
+    serverProgressVersion++;
+    useLibraryScanProgress.setState({ server: progress });
+}
+
+export async function recoverServerScanProgress(read: () => Promise<{ progress?: ScanProgress | null }>) {
+    const version = serverProgressVersion;
+    const { progress } = await read();
+    if (version === serverProgressVersion) setServerScanProgress(progress ?? null);
+}
 
 /** The folder's file for a song, or null when it isn't in the folder. */
 export function folderPath(trackId: string): string | null {
@@ -109,19 +129,29 @@ export function chooseDefaultMusicFolder(): string {
 }
 
 /**
- * Scans the music folder (unchanged files come from music-core's index,
+ * Scans the music folder (unchanged files come from the scanner database,
  * so rescans are quick). Empty when there's no folder or no permission.
  */
-export async function scanFolder(): Promise<Track[]> {
+export async function scanFolder(): Promise<LibraryData> {
     const folder = settings().musicFolder;
     if (!folder || !(await ensureFolderPermission(false))) {
         useFolder.setState({ paths: new Map() });
-        return [];
+        return emptyLibrary;
     }
 
-    const tracks = await Core.call<Track[]>("scanMusicFolder", { path: folder });
-    useFolder.setState({ paths: new Map(tracks.map(track => [track.id, track.uri])) });
-    return tracks;
+    const scan = ++activeScan;
+    const subscription = Core.onScanProgress(({ scanId, progress }) => {
+        if (scanId === scan && scan === activeScan) useLibraryScanProgress.setState({ local: progress });
+    });
+    useLibraryScanProgress.setState({ local: initialScanProgress });
+    try {
+        const catalog = await Core.call<LibraryData>("scanMusicFolder", { path: folder, scanId: scan });
+        if (scan === activeScan) useFolder.setState({ paths: new Map(catalog.tracks.map(track => [track.id, track.uri])) });
+        return catalog;
+    } finally {
+        subscription.remove();
+        if (scan === activeScan) useLibraryScanProgress.setState({ local: null });
+    }
 }
 
 /** Whether a song's uri is a file in the folder (not a server song). */

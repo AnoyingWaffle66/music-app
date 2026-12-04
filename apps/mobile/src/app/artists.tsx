@@ -15,7 +15,7 @@ export default function ArtistsScreen() {
 
     const shown = useMemo(() => {
         const text = filter.trim().toLowerCase();
-        return text ? artists.filter(artist => artist.key.includes(text)) : artists;
+        return text ? artists.filter(artist => artist.name.toLowerCase().includes(text)) : artists;
     }, [artists, filter]);
 
     const renderItem = useCallback(({ item }: { item: Artist }) => <ArtistRow artist={item} />, []);
@@ -50,7 +50,7 @@ const ArtistRow = memo(function ArtistRow({ artist }: { artist: Artist }) {
             onPress={() => router.push({ pathname: "/artist/[key]", params: { key: artist.key } })}
             style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surface }]}
         >
-            <Cover trackId={artist.tracks[0]?.id} size={52} style={{ borderRadius: 26 }} />
+            <Cover albumArt={artist.artwork} trackId={artist.tracks[0]?.id} size={52} style={{ borderRadius: 26 }} />
             <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.name} numberOfLines={1}>
                     {artist.name}

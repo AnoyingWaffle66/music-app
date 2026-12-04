@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { Track } from "@music/shared-types";
+import type { LibraryData, Track } from "@music/shared-types";
+import { emptyLibrary, mergeLibraries } from "@music/library";
 import { invoke } from "@tauri-apps/api/core";
 import { scanMusicFolder } from "../music-library";
 import { loadSettings, mergeSettings } from "../settings";
@@ -13,6 +14,7 @@ export type LibrarySource = "local" | "server";
 interface LibraryState {
     /** Every scanned track, sorted by title. */
     tracks: Track[];
+    catalog: LibraryData;
     byId: Map<string, Track>;
     musicFolder: string | null;
     status: ScanStatus;
@@ -35,7 +37,7 @@ interface LibraryState {
     refreshQuietly: () => Promise<void>;
     /**
      * Adds or replaces tracks (e.g. a finished download) without rescanning,
-     * keeping the title order.
+     * while refreshing the scanner's listing.
      */
     addTracks: (tracks: Track[]) => void;
     /** Removes tracks by id (e.g. a file replaced by one at a new path). */
@@ -44,20 +46,27 @@ interface LibraryState {
     selectMusicFolder: () => Promise<void>;
 }
 
-/** Same order as the Rust scanner: lowercased title. */
-function byTitle(a: Track, b: Track): number {
-    const x = a.title.toLowerCase();
-    const y = b.title.toLowerCase();
-    return x < y ? -1 : x > y ? 1 : 0;
+function mergeTracks(existing: Track[], added: Track[]): Track[] {
+    const byId = new Map(existing.map(track => [track.id, track]));
+    for (const track of added) byId.set(track.id, track);
+    return [...byId.values()];
 }
 
-function mergeTracks(existing: Track[], added: Track[]): Track[] {
-    const addedIds = new Set(added.map(track => track.id));
+let pendingRefresh: ReturnType<typeof setTimeout> | undefined;
 
-    return existing
-        .filter(track => !addedIds.has(track.id))
-        .concat(added)
-        .sort(byTitle);
+function scheduleCatalogRefresh() {
+    if (pendingRefresh !== undefined) return;
+    pendingRefresh = setTimeout(() => {
+        pendingRefresh = undefined;
+        const library = useLibraryStore.getState();
+        if (library.status === "scanning") {
+            scheduleCatalogRefresh();
+        } else if (library.source === "server") {
+            void library.refreshQuietly();
+        } else if (library.musicFolder) {
+            void library.scan(library.musicFolder).catch(error => console.warn(error));
+        }
+    }, 250);
 }
 
 /**
@@ -90,9 +99,9 @@ export function isServerLibrary(): boolean {
 }
 
 /** The server's songs: fresh when connected, else the copy saved last time. */
-async function fetchServerTracks(): Promise<{ tracks: Track[]; offline: boolean }> {
+async function fetchServerTracks(): Promise<{ catalog: LibraryData; offline: boolean }> {
     const connection = loadSettings().server;
-    if (!connection) return { tracks: [], offline: false };
+    if (!connection) return { catalog: emptyLibrary, offline: false };
 
     // Lazy: the server session imports stores that import this one.
     const { serverClient } = await import("../server/server-session");
@@ -102,17 +111,19 @@ async function fetchServerTracks(): Promise<{ tracks: Track[]; offline: boolean 
         const listing = await (await serverClient()).library();
         const tracks = listing.tracks.map(track => ({ ...track, uri: serverTrackUri(track.id, track.uri) }));
 
+        const catalog = { ...listing, tracks };
         void invoke("server_library_save", {
             serverId: connection.serverId,
-            contents: JSON.stringify(tracks),
+            contents: JSON.stringify(catalog),
         }).catch(error => console.error(`Failed to save the server library for offline use: ${error}`));
 
-        return { tracks, offline: false };
+        return { catalog, offline: false };
     } catch (error) {
         if (!(error instanceof ApiError && error.kind === "network")) throw error;
 
         const saved = await invoke<string | null>("server_library_load", { serverId: connection.serverId });
-        return { tracks: saved === null ? [] : (JSON.parse(saved) as Track[]), offline: true };
+        const catalog = saved === null ? null : (JSON.parse(saved) as LibraryData);
+        return { catalog: Array.isArray(catalog?.tracks) ? catalog : emptyLibrary, offline: true };
     }
 }
 
@@ -121,30 +132,28 @@ async function fetchServerTracks(): Promise<{ tracks: Track[]; offline: boolean 
  * music-folder songs the server doesn't have yet (sync uploads them).
  * Songs on both play from the local file (the native side is told which).
  */
-async function loadServerTracks(): Promise<{ tracks: Track[]; offline: boolean }> {
+async function loadServerTracks(): Promise<{ catalog: LibraryData; offline: boolean }> {
     const folder = loadSettings().musicFolder;
     const [server, local] = await Promise.all([
         fetchServerTracks(),
-        folder ? scanMusicFolder(folder).catch(() => [] as Track[]) : Promise.resolve([] as Track[]),
+        folder ? scanMusicFolder(folder).catch(() => emptyLibrary) : Promise.resolve(emptyLibrary),
     ]);
 
-    const onServer = new Set(server.tracks.map(track => track.id));
+    const onServer = new Set(server.catalog.tracks.map(track => track.id));
     const localFiles: Record<string, string> = {};
-    const localOnly: Track[] = [];
 
-    for (const track of local) {
+    for (const track of local.tracks) {
         if (onServer.has(track.id)) localFiles[track.id] = track.uri;
-        else localOnly.push(track);
     }
 
     void invoke("server_set_local_files", { files: localFiles }).catch(() => {});
 
-    const tracks = localOnly.length > 0 ? mergeTracks(server.tracks, localOnly) : server.tracks;
-    return { tracks, offline: server.offline };
+    return { catalog: mergeLibraries(server.catalog, local), offline: server.offline };
 }
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
     tracks: [],
+    catalog: emptyLibrary,
     byId: new Map(),
     musicFolder: null,
     status: "idle",
@@ -158,7 +167,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         removedDuringScan = new Set();
 
         try {
-            const found = await scanMusicFolder(folder);
+            const catalog = await scanMusicFolder(folder);
+            const found = catalog.tracks;
             const scanned =
                 removedDuringScan.size > 0
                     ? found.filter(track => !removedDuringScan.has(track.id))
@@ -177,6 +187,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
             set({
                 tracks,
+                catalog,
                 byId: new Map(tracks.map(track => [track.id, track])),
                 status: "ready",
                 source: "local",
@@ -197,10 +208,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
             set({ status: "scanning", error: null, musicFolder: settings.musicFolder });
 
             try {
-                const { tracks, offline } = await loadServerTracks();
+                const { catalog, offline } = await loadServerTracks();
+                const { tracks } = catalog;
 
                 set({
                     tracks,
+                    catalog,
                     byId: new Map(tracks.map(track => [track.id, track])),
                     status: "ready",
                     source: "server",
@@ -218,7 +231,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         const folder = settings.musicFolder ?? get().musicFolder;
 
         if (!folder) {
-            set({ tracks: [], byId: new Map(), status: "idle", source: "local", offline: false });
+            set({ tracks: [], catalog: emptyLibrary, byId: new Map(), status: "idle", source: "local", offline: false });
             return [];
         }
 
@@ -229,11 +242,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         if (get().source !== "server" || get().status === "scanning") return;
 
         try {
-            const { tracks, offline } = await loadServerTracks();
+            const { catalog, offline } = await loadServerTracks();
+            const { tracks } = catalog;
 
             if (get().source !== "server") return;
 
-            set({ tracks, byId: new Map(tracks.map(track => [track.id, track])), offline, error: null });
+            set({ tracks, catalog, byId: new Map(tracks.map(track => [track.id, track])), offline, error: null });
         } catch (error) {
             console.warn(`Couldn't refresh the server's songs: ${error}`);
         }
@@ -241,6 +255,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     addTracks: added => {
         if (added.length === 0) return;
+        scheduleCatalogRefresh();
 
         if (get().status === "scanning") {
             addedDuringScan.push(...added);
@@ -255,6 +270,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
     removeTracks: ids => {
         if (ids.length === 0) return;
+        scheduleCatalogRefresh();
 
         const removed = new Set(ids);
         addedDuringScan = addedDuringScan.filter(track => !removed.has(track.id));

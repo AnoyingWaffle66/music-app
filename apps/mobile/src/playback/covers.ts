@@ -74,7 +74,10 @@ export function cachedCover(trackId: string): string | null {
 
 /** The cover embedded in a song in the music folder. */
 async function fromFolder(trackId: string, path: string): Promise<string | null> {
-    const extracted = await Core.call<string | null>("artwork", { path });
+    const artwork = useLibrary.getState().byId.get(trackId)?.coverArt;
+    const extracted = artwork
+        ? await Core.call<string | null>("albumArtwork", { name: artwork })
+        : await Core.call<string | null>("artwork", { path });
     if (!extracted) {
         missing.add(trackId);
         return null;
@@ -192,7 +195,7 @@ function useEmbeddedCover(trackId: string | null | undefined): string | null | u
 const albumRequests = new Map<string, Promise<string | null>>();
 
 function ensureAlbumCover(name: string): Promise<string | null> {
-    if (!/^[a-f0-9]{64}\.(jpg|png|webp|gif|bmp|tiff|avif)$/.test(name)) {
+    if (!/^(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.(jpe?g|png|webp|gif|bmp|tiff?|avif)$/.test(name)) {
         return Promise.resolve(null);
     }
     const pending = albumRequests.get(name);

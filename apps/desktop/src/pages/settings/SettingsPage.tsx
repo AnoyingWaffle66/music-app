@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { FolderIcon } from "../../components/icons/icons";
+import { LibraryScanBars } from "../../components/library-scan/LibraryScanBars";
 import { useLibraryStore } from "../../stores/library-store";
 import { setActiveSettingsSection, useSettingsNavStore } from "../../stores/ui-store";
 import { IdleModeSection } from "./IdleModeSection";
@@ -124,6 +125,7 @@ export function SettingsPage() {
                         {musicFolder ? "Change folder" : "Select folder"}
                     </button>
                 </div>
+                <LibraryScanBars />
             </section>
 
             <ServerSection />

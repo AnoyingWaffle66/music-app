@@ -1,134 +1,107 @@
-﻿import type { Track } from "@music/shared-types";
+import type { AlbumEntry, ArtistEntry, LibraryData, Track } from "@music/shared-types";
 
-export interface MusicLibrary {
-    tracks: Track[];
-}
-
-/*
- * Albums and artists, grouped from the library's tracks (the server has no
- * album or artist lists of its own). Shared by the desktop and mobile apps.
- */
-
-export interface Album {
-    key: string;
-    name: string;
-    /** The album's artist, "Various artists" when it has several. */
-    artist: string;
-    year?: number;
+export interface Album extends Omit<AlbumEntry, "albumArt"> {
     albumArt?: string;
-    /** In album order (disc, then track number). */
     tracks: Track[];
 }
 
-export interface Artist {
-    key: string;
-    name: string;
+export interface Artist extends Omit<ArtistEntry, "artwork"> {
+    artwork?: string;
     tracks: Track[];
     albums: number;
 }
 
-export const VARIOUS_ARTISTS = "Various artists";
-export const UNKNOWN_ARTIST = "Unknown artist";
+export const emptyLibrary: LibraryData = { tracks: [], albums: [], artists: [], years: [] };
 
-/**
- * Everyone credited: "A, B feat. C & D" → A, B, C, D. Commas split (except
- * before "The …", as in "Tyler, The Creator"); "&" only after "feat.", so
- * "Simon & Garfunkel" stays one name.
- */
-export function artistNames(artist: string | undefined): string[] {
-    if (!artist) return [];
-    const [main, ...featured] = artist.split(/\s+(?:feat\.?|ft\.?|featuring)\s+/i);
-    const names = [
-        ...main.split(/,(?!\s*the\s)\s*/i),
-        ...featured.flatMap(part => part.split(/\s*(?:,|&)\s*/)),
-    ];
-    return [...new Set(names.map(name => name.trim()).filter(Boolean))];
+function union<T>(first: T[], second: T[]): T[] {
+    return [...new Set([...first, ...second])];
 }
 
-/** "Daft Punk, Pharrell Williams" → "Daft Punk". */
-export function primaryArtist(artist: string | undefined): string | null {
-    return artistNames(artist)[0] ?? null;
-}
-
-export const albumKey = (album: string) => album.trim().toLowerCase();
-export const artistKey = (artist: string) => artist.trim().toLowerCase();
-
-const byName = (a: { name: string }, b: { name: string }) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
-
-/** Disc, then track number, then title. */
-export function albumOrder(a: Track, b: Track): number {
-    return (
-        (a.discNumber ?? 1) - (b.discNumber ?? 1) ||
-        (a.trackNumber ?? 0) - (b.trackNumber ?? 0) ||
-        a.title.localeCompare(b.title)
-    );
-}
-
-export function groupAlbums(tracks: Track[]): Album[] {
-    const groups = new Map<string, Track[]>();
-    for (const track of tracks) {
-        if (!track.album?.trim()) continue;
-        const key = albumKey(track.album);
-        const group = groups.get(key);
-        if (group) group.push(track);
-        else groups.set(key, [track]);
+function mergeOrdered<T>(first: T[], second: T[], key: (item: T) => string | number): T[] {
+    const merged: T[] = [];
+    let index = 0;
+    for (const item of second) {
+        const value = key(item);
+        while (index < first.length && key(first[index]!) <= value) merged.push(first[index++]!);
+        merged.push(item);
     }
-
-    return [...groups.entries()]
-        .map(([key, songs]) => {
-            songs.sort(albumOrder);
-            const artists = new Set(songs.map(song => primaryArtist(song.artist)).filter(Boolean));
-            return {
-                key,
-                name: songs[0].album!.trim(),
-                artist: artists.size === 1 ? [...artists][0]! : artists.size === 0 ? UNKNOWN_ARTIST : VARIOUS_ARTISTS,
-                year: songs.find(song => song.year)?.year,
-                albumArt: songs.find(song => song.albumArt)?.albumArt,
-                tracks: songs,
-            };
-        })
-        .sort(byName);
+    return merged.concat(first.slice(index));
 }
 
-export function groupArtists(tracks: Track[]): Artist[] {
-    const groups = new Map<string, { name: string; tracks: Track[] }>();
-    for (const track of tracks) {
-        for (const name of artistNames(track.artist)) {
-            const key = artistKey(name);
-            const group = groups.get(key);
-            if (group) group.tracks.push(track);
-            else groups.set(key, { name, tracks: [track] });
-        }
+/** Combines query results from a paired server and the device's local database. */
+export function mergeLibraries(server: LibraryData, local: LibraryData): LibraryData {
+    const serverIds = new Set(server.tracks.map(track => track.id));
+    const albums = new Map(server.albums.map(album => [album.key, album]));
+    const artists = new Map(server.artists.map(artist => [artist.key, artist]));
+    const years = new Map(server.years.map(year => [year.year, year]));
+    const localTracks = new Map(local.tracks.map(track => [track.id, track]));
+    const addedAlbums: AlbumEntry[] = [];
+    const addedArtists: ArtistEntry[] = [];
+    const addedYears: LibraryData["years"] = [];
+
+    for (const album of local.albums) {
+        const added = album.trackIds.filter(id => !serverIds.has(id));
+        if (!added.length) continue;
+        const current = albums.get(album.key);
+        const duration = added.length === album.trackIds.length
+            ? album.duration
+            : added.reduce((total, id) => total + (localTracks.get(id)?.duration ?? 0), 0);
+        const merged = {
+            ...(current ?? album),
+            duration: current?.duration == null && duration == null ? null : (current?.duration ?? 0) + (duration ?? 0),
+            trackIds: union(current?.trackIds ?? [], added),
+        };
+        albums.set(album.key, merged);
+        if (!current) addedAlbums.push(merged);
     }
-
-    return [...groups.entries()]
-        .map(([key, { name, tracks: songs }]) => ({
-            key,
-            name,
-            tracks: songs,
-            albums: new Set(songs.map(song => song.album && albumKey(song.album)).filter(Boolean)).size,
-        }))
-        .sort(byName);
+    for (const artist of local.artists) {
+        const added = artist.trackIds.filter(id => !serverIds.has(id));
+        if (!added.length) continue;
+        const current = artists.get(artist.key);
+        const merged = {
+            ...(current ?? artist),
+            trackIds: union(current?.trackIds ?? [], added),
+            albumKeys: union(current?.albumKeys ?? [], artist.albumKeys.filter(key => albums.has(key))),
+        };
+        artists.set(artist.key, merged);
+        if (!current) addedArtists.push(merged);
+    }
+    for (const year of local.years) {
+        const added = year.trackIds.filter(id => !serverIds.has(id));
+        if (!added.length) continue;
+        const current = years.get(year.year);
+        const merged = { year: year.year, trackIds: union(current?.trackIds ?? [], added) };
+        years.set(year.year, merged);
+        if (!current) addedYears.push(merged);
+    }
+    return {
+        tracks: mergeOrdered(server.tracks, local.tracks.filter(track => !serverIds.has(track.id)), track => track.title.toLowerCase()),
+        albums: mergeOrdered(server.albums.map(album => albums.get(album.key) ?? album), addedAlbums, album => album.name),
+        artists: mergeOrdered(server.artists.map(artist => artists.get(artist.key) ?? artist), addedArtists, artist => artist.name),
+        years: mergeOrdered(server.years.map(year => years.get(year.year) ?? year), addedYears, year => year.year),
+    };
 }
 
-/** Whether `artist` (an album's artist) names one artist that has a page. */
-export function isSingleArtist(artist: string): boolean {
-    return artist !== VARIOUS_ARTISTS && artist !== UNKNOWN_ARTIST;
+export function resolveAlbums(entries: AlbumEntry[], tracks: Map<string, Track>): Album[] {
+    return entries.flatMap(entry => {
+        const songs = entry.trackIds.flatMap(id => tracks.get(id) ?? []);
+        return songs.length ? [{ ...entry, albumArt: entry.albumArt ?? undefined, tracks: songs }] : [];
+    });
 }
 
-/** The artist's albums (newest first), then their songs sorted by album and title. */
-export function artistDetail(
-    key: string,
-    artists: Artist[],
-    allAlbums: Album[]
-): { artist: Artist | null; albums: Album[]; songs: Track[] } {
-    const artist = artists.find(candidate => candidate.key === key) ?? null;
-    if (!artist) return { artist: null, albums: [], songs: [] };
-    const keys = new Set(artist.tracks.map(track => track.album && albumKey(track.album)).filter(Boolean));
-    const albums = allAlbums.filter(album => keys.has(album.key)).sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
-    const songs = [...artist.tracks].sort(
-        (a, b) => (a.album ?? "￿").localeCompare(b.album ?? "￿") || albumOrder(a, b),
-    );
-    return { artist, albums, songs };
+export function resolveArtists(entries: ArtistEntry[], tracks: Map<string, Track>): Artist[] {
+    return entries.flatMap(entry => {
+        const songs = entry.trackIds.flatMap(id => tracks.get(id) ?? []);
+        return songs.length ? [{ ...entry, artwork: entry.artwork ?? undefined, tracks: songs, albums: entry.albumKeys.length }] : [];
+    });
+}
+
+export function resolveArtist(key: string, artists: Artist[], albums: Album[]) {
+    const artist = artists.find(artist => artist.key === key) ?? null;
+    const byKey = new Map(albums.map(album => [album.key, album]));
+    return {
+        artist,
+        albums: artist?.albumKeys.flatMap(key => byKey.get(key) ?? []) ?? [],
+        songs: artist?.tracks ?? [],
+    };
 }

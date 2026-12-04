@@ -19,6 +19,7 @@ import type {
     Track,
 } from "@music/shared-types";
 import { z } from "zod";
+import { scanPhases } from "@music/shared-types";
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -102,9 +103,16 @@ const trackSchema = z
     })
     .transform(track => track as unknown as Track);
 
+export const scanProgressSchema = z.object({
+    phase: z.enum(scanPhases),
+    position: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative().nullable(),
+});
+
 export const libraryStatusSchema = z.object({
     libraryPath: z.string().nullable(),
     scanning: z.boolean(),
+    progress: scanProgressSchema.nullish(),
     trackCount: z.number(),
     /** Unix ms of the last finished scan. */
     scannedAt: z.number().nullable(),
@@ -115,6 +123,15 @@ export type LibraryStatus = z.infer<typeof libraryStatusSchema>;
 export const libraryListingSchema = z.object({
     status: libraryStatusSchema,
     tracks: z.array(trackSchema),
+    albums: z.array(z.object({
+        key: z.string(), name: z.string(), artist: z.string(), artistKey: z.string().nullish(),
+        year: z.number().nullish(), duration: z.number().nullish(), albumArt: z.string().nullish(), trackIds: z.array(z.string()),
+    })).default([]),
+    artists: z.array(z.object({
+        key: z.string(), name: z.string(), artwork: z.string().nullish(),
+        trackIds: z.array(z.string()), albumKeys: z.array(z.string()),
+    })).default([]),
+    years: z.array(z.object({ year: z.number(), trackIds: z.array(z.string()) })).default([]),
 });
 export type LibraryListing = z.infer<typeof libraryListingSchema>;
 

@@ -86,7 +86,7 @@ impl AppState {
     pub fn new(config: Config, db: Db) -> Result<Self, String> {
         let server_id = db.server_id().map_err(|error| format!("{:?}", error))?;
 
-        let library = Library::new(config.data_dir.join("library-index.json"));
+        let library = Library::new(config.data_dir.clone());
         let online = OnlineService::new(config.data_dir.join("bin"), config.data_dir.join("downloads"))?;
         let events = Events::new();
 
@@ -97,6 +97,10 @@ impl AppState {
             if let Some(library) = weak.upgrade() {
                 library_events.publish("library", serde_json::to_value(library.status()).unwrap_or_default());
             }
+        });
+        let progress_events = events.clone();
+        library.set_on_progress(move |progress| {
+            progress_events.publish("libraryProgress", serde_json::to_value(progress).unwrap_or_default());
         });
 
         let spotify = music_core::spotify::SpotifyClient::new(config.data_dir.join("spotify.json"))?;

@@ -45,6 +45,7 @@ class MusicCoreModule : Module() {
       when (name) {
         "download:update" -> sendEvent("onDownload", mapOf("json" to json))
         "redownload:update" -> sendEvent("onRedownload", mapOf("json" to json))
+        "scan:progress" -> sendEvent("onScanProgress", mapOf("json" to json))
         // The Spotify login: Spotify redirects back to music-core's
         // loopback port once the user approves.
         "open-url" -> {
@@ -66,7 +67,7 @@ class MusicCoreModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MusicCore")
 
-    Events("onDownload", "onRedownload")
+    Events("onDownload", "onRedownload", "onScanProgress")
 
     RegisterActivityContracts {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

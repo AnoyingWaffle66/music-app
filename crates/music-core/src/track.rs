@@ -7,6 +7,10 @@ pub struct Track {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub artist_keys: Vec<String>,
     pub genre: Option<String>,
     pub year: Option<u32>,
     pub track_number: Option<u32>,
@@ -18,7 +22,7 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub musicbrainz_recording_id: Option<String>,
     pub cover_art: Option<String>,
-    /// Content-addressed image shared by the album's tracks.
+    /// Scanner artwork shared by the album's tracks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub album_art: Option<String>,
 

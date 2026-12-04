@@ -1,7 +1,6 @@
-import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
-import { artistKey, useAlbums, VARIOUS_ARTISTS } from "../../library/browse";
+import { useAlbum } from "../../library/browse";
 import { Cover } from "../../ui/Cover";
 import { formatTime } from "../../ui/format";
 import { SongList } from "../../ui/SongList";
@@ -10,8 +9,7 @@ import { colors } from "../../ui/theme";
 /** One album: its cover, artist and songs in album order. */
 export default function AlbumScreen() {
     const { key } = useLocalSearchParams<{ key: string }>();
-    const albums = useAlbums();
-    const album = useMemo(() => albums.find(candidate => candidate.key === key) ?? null, [albums, key]);
+    const album = useAlbum(key);
     const { width } = useWindowDimensions();
 
     if (!album) {
@@ -23,8 +21,8 @@ export default function AlbumScreen() {
         );
     }
 
-    const seconds = album.tracks.reduce((sum, track) => sum + (track.duration ?? 0), 0);
-    const canOpenArtist = album.artist !== VARIOUS_ARTISTS && album.artist !== "Unknown artist";
+    const seconds = album.duration ?? 0;
+    const artistKey = album.artistKey;
 
     return (
         <>
@@ -37,11 +35,11 @@ export default function AlbumScreen() {
                         <Cover albumArt={album.albumArt} trackId={album.tracks[0]?.id} size={Math.min(width * 0.6, 280)} />
                         <Text style={styles.name}>{album.name}</Text>
                         <Pressable
-                            disabled={!canOpenArtist}
-                            onPress={() => router.push({ pathname: "/artist/[key]", params: { key: artistKey(album.artist) } })}
+                            disabled={!artistKey}
+                            onPress={() => artistKey && router.push({ pathname: "/artist/[key]", params: { key: artistKey } })}
                             hitSlop={8}
                         >
-                            <Text style={[styles.artist, canOpenArtist && { color: colors.text }]}>{album.artist}</Text>
+                            <Text style={[styles.artist, artistKey && { color: colors.text }]}>{album.artist}</Text>
                         </Pressable>
                         <Text style={styles.meta}>{[album.year, seconds > 0 ? formatTime(seconds) : null].filter(Boolean).join(" · ")}</Text>
                     </View>

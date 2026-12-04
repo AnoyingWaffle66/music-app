@@ -722,6 +722,8 @@ mod tests {
 
     fn track_stub() -> music_core::track::Track {
         music_core::track::Track {
+            album_key: None,
+            artist_keys: vec![],
             id: String::new(), title: "t".into(), artist: None, album: None, genre: None, year: None,
             track_number: None, disc_number: None, duration: None, isrc: None,
             musicbrainz_recording_id: None, cover_art: None, album_art: None, source_id: "server".into(), uri: "t.m4a".into(),

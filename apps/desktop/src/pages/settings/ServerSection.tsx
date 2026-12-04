@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { ServerDevice } from "@music/api-client";
 import { pluralize } from "../../format";
+import { LibraryScanBars } from "../../components/library-scan/LibraryScanBars";
 import {
     changeServerLibraryDir,
     clearSongCache,
@@ -384,18 +385,21 @@ function Storage() {
                 {libraryPath && (
                     <>
                         <dt>Music folder</dt>
-                        <dd className="server-info__folder">
-                            <code>{libraryPath}</code>
-                            {online && (
-                                <button
-                                    className="button button--secondary"
-                                    onClick={() =>
-                                        void changeServerLibraryDir().then(ok => ok && notify("Music folder changed"))
-                                    }
-                                >
-                                    Change…
-                                </button>
-                            )}
+                        <dd>
+                            <div className="server-info__folder">
+                                <code>{libraryPath}</code>
+                                {online && (
+                                    <button
+                                        className="button button--secondary"
+                                        onClick={() =>
+                                            void changeServerLibraryDir().then(ok => ok && notify("Music folder changed"))
+                                        }
+                                    >
+                                        Change…
+                                    </button>
+                                )}
+                            </div>
+                            <LibraryScanBars serverOnly />
                         </dd>
                     </>
                 )}

@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useState } from "react";
-import { artistKey, isSingleArtist, type Album, type Artist } from "@music/library";
+import type { Album, Artist } from "@music/library";
 import { CardGrid } from "../../components/card-grid/CardGrid";
 import { CoverArt } from "../../components/cover-art/CoverArt";
 import { SearchIcon } from "../../components/icons/icons";
@@ -74,8 +74,8 @@ function AlbumCard({ album }: { album: Album }) {
             onPlay={() => actions.library.playTracks(source, album.tracks, 0)}
             getContextMenuItems={() => [
                 ...playMenuItems(album.name, album.tracks, actions.library),
-                ...(isSingleArtist(album.artist)
-                    ? [{ label: "Go to artist", onSelect: () => navigate({ name: "artist", artistKey: artistKey(album.artist) }) }]
+                ...(album.artistKey
+                    ? [{ label: "Go to artist", onSelect: () => navigate({ name: "artist", artistKey: album.artistKey! }) }]
                     : []),
             ]}
         />
@@ -93,7 +93,7 @@ function ArtistCard({ artist }: { artist: Artist }) {
                     ? `${pluralize(artist.albums, "album")} · ${pluralize(artist.tracks.length, "song")}`
                     : pluralize(artist.tracks.length, "song")
             }
-            cover={<CoverArt trackUri={artist.tracks[0]?.uri} width={160} height={160} alt={artist.name} />}
+            cover={<CoverArt albumArt={artist.artwork} trackUri={artist.tracks[0]?.uri} width={160} height={160} alt={artist.name} />}
             page={{ name: "artist", artistKey: artist.key }}
             round
             showMore
@@ -177,7 +177,7 @@ export function AlbumPage({ albumKey }: { albumKey: string }) {
 
     if (!album) return <Gone message="No songs from this album are in the library." />;
 
-    const single = isSingleArtist(album.artist);
+    const single = album.artistKey;
 
     return (
         <CollectionView
@@ -188,7 +188,7 @@ export function AlbumPage({ albumKey }: { albumKey: string }) {
                     {single ? (
                         <button
                             className="collection-header__link"
-                            onClick={() => navigate({ name: "artist", artistKey: artistKey(album.artist) })}
+                            onClick={() => navigate({ name: "artist", artistKey: album.artistKey! })}
                         >
                             {album.artist}
                         </button>
@@ -239,7 +239,7 @@ export function ArtistPage({ artistKey: key }: { artistKey: string }) {
             byline={albums.length > 0 ? `${pluralize(albums.length, "album")} · ` : undefined}
             cover={
                 <div className="collection-header__cover collection-header__cover--round">
-                    <CoverArt trackUri={songs[0]?.uri} width={168} height={168} alt={artist.name} />
+                    <CoverArt albumArt={artist.artwork} trackUri={songs[0]?.uri} width={168} height={168} alt={artist.name} />
                 </div>
             }
             rows={rows}

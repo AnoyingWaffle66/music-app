@@ -146,7 +146,7 @@ async function uploadMissingSongs(): Promise<void> {
     const folder = loadSettings().musicFolder;
     if (!folder) return;
 
-    const [local, listing] = await Promise.all([scanMusicFolder(folder), (await serverClient()).library()]);
+    const [local, listing] = await Promise.all([scanMusicFolder(folder).then(data => data.tracks), (await serverClient()).library()]);
     const onServer = new Set(listing.tracks.map(track => track.id));
     const missing = local
         .filter((track: Track) => !onServer.has(track.id))

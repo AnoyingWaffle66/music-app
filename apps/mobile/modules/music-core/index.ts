@@ -1,4 +1,5 @@
 import { requireNativeModule, type EventSubscription } from "expo-modules-core";
+import type { ScanProgress } from "@music/shared-types";
 
 /**
  * The phone's own music (android/…/MusicCoreModule.kt): music-core from
@@ -22,7 +23,7 @@ interface MusicCoreNative {
     scanFiles(paths: string[]): Promise<(string | null)[]>;
     trash(paths: string[]): Promise<string[] | null>;
     untrash(uris: string[]): Promise<boolean>;
-    addListener(event: "onDownload" | "onRedownload", listener: (event: { json: string }) => void): EventSubscription;
+    addListener(event: "onDownload" | "onRedownload" | "onScanProgress", listener: (event: { json: string }) => void): EventSubscription;
 }
 
 const native = requireNativeModule<MusicCoreNative>("MusicCore");
@@ -113,4 +114,8 @@ export function onDownload<T>(listener: (update: T) => void): EventSubscription 
 
 export function onRedownload<T>(listener: (update: T) => void): EventSubscription {
     return native.addListener("onRedownload", event => listener(JSON.parse(event.json) as T));
+}
+
+export function onScanProgress(listener: (update: { scanId: number; progress: ScanProgress }) => void): EventSubscription {
+    return native.addListener("onScanProgress", event => listener(JSON.parse(event.json)));
 }

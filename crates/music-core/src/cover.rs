@@ -1,9 +1,7 @@
 //! Editing a song in place: replacing its cover art.
 //!
-//! Tags in the audio file are the only source of truth, so the cover is
-//! embedded in the file. Every write goes to a hidden copy next to the file
-//! that is renamed over the original when done, so a failure never leaves a
-//! half-written song behind.
+//! A cover edit embeds the image in the audio file and publishes it to the
+//! track's artwork cache. The tag writer replaces the song atomically.
 
 use std::{
     fs,
@@ -23,7 +21,8 @@ use lofty::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    library::{create_track, extract_and_cache_artwork},
+    library::{display_track, lock_library},
+    storage::atomic_write,
     track::Track,
 };
 
@@ -310,6 +309,26 @@ fn write_cover(path: &Path, data: Vec<u8>, mime: MimeType) -> Result<(), String>
     result.map_err(cleanup)
 }
 
+fn publish_cover(directory: &Path, mbid: uuid::Uuid, extension: &str, data: &[u8]) -> Result<PathBuf, String> {
+    let stem = mbid.to_string();
+    let name = format!("{stem}.{extension}");
+    let path = directory.join(&name);
+    atomic_write(&path, data)?;
+
+    for entry in fs::read_dir(directory).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let filename = entry.file_name();
+        let Some(previous) = filename.to_str() else { continue };
+        if previous != name && previous.split_once('.').is_some_and(|(id, _)| id == stem)
+            && scanner::artwork_cache_path(directory, previous).is_some()
+            && !entry.file_type().map_err(|error| error.to_string())?.is_dir()
+        {
+            fs::remove_file(entry.path()).map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(path)
+}
+
 /// Embeds a new front cover in the song at `path`, from a local image or a
 /// link. Only JPG and PNG are accepted. The frontend releases the file from
 /// the player first if it's the current song.
@@ -330,14 +349,19 @@ pub async fn set_cover(
     let (data, mime) = check_image(data)?;
 
     tokio::task::spawn_blocking(move || {
+        let _guard = lock_library()?;
         let path = PathBuf::from(path);
+        let extension = if mime == MimeType::Png { "png" } else { "jpg" };
 
-        write_cover(&path, data, mime)?;
+        write_cover(&path, data.clone(), mime)?;
 
-        let track = create_track(&path).ok_or("The song couldn't be read back.")?;
-        let artwork_path = extract_and_cache_artwork(path, artwork_cache_dir)?;
+        let metadata = scanner::metadata::TrackMetadata::new(&path)
+            .map_err(|error| format!("The song couldn't be read back: {error}"))?;
+        let artwork_path = publish_cover(&artwork_cache_dir, metadata.track_mbid, extension, &data)?;
+        let artwork = scanner::artwork_names(&artwork_cache_dir).map_err(|error| error.to_string())?;
+        let track = display_track(&metadata, &artwork);
 
-        Ok(CoverResult { track, artwork_path })
+        Ok(CoverResult { track, artwork_path: Some(artwork_path.to_string_lossy().into_owned()) })
     })
     .await
     .map_err(|error| error.to_string())?

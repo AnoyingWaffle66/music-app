@@ -34,11 +34,12 @@ pub const MAX_UPLOAD_BYTES: usize = 2 * 1024 * 1024 * 1024;
 #[derive(Serialize)]
 pub struct LibraryListing {
     status: LibraryStatus,
-    tracks: Vec<Track>,
+    #[serde(flatten)]
+    data: core_library::LibraryData,
 }
 
 pub async fn list(_device: CurrentDevice, State(state): State<Arc<AppState>>) -> Json<LibraryListing> {
-    Json(LibraryListing { status: state.library.status(), tracks: state.library.tracks() })
+    Json(LibraryListing { status: state.library.status(), data: state.library.catalog() })
 }
 
 pub async fn status(_device: CurrentDevice, State(state): State<Arc<AppState>>) -> Json<LibraryStatus> {
@@ -100,28 +101,24 @@ pub async fn artwork(
     Query(query): Query<ArtworkQuery>,
     request: Request,
 ) -> ApiResult<Response> {
-    let path = song_path(&state, &id)?;
     let cache_dir = state.config.data_dir.join("artwork");
-
-    let embedded_dir = cache_dir.clone();
-    let cover = tokio::task::spawn_blocking(move || core_library::extract_and_cache_artwork(path, embedded_dir))
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?
-        .map_err(ApiError::Internal)?
-        .map(PathBuf::from)
-        .or_else(|| {
+    let track = state.library.track(&id)
+        .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))?;
+    let cover = track.cover_art.or_else(|| if query.embedded { None } else { track.album_art })
+        .and_then(|name| core_library::artwork_cache_path(&cache_dir, &name))
+        .filter(|path| {
             if query.embedded {
-                return None;
+                path.symlink_metadata().is_ok_and(|metadata| metadata.is_file())
+            } else {
+                path.is_file()
             }
-            let name = state.library.track(&id)?.album_art?;
-            core_library::artwork_cache_path(&cache_dir, &name)
         })
         .ok_or_else(|| ApiError::NotFound("This song has no cover.".into()))?;
 
     Ok(serve_artwork(cover, request).await)
 }
 
-/// Serves the immutable album image referenced by the library listing.
+/// Serves scanner artwork referenced by the library listing.
 pub async fn album_artwork(
     _device: CurrentDevice,
     State(state): State<Arc<AppState>>,
@@ -141,10 +138,10 @@ async fn serve_artwork(cover: PathBuf, request: Request) -> Response {
         .unwrap_or_else(|never| match never {})
         .map(Body::new);
 
-    // Covers change rarely; devices keep their own copy anyway.
+    // MBID filenames also identify covers across edits.
     response
         .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"));
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
 
     response
 }

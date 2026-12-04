@@ -1,31 +1,25 @@
 import { useMemo } from "react";
-import { artistDetail, groupAlbums, groupArtists, type Album, type Artist } from "@music/library";
-import type { Track } from "@music/shared-types";
+import { resolveAlbums, resolveArtist, resolveArtists } from "@music/library";
 import { useLibraryStore } from "./library-store";
 
-/**
- * Albums and artists, grouped from the library (the grouping is shared with
- * the mobile app, in @music/library).
- */
-
-export function useAlbums(): Album[] {
-    const tracks = useLibraryStore(state => state.tracks);
-    return useMemo(() => groupAlbums(tracks), [tracks]);
+export function useAlbums() {
+    const albums = useLibraryStore(state => state.catalog.albums);
+    const tracks = useLibraryStore(state => state.byId);
+    return useMemo(() => resolveAlbums(albums, tracks), [albums, tracks]);
 }
 
-export function useArtists(): Artist[] {
-    const tracks = useLibraryStore(state => state.tracks);
-    return useMemo(() => groupArtists(tracks), [tracks]);
+export function useArtists() {
+    const artists = useLibraryStore(state => state.catalog.artists);
+    const tracks = useLibraryStore(state => state.byId);
+    return useMemo(() => resolveArtists(artists, tracks), [artists, tracks]);
 }
 
-export function useAlbum(key: string): Album | null {
-    const albums = useAlbums();
-    return useMemo(() => albums.find(album => album.key === key) ?? null, [albums, key]);
+export function useAlbum(key: string) {
+    return useAlbums().find(album => album.key === key) ?? null;
 }
 
-/** The artist's albums (newest first), then their songs sorted by album and title. */
-export function useArtist(key: string): { artist: Artist | null; albums: Album[]; songs: Track[] } {
+export function useArtist(key: string) {
     const artists = useArtists();
     const albums = useAlbums();
-    return useMemo(() => artistDetail(key, artists, albums), [artists, albums, key]);
+    return useMemo(() => resolveArtist(key, artists, albums), [artists, albums, key]);
 }

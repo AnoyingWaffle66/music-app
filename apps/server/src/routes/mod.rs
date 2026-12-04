@@ -359,6 +359,21 @@ mod tests {
         bytes
     }
 
+    fn tagged_wav(seed: u16) -> Vec<u8> {
+        let mut frames = Vec::new();
+        for (key, value) in [(b"TALB", "Record"), (b"TPE1", "Artist"), (b"TYER", "2024")] {
+            frames.extend_from_slice(key);
+            frames.extend_from_slice(&((value.len() + 1) as u32).to_be_bytes());
+            frames.extend_from_slice(&[0, 0, 0]);
+            frames.extend_from_slice(value.as_bytes());
+        }
+        let mut bytes = b"ID3\x03\0\0\0\0\0".to_vec();
+        bytes.push(u8::try_from(frames.len()).unwrap());
+        bytes.extend(frames);
+        bytes.extend(wav(seed));
+        bytes
+    }
+
     async fn raw(app: &Router, request: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
         let response = app.clone().oneshot(request).await.unwrap();
         let (status, headers) = (response.status(), response.headers().clone());
@@ -372,7 +387,7 @@ mod tests {
         let root = &state.config.library_dir;
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(root.join("Folder.PNG"), PNG).unwrap();
-        std::fs::write(root.join("Song.wav"), wav(7)).unwrap();
+        std::fs::write(root.join("Song.wav"), tagged_wav(7)).unwrap();
         state.start_library();
 
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -384,6 +399,12 @@ mod tests {
         let (_, listing) = call(&app, Method::GET, "/api/library", Some(&token), None).await;
         let track = &listing["tracks"][0];
         let id = track["id"].as_str().unwrap();
+        assert_eq!(listing["albums"][0]["name"], "Record");
+        assert_eq!(listing["albums"][0]["trackIds"][0], id);
+        assert_eq!(listing["artists"][0]["name"], "Artist");
+        assert_eq!(listing["artists"][0]["albumKeys"][0], listing["albums"][0]["key"]);
+        assert_eq!(listing["years"][0]["year"], 2024);
+        assert_eq!(listing["years"][0]["trackIds"][0], id);
         let name = track["albumArt"].as_str().unwrap();
         let cover_uri = format!("/api/library/artwork/{name}");
         let auth_request = |uri: String| Request::get(uri)
@@ -631,11 +652,21 @@ mod tests {
         std::fs::write(root.join("Song.wav"), wav(9)).unwrap();
         state.start_library();
 
+        let mut progress_updates = Vec::new();
         let event = loop {
             let event = next_event(&mut socket).await;
+            if event["type"] == "libraryProgress" {
+                progress_updates.push(event["payload"].clone());
+            }
             if event["type"] == "library" && event["payload"]["trackCount"] == 1 { break event; }
         };
         assert_eq!(event["payload"]["scanning"], false);
+        assert!(event["payload"]["progress"].is_null());
+        assert!(progress_updates.iter().any(|update| update["phase"] == "discoveringFiles" && update["total"].is_null()));
+        assert!(progress_updates.iter().any(|update| update["phase"] == "readingTags" && update["position"] == 1 && update["total"] == 1));
+        assert!(progress_updates.iter().any(|update| update["phase"] == "updatingIndex"));
+        assert!(progress_updates.iter().any(|update| update["phase"] == "updatingArtwork"));
+        assert!(progress_updates.last().is_some_and(Value::is_null));
         let id = call(&app, Method::GET, "/api/library", t, None).await.1["tracks"][0]["id"].as_str().unwrap().to_string();
 
         let request = Request::put(format!("/api/tracks/{}/cover", id))
@@ -646,6 +677,12 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         let track: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(track["id"], id.as_str(), "a cover change keeps the id");
+        let cover_name = track["coverArt"].as_str().unwrap();
+        let cover_mbid = cover_name.strip_suffix(".png").unwrap();
+        assert!(uuid::Uuid::parse_str(cover_mbid).is_ok());
+        let cached = state.config.data_dir.join("artwork").join(cover_name);
+        assert!(cached.symlink_metadata().unwrap().is_file());
+        assert_eq!(std::fs::read(cached).unwrap(), PNG);
 
         let event = loop {
             let event = next_event(&mut socket).await;

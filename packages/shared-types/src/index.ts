@@ -4,4 +4,5 @@ export * from "./playlist/playlist";
 export * from "./queue/queue";
 export * from "./spotify/spotify";
 export * from "./track/track";
+export * from "./library";
 export * from "./user-library/user-library-store";

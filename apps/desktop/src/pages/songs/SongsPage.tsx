@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from "react";
 import type { Track } from "@music/shared-types";
 import { FolderIcon, SearchIcon } from "../../components/icons/icons";
+import { LibraryScanBars } from "../../components/library-scan/LibraryScanBars";
 import { TrackList, type TrackListRow } from "../../components/track-list/TrackList";
 import { usePlayback } from "../../playback-context";
 import { useLibraryStore } from "../../stores/library-store";
@@ -187,6 +188,7 @@ export function SongsPage() {
                     )}
                 </div>
             </header>
+            <LibraryScanBars />
 
             {isSearching && online.active && (
                 <div className="search-tabs" role="tablist" aria-label="Search results">

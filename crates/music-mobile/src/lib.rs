@@ -26,7 +26,6 @@ use music_core::{
         DownloadUpdate, OnlineService, OnlineTrack, RedownloadUpdate, ToolPaths, DOWNLOAD_EVENT, REDOWNLOAD_EVENT,
     },
     spotify::{SpotifyClient, TrackSource},
-    track::Track,
     user_data,
 };
 use serde::Deserialize;
@@ -146,11 +145,16 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
         // Library
         "scanMusicFolder" => {
             let path: String = arg(&args, "path")?;
-            let index = core.cache_dir.join("library-index.json");
             let cover_root = args.get("coverRoot").and_then(Value::as_str).map(Path::new);
-            let tracks: Vec<Track> = library::scan_music_folder_with_covers(path, index, cover_root)
+            let scan_id = args.get("scanId").and_then(Value::as_u64);
+            let reporter = library::progress::CallbackProgress(|progress| {
+                if let Some(scan_id) = scan_id {
+                    core.events.emit("scan:progress", &json!({ "scanId": scan_id, "progress": progress }));
+                }
+            });
+            let listing = library::scan_music_folder_with_progress(path, &core.cache_dir, cover_root, &reporter)
                 .map_err(err)?;
-            ok(tracks)
+            ok(listing)
         }
         "artwork" => {
             let path: String = arg(&args, "path")?;

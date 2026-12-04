@@ -1,7 +1,6 @@
 import type { Track } from "@music/shared-types";
 import type { ContextMenuItem } from "./components/context-menu/ContextMenu";
 import { setLiked, useCollectionsStore } from "./stores/collections-store";
-import { albumKey, artistKey, primaryArtist } from "@music/library";
 import { navigate, notify, openAddToPlaylist } from "./stores/ui-store";
 import { isServerTrack, useLibraryStore } from "./stores/library-store";
 import { inDownloadedPlaylist, toggleKeepSong, useOfflineStore } from "./server/offline-playlists";
@@ -14,13 +13,13 @@ export function addToPlaylist(track: Track): void {
 
 /** Opens the page of the song's (first credited) artist. */
 export function goToArtist(track: Track): void {
-    const name = primaryArtist(track.artist);
-    if (name) navigate({ name: "artist", artistKey: artistKey(name) });
+    const key = track.artistKeys?.[0];
+    if (key) navigate({ name: "artist", artistKey: key });
 }
 
 /** Opens the page of the song's album. */
 export function goToAlbum(track: Track): void {
-    if (track.album?.trim()) navigate({ name: "album", albumKey: albumKey(track.album) });
+    if (track.albumKey) navigate({ name: "album", albumKey: track.albumKey });
 }
 
 export function addToPlaylistItem(track: Track): ContextMenuItem {
@@ -42,12 +41,12 @@ export function goToItems(track: Track): ContextMenuItem[] {
         {
             label: "Go to artist",
             onSelect: () => goToArtist(track),
-            disabled: !primaryArtist(track.artist),
+            disabled: !track.artistKeys?.length,
         },
         {
             label: "Go to album",
             onSelect: () => goToAlbum(track),
-            disabled: !track.album?.trim(),
+            disabled: !track.albumKey,
         },
     ];
 }

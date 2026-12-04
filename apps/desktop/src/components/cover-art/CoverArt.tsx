@@ -24,7 +24,7 @@ const PLACEHOLDER_BARS = (
 );
 
 /**
- * Artwork lookups are cached for the session by track URI. Resolved values
+ * Artwork lookups are cached by track URI between library refreshes. Resolved values
  * are kept separately so a remounting row (e.g. scrolled back into the
  * virtualized queue) renders its image on the first frame, with no
  * placeholder flash and no IPC round-trip.
@@ -77,14 +77,19 @@ function fetchArtwork(trackUri: string): Promise<string | null> {
 
     if (!pending) {
         const version = artworkVersion(trackUri);
+        const library = useLibraryStore.getState();
 
-        pending = invoke<string | null>("get_track_artwork", { path: trackUri })
+        const indexed = trackUri.startsWith("musicserver:")
+            ? undefined
+            : library.tracks.find(track => track.uri === trackUri)?.coverArt;
+        const cachedPath = indexed
+            ? loadAlbumArtworkPath(indexed)
+            : invoke<string | null>("get_track_artwork", { path: trackUri });
+        pending = cachedPath
             .then(cachedPath => {
                 const src = cachedPath ? convertFileSrc(cachedPath) : null;
 
-                // A lookup started before the cover changed must not cache
-                // the old image.
-                if (artworkVersion(trackUri) !== version) {
+                if (artworkVersion(trackUri) !== version || useLibraryStore.getState().catalog !== library.catalog) {
                     const cached = resolvedArtwork.get(trackUri);
                     return cached !== undefined ? cached : fetchArtwork(trackUri);
                 }
@@ -106,13 +111,21 @@ function fetchArtwork(trackUri: string): Promise<string | null> {
 
 const albumArtwork = new Map<string, Promise<string | null>>();
 
+// A rescan can point the same artwork name at a different image file.
+useLibraryStore.subscribe((state, previous) => {
+    if (state.catalog === previous.catalog) return;
+    resolvedArtwork.clear();
+    pendingArtwork.clear();
+    albumArtwork.clear();
+});
+
 export function loadAlbumArtworkPath(name: string): Promise<string | null> {
     let pending = albumArtwork.get(name);
     if (!pending) {
         pending = invoke<string | null>("get_album_artwork", { name })
             .catch(() => null)
             .then(path => {
-                if (!path) albumArtwork.delete(name);
+                if (!path && albumArtwork.get(name) === pending) albumArtwork.delete(name);
                 return path;
             });
         albumArtwork.set(name, pending);
@@ -121,6 +134,7 @@ export function loadAlbumArtworkPath(name: string): Promise<string | null> {
 }
 
 function useAlbumArtwork(name?: string): string | null | undefined {
+    const catalog = useLibraryStore(store => name ? store.catalog : null);
     const [loaded, setLoaded] = useState<{ name: string; src: string | null }>();
     useEffect(() => {
         if (!name) return;
@@ -129,7 +143,7 @@ function useAlbumArtwork(name?: string): string | null | undefined {
             if (current) setLoaded({ name, src: path ? convertFileSrc(path) : null });
         });
         return () => { current = false; };
-    }, [name]);
+    }, [name, catalog]);
 
     return loaded && loaded.name === name ? loaded.src : undefined;
 }
@@ -183,6 +197,7 @@ function useEmbeddedArtwork(
         enabled ? cachedSrc(trackUri) : undefined
     );
     const version = useArtworkVersion(enabled ? trackUri : undefined);
+    const catalog = useLibraryStore(store => enabled && trackUri ? store.catalog : null);
 
     useEffect(() => {
         if (!enabled) return;
@@ -212,7 +227,7 @@ function useEmbeddedArtwork(
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [trackUri, enabled, version]);
+    }, [trackUri, enabled, version, catalog]);
 
     return imageSrc;
 }

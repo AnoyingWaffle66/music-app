@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DownloadUpdate, Track } from "@music/shared-types";
 import { ServerEvents, type ServerEvent } from "@music/sync";
+import { scanProgressSchema } from "@music/api-client";
+import { recoverServerScanProgress, setServerScanProgress } from "../music-library";
 import { hasServer } from "../settings";
 import { connectionLost, serverClient, useServerSession } from "./server-session";
 
@@ -27,7 +29,10 @@ const events = new ServerEvents({
     // The SSH connection behind the tunnel may be gone: if so, reconnect it
     // (which restarts these events); else just retry the socket.
     transportUp: () => invoke<boolean>("ssh_connected"),
-    onTransportLost: () => connectionLost(),
+    onTransportLost: () => {
+        setServerScanProgress(null);
+        connectionLost();
+    },
 });
 
 function reloadLibrarySoon(): void {
@@ -56,6 +61,7 @@ async function reloadDeletedSongs(): Promise<void> {
 
 /** Everything that may have changed while not listening. */
 function catchUp(): void {
+    void recoverServerScanProgress(async () => (await serverClient()).libraryStatus()).catch(() => {});
     reloadLibrarySoon();
     void reloadCollections();
     void reloadDeletedSongs();
@@ -98,6 +104,12 @@ async function handle(event: ServerEvent): Promise<void> {
         case "library":
             reloadLibrarySoon();
             return;
+
+        case "libraryProgress": {
+            const progress = scanProgressSchema.nullable().safeParse(event.payload);
+            if (progress.success) setServerScanProgress(progress.data);
+            return;
+        }
 
         case "collections": {
             // This device already shows its own changes.
@@ -175,9 +187,11 @@ export function startServerEvents(): void {
 
 export function stopServerEvents(): void {
     events.stop();
+    setServerScanProgress(null);
 }
 
 /** Reconnects from scratch (e.g. after pairing again or switching mode). */
 export function restartServerEvents(): void {
+    setServerScanProgress(null);
     events.restart();
 }
