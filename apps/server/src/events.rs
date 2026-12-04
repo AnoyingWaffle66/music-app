@@ -6,6 +6,7 @@
 //! `{"type": "...", "payload": ...}`:
 //!
 //! - `download`, `redownload`: progress, as the desktop's own events.
+//! - `downloadsPaused`: `{ paused }`, downloads were paused or resumed.
 //! - `redownloadDone`: `{ oldId, track }` once a song's audio was replaced.
 //! - `library`: the library changed (scan, upload, download, delete…).
 //! - `cover`: `{ trackId }`, a song's cover changed.

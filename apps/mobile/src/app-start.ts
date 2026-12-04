@@ -2,6 +2,7 @@ import "./platform/storage";
 import { reportPlayback } from "@music/sync";
 import { loadCollections } from "./library/collections-store";
 import { loadSavedLibrary, refreshLibrary, rescanFolder, useLibrary } from "./library/library-store";
+import { applySavedDownloadPause } from "./online/download-pause";
 import { startOnline } from "./online/local-online";
 import { player } from "./playback/controller";
 import { events } from "./server/events";
@@ -19,6 +20,7 @@ export function startApp(): () => void {
     void loadCollections();
     restoreWhenLibraryLoads();
     startOnline();
+    void applySavedDownloadPause();
     resumeImports();
 
     // Without a server the folder is the library; with one, its songs the

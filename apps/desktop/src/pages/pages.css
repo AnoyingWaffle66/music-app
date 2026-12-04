@@ -194,6 +194,11 @@
     margin-top: 12px;
 }
 
+.collection-header__filter {
+    margin-left: auto;
+    width: 260px;
+}
+
 .collection-header__more {
     width: 36px;
     height: 36px;

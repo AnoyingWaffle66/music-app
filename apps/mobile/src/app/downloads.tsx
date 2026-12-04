@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Modal, ScrollView, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Image } from "expo-image";
+import { useFocusEffect } from "expo-router";
 import { MaterialIcons } from "@expo/vector-icons";
 import type { OnlineTrack, VideoCandidate } from "@music/shared-types";
+import { setDownloadsPaused, useDownloadsPaused } from "../online/download-pause";
 import {
     YOUTUBE_LINK,
     cancelDownload,
@@ -15,6 +17,10 @@ import {
     type DownloadJob,
     type RedownloadJob,
 } from "../online/download-store";
+import { MatchSheet } from "../online/MatchSheet";
+import { useSession } from "../server/session";
+import { loadImports, retryItem, skipItem, useImports, type ImportItem } from "../spotify/import-store";
+import { DurationDiff } from "../ui/DurationDiff";
 import { formatTime } from "../ui/format";
 import { promptText } from "../ui/prompt-store";
 import { colors } from "../ui/theme";
@@ -30,59 +36,121 @@ const STATE_LABELS: Record<DownloadJob["state"], string> = {
     failed: "Failed",
 };
 
-/** Downloads into the server's library, and songs whose audio is being replaced. */
+/**
+ * Downloads (into the server's library, or the phone's music folder), Spotify
+ * import songs that need a hand, and songs whose audio is being replaced.
+ */
 export default function DownloadsScreen() {
     const jobs = useDownloads(state => state.jobs);
     const redownloads = useDownloads(state => state.redownloads);
+    const items = useImports(state => state.items);
+    const paused = useDownloadsPaused();
     const list = Object.values(jobs);
     const replacing = Object.values(redownloads);
     const attention = list.filter(isRestartable);
     const running = list.filter(job => !isRestartable(job));
     const failed = attention.filter(job => job.state === "failed");
+    const importItems = Object.values(items);
+    const unmatched = importItems.filter(item => item.status === "unmatched" || item.status === "cancelled");
+    // Songs still being matched, and matched ones whose download isn't listed
+    // (yet, or any more); the rest show as downloads.
+    const waitingImports = importItems.filter(
+        item =>
+            item.status === "pending" ||
+            item.status === "matching" ||
+            (item.status === "downloading" && !(item.online && jobs[item.online.recordingId])),
+    ).length;
     // By recording id; the sheet closes by itself once the job moves on.
     const [choosing, setChoosing] = useState<string | null>(null);
     const choosingJob = choosing ? jobs[choosing] : undefined;
+    const [matching, setMatching] = useState<ImportItem | null>(null);
 
-    if (list.length === 0 && replacing.length === 0) {
+    // Again once connected: opened before the connection was up, the server's import isn't known yet.
+    const connected = useSession(state => state.status.kind === "online");
+    useFocusEffect(
+        useCallback(() => {
+            void loadImports();
+        }, [connected]), // eslint-disable-line react-hooks/exhaustive-deps
+    );
+
+    const waiting = running.filter(job => job.state === "queued").length + waitingImports;
+    const downloading = running.length - running.filter(job => job.state === "queued").length;
+    const busy = running.length + waitingImports > 0;
+    const attentionCount = attention.length + unmatched.length;
+    const nothing = list.length === 0 && replacing.length === 0 && unmatched.length === 0 && waitingImports === 0;
+
+    const pauseBar = (paused || busy) && (
+        <View style={styles.pauseBar}>
+            <Text style={styles.pauseText}>
+                {paused
+                    ? waiting > 0
+                        ? `Paused · ${waiting} waiting`
+                        : "Paused"
+                    : [downloading > 0 && `${downloading} downloading`, waiting > 0 && `${waiting} waiting`].filter(Boolean).join(" · ") ||
+                      "Downloading"}
+            </Text>
+            <Pressable
+                onPress={() => void setDownloadsPaused(!paused)}
+                style={({ pressed }) => [styles.pill, paused && styles.pillOn, pressed && { opacity: 0.7 }]}
+            >
+                <MaterialIcons name={paused ? "play-arrow" : "pause"} size={18} color={colors.text} />
+                <Text style={styles.pillLabel}>{paused ? "Resume" : "Pause"}</Text>
+            </Pressable>
+        </View>
+    );
+
+    if (nothing) {
         return (
-            <View style={styles.emptyBox}>
-                <MaterialIcons name="file-download-done" size={48} color={colors.faint} />
-                <Text style={styles.empty}>Nothing downloading. Search Online on the Songs tab to add songs.</Text>
+            <View style={{ flex: 1 }}>
+                {pauseBar}
+                <View style={styles.emptyBox}>
+                    <MaterialIcons name="file-download-done" size={48} color={colors.faint} />
+                    <Text style={styles.empty}>Nothing downloading. Search Online on the Songs tab to add songs.</Text>
+                </View>
             </View>
         );
     }
 
     return (
         <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-            {attention.length > 0 && (
+            {pauseBar}
+            {attentionCount > 0 && (
                 <View style={styles.sectionHead}>
-                    <Text style={styles.section}>Needs attention · {attention.length}</Text>
+                    <Text style={styles.section}>Needs attention · {attentionCount}</Text>
                     <View style={styles.headActions}>
                         {failed.length > 0 && (
-                            <Pressable
-                                onPress={() => failed.forEach(job => void startDownload(job.track))}
-                                hitSlop={8}
-                            >
+                            <Pressable onPress={() => failed.forEach(job => void startDownload(job.track))} hitSlop={8}>
                                 <Text style={styles.link}>Retry failed</Text>
                             </Pressable>
                         )}
-                        <Pressable onPress={clearFailed} hitSlop={8}>
-                            <Text style={styles.link}>Clear</Text>
-                        </Pressable>
+                        {attention.length > 0 && (
+                            <Pressable onPress={clearFailed} hitSlop={8}>
+                                <Text style={styles.link}>Clear</Text>
+                            </Pressable>
+                        )}
                     </View>
                 </View>
             )}
             {attention.map(job => (
                 <JobRow key={job.track.recordingId} job={job} onChoose={() => setChoosing(job.track.recordingId)} />
             ))}
+            {unmatched.slice(0, 50).map(item => (
+                <ImportRow key={item.spotify.spotifyId} item={item} onFindMatch={() => setMatching(item)} />
+            ))}
+            {unmatched.length > 50 && <Text style={styles.more}>and {unmatched.length - 50} more in Import from Spotify…</Text>}
             {running.length > 0 && (
                 <View style={styles.sectionHead}>
                     <Text style={styles.section}>In progress · {running.length}</Text>
                 </View>
             )}
             {running.map(job => (
-                <JobRow key={job.track.recordingId} job={job} />
+                <JobRow key={job.track.recordingId} job={job} paused={paused} />
             ))}
+            {waitingImports > 0 && (
+                <Text style={styles.more}>
+                    {waitingImports} {waitingImports === 1 ? "song" : "songs"} from the Spotify import waiting{paused ? " (paused)" : ""}
+                </Text>
+            )}
             {replacing.length > 0 && (
                 <View style={styles.sectionHead}>
                     <Text style={styles.section}>Replacing audio</Text>
@@ -92,11 +160,50 @@ export default function DownloadsScreen() {
                 <RedownloadRow key={job.trackId} job={job} />
             ))}
             <SourceSheet job={choosingJob?.state === "needsChoice" ? choosingJob : null} onClose={() => setChoosing(null)} />
+            <MatchSheet item={matching} onClose={() => setMatching(null)} />
         </ScrollView>
     );
 }
 
-function JobRow({ job, onChoose }: { job: DownloadJob; onChoose?: () => void }) {
+/** A Spotify import song that wasn't found online, or whose download was dismissed. */
+function ImportRow({ item, onFindMatch }: { item: ImportItem; onFindMatch: () => void }) {
+    const id = item.spotify.spotifyId;
+    const cancelled = item.status === "cancelled";
+
+    return (
+        <View style={styles.job}>
+            <View style={styles.row}>
+                <View style={[styles.cover, styles.noCover]}>
+                    <Text style={styles.badge}>Spotify</Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.title} numberOfLines={1}>
+                        {item.spotify.title}
+                    </Text>
+                    <Text style={styles.subtitle} numberOfLines={1}>
+                        {item.spotify.artists.join(", ")}
+                    </Text>
+                </View>
+                {cancelled && item.online && (
+                    <Pressable onPress={() => void retryItem(id)} hitSlop={8} style={styles.icon} accessibilityLabel="Retry">
+                        <MaterialIcons name="refresh" size={22} color={colors.text} />
+                    </Pressable>
+                )}
+                <Pressable onPress={onFindMatch} hitSlop={8} style={({ pressed }) => [styles.choose, pressed && { backgroundColor: colors.border }]}>
+                    <Text style={styles.chooseLabel}>{cancelled ? "Pick another…" : "Find match…"}</Text>
+                </Pressable>
+                <Pressable onPress={() => void skipItem(id)} hitSlop={8} style={styles.icon} accessibilityLabel="Skip this song">
+                    <MaterialIcons name="close" size={22} color={colors.muted} />
+                </Pressable>
+            </View>
+            <Text style={[styles.state, { color: colors.warning }]} numberOfLines={2}>
+                {item.error ?? "No confident match online."}
+            </Text>
+        </View>
+    );
+}
+
+function JobRow({ job, onChoose, paused }: { job: DownloadJob; onChoose?: () => void; paused?: boolean }) {
     const { track } = job;
     const restartable = isRestartable(job);
 
@@ -144,7 +251,7 @@ function JobRow({ job, onChoose }: { job: DownloadJob; onChoose?: () => void }) 
                     job.state === "needsChoice" && { color: colors.warning },
                 ]}
             >
-                {job.state === "failed" && job.error ? job.error : STATE_LABELS[job.state]}
+                {job.state === "failed" && job.error ? job.error : job.state === "queued" && paused ? "Paused" : STATE_LABELS[job.state]}
                 {job.state === "downloading" && job.progress !== null ? ` · ${Math.round(job.progress * 100)}%` : ""}
             </Text>
             {!restartable && <Progress value={job.state === "downloading" ? job.progress : null} />}
@@ -236,16 +343,6 @@ function Candidate({ track, candidate, onPick }: { track: OnlineTrack; candidate
     );
 }
 
-/** How far the video's length is from the song's, e.g. "+12s", as on the desktop. */
-function DurationDiff({ expected, actual }: { expected: number | null; actual: number | null }) {
-    if (expected === null || actual === null) return null;
-    const diff = Math.round(actual - expected);
-    const size = Math.abs(diff);
-    const color = size <= 3 ? colors.good : size <= 10 ? colors.warning : colors.danger;
-    const label = size === 0 ? "exact" : `${diff > 0 ? "+" : "−"}${size < 60 ? `${size}s` : formatTime(size)}`;
-    return <Text style={[styles.diff, { color }]}>{label}</Text>;
-}
-
 function RedownloadRow({ job }: { job: RedownloadJob }) {
     const label = job.phase === "preparing" ? "Preparing" : job.phase === "replacing" ? "Replacing the file" : "Downloading";
     return (
@@ -300,6 +397,31 @@ const styles = StyleSheet.create({
     section: { color: colors.muted, fontSize: 13, fontWeight: "600", textTransform: "uppercase" },
     link: { color: colors.accent, fontSize: 13, fontWeight: "600" },
     headActions: { flexDirection: "row", gap: 16 },
+    pauseBar: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        marginHorizontal: 16,
+        marginTop: 12,
+        padding: 12,
+        borderRadius: 10,
+        backgroundColor: colors.surface,
+    },
+    pauseText: { flex: 1, color: colors.muted, fontSize: 13 },
+    pill: {
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 4,
+        backgroundColor: colors.raised,
+        borderRadius: 16,
+        paddingLeft: 10,
+        paddingRight: 14,
+        paddingVertical: 7,
+    },
+    pillOn: { backgroundColor: colors.accentFill },
+    pillLabel: { color: colors.text, fontSize: 14, fontWeight: "600" },
+    badge: { color: "#1ed760", fontSize: 10, fontWeight: "700" },
+    more: { color: colors.muted, fontSize: 13, paddingHorizontal: 16, paddingVertical: 10 },
     job: {
         paddingHorizontal: 16,
         paddingVertical: 10,
@@ -330,7 +452,6 @@ const styles = StyleSheet.create({
     sheetHead: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12 },
     candidate: { flexDirection: "row", gap: 12, padding: 6, borderRadius: 8, alignItems: "center" },
     candidateTitle: { color: colors.text, fontSize: 14 },
-    diff: { fontSize: 12, fontWeight: "600", fontVariant: ["tabular-nums"] },
     thumb: { width: 96, height: 54, borderRadius: 4, backgroundColor: colors.raised },
     paste: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingVertical: 14 },
 });

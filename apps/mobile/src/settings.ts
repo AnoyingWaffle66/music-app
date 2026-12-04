@@ -46,6 +46,8 @@ export interface Settings {
     toastPosition: "top" | "bottom";
     /** The Client ID of the user's own Spotify app, for logging in to Spotify. */
     spotifyClientId: string | null;
+    /** The phone's own downloads (no server connected) are paused. */
+    downloadsPaused: boolean;
 }
 
 const KEY = "music-settings";
@@ -63,6 +65,7 @@ const DEFAULTS: Settings = {
     toasts: true,
     toastPosition: "top",
     spotifyClientId: null,
+    downloadsPaused: false,
 };
 
 export const useSettings = create<Settings>(() => ({

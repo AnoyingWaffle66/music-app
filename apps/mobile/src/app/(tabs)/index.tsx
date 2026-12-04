@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { OnlineTrack, Track } from "@music/shared-types";
 import { refreshLibrary, rescanFolder, useLibrary } from "../../library/library-store";
 import { useOffline } from "../../offline/downloads";
@@ -12,17 +12,15 @@ import { useSession } from "../../server/session";
 import { useSettings } from "../../settings";
 import { pickMusicFolder } from "../../library/folder";
 import { Button } from "../../ui/Button";
+import { useFastScroll } from "../../ui/FastScroll";
+import { searchWords, trackMatches } from "../../ui/match-words";
+import { SearchField } from "../../ui/SearchField";
 import { songCount } from "../../ui/format";
 import { useSearchQuery } from "../../ui/search-query";
 import { colors } from "../../ui/theme";
 import { ListTrackRow, TRACK_ROW_HEIGHT } from "../../ui/TrackRow";
 import { useLatestCallback } from "../../ui/use-latest-callback";
 import { useCanPlay } from "../../ui/useCanPlay";
-
-function matches(track: Track, words: string[]): boolean {
-    const text = `${track.title} ${track.artist ?? ""} ${track.album ?? ""}`.toLowerCase();
-    return words.every(word => text.includes(word));
-}
 
 export default function SongsScreen() {
     const { tracks, status, error } = useLibrary();
@@ -35,13 +33,15 @@ export default function SongsScreen() {
     const online = useSession(state => !hasServer || state.status.kind === "online");
     const { query, setQuery, scope, setScope } = useSearchQuery();
     const [refreshing, setRefreshing] = useState(false);
+    const list = useRef<FlatList<Track>>(null);
+    const fastScroll = useFastScroll(list);
 
     const searchingOnline = scope === "online" && query.trim().length > 0;
     const search = useOnlineSearch(query, searchingOnline && online);
 
     const shown = useMemo(() => {
-        const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-        return words.length === 0 ? tracks : tracks.filter(track => matches(track, words));
+        const words = searchWords(query);
+        return words.length === 0 ? tracks : tracks.filter(track => trackMatches(track, words));
     }, [tracks, query]);
 
     const source = {
@@ -80,15 +80,10 @@ export default function SongsScreen() {
 
     const header = (
         <View style={styles.header}>
-            <TextInput
+            <SearchField
                 value={query}
                 onChangeText={setQuery}
                 placeholder={scope === "online" ? "Search for songs to download" : "Search songs, artists, albums"}
-                placeholderTextColor={colors.faint}
-                style={styles.search}
-                autoCorrect={false}
-                clearButtonMode="while-editing"
-                returnKeyType="search"
             />
             <View style={styles.scopes}>
                 {(["library", "online"] as const).map(option => (
@@ -148,69 +143,67 @@ export default function SongsScreen() {
     }
 
     return (
-        <FlatList
-            data={shown}
-            keyExtractor={track => track.id}
-            getItemLayout={(_, index) => ({
-                length: TRACK_ROW_HEIGHT,
-                offset: TRACK_ROW_HEIGHT * index,
-                index,
-            })}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            refreshControl={
-                <RefreshControl
-                    refreshing={refreshing}
-                    tintColor={colors.muted}
-                    onRefresh={async () => {
-                        setRefreshing(true);
-                        await refreshLibrary();
-                        setRefreshing(false);
-                    }}
-                />
-            }
-            ListHeaderComponent={header}
-            ListEmptyComponent={
-                !query && !hasServer && !musicFolder ? (
-                    <View style={styles.welcome}>
+        <View style={styles.fill}>
+            <FlatList
+                ref={list}
+                {...fastScroll.listProps}
+                data={shown}
+                keyExtractor={track => track.id}
+                getItemLayout={(_, index) => ({
+                    length: TRACK_ROW_HEIGHT,
+                    offset: TRACK_ROW_HEIGHT * index,
+                    index,
+                })}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                refreshControl={
+                    <RefreshControl
+                        refreshing={refreshing}
+                        tintColor={colors.muted}
+                        onRefresh={async () => {
+                            setRefreshing(true);
+                            await refreshLibrary();
+                            setRefreshing(false);
+                        }}
+                    />
+                }
+                ListHeaderComponent={header}
+                ListEmptyComponent={
+                    !query && !hasServer && !musicFolder ? (
+                        <View style={styles.welcome}>
+                            <Text style={styles.empty}>
+                                Choose the folder with your music (usually Music). You can also join the server you set up in the desktop app,
+                                in Settings.
+                            </Text>
+                            <Button
+                                title="Choose your music folder"
+                                onPress={() =>
+                                    void pickMusicFolder().then(path => {
+                                        if (path) void rescanFolder();
+                                    })
+                                }
+                            />
+                        </View>
+                    ) : (
                         <Text style={styles.empty}>
-                            Choose the folder with your music (usually Music). You can also join the server you set up in the desktop app,
-                            in Settings.
+                            {query
+                                ? "No songs match. Try Online to find it and download it."
+                                : hasServer
+                                  ? "No songs on the server yet. Search Online to add some."
+                                  : "No songs in your music folder yet. Search Online to add some."}
                         </Text>
-                        <Button
-                            title="Choose your music folder"
-                            onPress={() =>
-                                void pickMusicFolder().then(path => {
-                                    if (path) void rescanFolder();
-                                })
-                            }
-                        />
-                    </View>
-                ) : (
-                    <Text style={styles.empty}>
-                        {query
-                            ? "No songs match. Try Online to find it and download it."
-                            : hasServer
-                              ? "No songs on the server yet. Search Online to add some."
-                              : "No songs in your music folder yet. Search Online to add some."}
-                    </Text>
-                )
-            }
-            renderItem={renderItem}
-        />
+                    )
+                }
+                renderItem={renderItem}
+            />
+            {fastScroll.overlay}
+        </View>
     );
 }
 
 const styles = StyleSheet.create({
+    fill: { flex: 1 },
     header: { padding: 16, gap: 12 },
-    search: {
-        backgroundColor: colors.surface,
-        color: colors.text,
-        borderRadius: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        fontSize: 15,
-    },
     scopes: { flexDirection: "row", gap: 8 },
     scope: {
         paddingHorizontal: 14,

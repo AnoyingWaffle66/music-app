@@ -12,6 +12,7 @@ import { PlaylistsPage } from "./pages/playlists/PlaylistsPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { SongsPage } from "./pages/songs/SongsPage";
 import { VisualizerPage } from "./pages/visualizer/VisualizerPage";
+import { applySavedDownloadPause } from "./online/download-pause";
 import { listenForDownloads } from "./online/download-store";
 import { resumeSpotifyImport } from "./spotify/import-store";
 import { PlaybackControllerDesktop } from "./playback-controller";
@@ -104,6 +105,7 @@ function App() {
     // Downloads outlive the search page, so listen app-wide.
     useEffect(() => listenForDownloads(), []);
     useEffect(() => setUpDeletedSongs(), []);
+    useEffect(() => applySavedDownloadPause(), []);
     // Picks up a Spotify import that was interrupted by closing the app.
     useEffect(() => resumeSpotifyImport(), []);
     // Cover changes and re-downloads swap files under the player.

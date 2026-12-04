@@ -90,6 +90,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/online/tools", get(online::tools))
         .route("/api/online/tools/update", post(online::update_tools))
         .route("/api/downloads", get(online::downloads).post(online::start_download))
+        .route("/api/downloads/paused", get(online::downloads_paused).put(online::set_downloads_paused))
         .route("/api/downloads/{job_id}", delete(online::cancel_download))
         .route("/api/tracks/{id}/redownload", post(online::redownload).delete(online::cancel_redownload))
         .route(
@@ -336,6 +337,27 @@ mod tests {
             call(&app, Method::PATCH, "/api/settings", Some(&token), Some(json!({ "spotifyClientId": id }))).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["spotifyClientId"], id);
+    }
+
+    #[tokio::test]
+    async fn downloads_pause_is_saved_and_reported() {
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Phone").await;
+
+        let (status, body) = call(&app, Method::GET, "/api/downloads/paused", Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["paused"], false);
+
+        let (status, _) =
+            call(&app, Method::PUT, "/api/downloads/paused", Some(&token), Some(json!({ "paused": true }))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(state.online.downloads_paused());
+
+        // Survives a restart: the saved flag is applied again.
+        state.online.set_downloads_paused(false);
+        crate::online::load_paused(&state);
+        let (_, body) = call(&app, Method::GET, "/api/downloads/paused", Some(&token), None).await;
+        assert_eq!(body["paused"], true);
     }
 
     /// A short mono 16-bit WAV whose samples follow `seed`.

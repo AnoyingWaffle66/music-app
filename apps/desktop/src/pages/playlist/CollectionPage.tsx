@@ -35,6 +35,8 @@ import { getTrackMenuItems } from "../../track-actions";
 import { deleteMenuItem } from "../../track-edit-actions";
 import { restoreMenuItem, searchOnlineMenuItem } from "../../deleted-song-actions";
 import { visibleToFullIndex } from "@music/sync";
+import { FilterBox, useFilter } from "../../components/filter-box/FilterBox";
+import { useNavigationStore } from "../../stores/ui-store";
 import "../pages.css";
 
 /**
@@ -119,7 +121,12 @@ interface CollectionViewProps {
     mainCount: number;
     /** Offers "Download" (keep its songs on this device), with a server. */
     downloadId?: string;
+    /** Shows a box that filters the songs (Ctrl+F focuses it). */
+    filterable?: boolean;
 }
+
+const rowText = (row: TrackListRow) =>
+    row.track ? `${row.track.title} ${row.track.artist ?? ""} ${row.track.album ?? ""}` : "";
 
 /** Keeps a playlist's songs on this device, to play without a connection. */
 function DownloadToggle({ id, title }: { id: string; title: string }) {
@@ -232,8 +239,25 @@ export function CollectionView({
     onReorder,
     mainCount,
     downloadId,
+    filterable,
 }: CollectionViewProps) {
     const { actions } = usePlayback();
+    const filterInput = useRef<HTMLInputElement>(null);
+    const { filter, setFilter, shown, filtering } = useFilter(rows, rowText);
+    // Songs that match; headings and unavailable rows go while filtering.
+    const visibleRows = useMemo(
+        () => (filterable && filtering ? shown.filter(row => row.track !== null) : rows),
+        [filterable, filtering, shown, rows]
+    );
+
+    // Ctrl+F on this page.
+    const searchFocusPending = useNavigationStore(state => state.searchFocusPending);
+    useEffect(() => {
+        if (!filterable || !searchFocusPending) return;
+        filterInput.current?.focus();
+        filterInput.current?.select();
+        useNavigationStore.setState({ searchFocusPending: false });
+    }, [filterable, searchFocusPending]);
     const menu = useMenuAnchor();
     const [editingTitle, setEditingTitle] = useState(false);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -251,14 +275,17 @@ export function CollectionView({
 
     const play = useCallback(
         (index: number) => {
-            const { tracks, startIndex } = playableFrom(rows, index);
+            const { tracks, startIndex } = playableFrom(visibleRows, index);
             actions.library.playTracks(source, tracks, startIndex);
         },
-        [actions, rows, source]
+        [actions, visibleRows, source]
     );
 
-    const playFirst = () => play(rows.findIndex(row => row.track !== null));
-    const playableTracks = useMemo(() => rows.flatMap(row => row.track ?? []), [rows]);
+    const playFirst = () => play(visibleRows.findIndex(row => row.track !== null));
+    const playableTracks = useMemo(() => visibleRows.flatMap(row => row.track ?? []), [visibleRows]);
+    // Dragging works on the whole list only.
+    const reorder = filterable && filtering ? undefined : onReorder;
+    const emptyShown = filterable && filtering ? `No songs match “${filter.trim()}”.` : emptyMessage;
 
     const getMenuItems = useCallback(
         (row: TrackListRow) => [
@@ -318,6 +345,16 @@ export function CollectionView({
                                 <MoreIcon />
                             </button>
                         )}
+
+                        {filterable && rows.length > 0 && (
+                            <FilterBox
+                                value={filter}
+                                onChange={setFilter}
+                                label={`Search in ${title}`}
+                                inputRef={filterInput}
+                                className="collection-header__filter"
+                            />
+                        )}
                     </div>
                 </div>
             </header>
@@ -330,22 +367,22 @@ export function CollectionView({
                     <div className="collection-scroll__above">{children}</div>
                     {listHeading && <h2 className="collection-scroll__heading">{listHeading}</h2>}
                     <TrackList
-                        rows={rows}
-                        emptyMessage={emptyMessage}
+                        rows={visibleRows}
+                        emptyMessage={emptyShown}
                         onPlay={play}
                         getMenuItems={getMenuItems}
-                        onReorder={onReorder}
+                        onReorder={reorder}
                         reorderableCount={mainCount}
                         scrollParentRef={scrollRef}
                     />
                 </div>
             ) : (
                 <TrackList
-                    rows={rows}
-                    emptyMessage={emptyMessage}
+                    rows={visibleRows}
+                    emptyMessage={emptyShown}
                     onPlay={play}
                     getMenuItems={getMenuItems}
-                    onReorder={onReorder}
+                    onReorder={reorder}
                     reorderableCount={mainCount}
                 />
             )}
@@ -473,6 +510,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             onRename={rename}
             onReorder={reorder}
             mainCount={mainCount}
+            filterable
             headerMenu={[
                 { label: "Delete", onSelect: () => void deletePlaylistWithConfirm(playlist) },
             ]}
@@ -520,6 +558,7 @@ export function LikedSongsPage() {
             emptyMessage="Songs you like will appear here. Tap the heart on any song."
             extraMenuItems={extraMenuItems}
             mainCount={mainCount}
+            filterable
         />
     );
 }

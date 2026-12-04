@@ -186,6 +186,8 @@ pub struct OnlineService {
     redownloads: Redownloads,
     /// See [`render_destination`]; None for the default layout.
     naming_template: std::sync::RwLock<Option<String>>,
+    /// While true, queued downloads wait; running ones finish.
+    paused: watch::Sender<bool>,
 }
 
 impl OnlineService {
@@ -199,6 +201,7 @@ impl OnlineService {
             downloads: DownloadManager::new(downloads_dir),
             redownloads: Redownloads::new(),
             naming_template: std::sync::RwLock::new(None),
+            paused: watch::Sender::new(false),
         })
     }
 
@@ -221,7 +224,39 @@ impl OnlineService {
             downloads: DownloadManager::new(downloads_dir),
             redownloads: Redownloads::new(),
             naming_template: std::sync::RwLock::new(None),
+            paused: watch::Sender::new(false),
         })
+    }
+
+    /// Pauses or resumes downloads. Paused, queued downloads stay queued and
+    /// nothing new starts; ones already running finish.
+    pub fn set_downloads_paused(&self, paused: bool) {
+        self.paused.send_replace(paused);
+    }
+
+    pub fn downloads_paused(&self) -> bool {
+        *self.paused.borrow()
+    }
+
+    /// A download slot, once downloads aren't paused.
+    async fn download_slot(&self) -> Result<tokio::sync::OwnedSemaphorePermit, OnlineError> {
+        let mut paused = self.paused.subscribe();
+        loop {
+            paused
+                .wait_for(|paused| !*paused)
+                .await
+                .map_err(|_| OnlineError::Other("Download queue closed".into()))?;
+            let permit = self
+                .downloads
+                .slots()
+                .acquire_owned()
+                .await
+                .map_err(|_| OnlineError::Other("Download queue closed".into()))?;
+            // Paused while waiting for the slot: give it back and wait again.
+            if !*self.paused.borrow() {
+                return Ok(permit);
+            }
+        }
     }
 
     /// Updates (or installs) yt-dlp now.
@@ -323,29 +358,28 @@ impl OnlineService {
         emit(DownloadState::Queued);
 
         tokio::spawn(async move {
-            let slots = service.downloads.slots();
+            let mut pipeline_cancel = cancel.clone();
+            let run = async {
+                let _permit = service.download_slot().await?;
+                let context = PipelineContext {
+                    tools: &service.tools,
+                    deezer: &service.deezer,
+                    musicbrainz: &service.musicbrainz,
+                    placement: service.downloads.placement(),
+                    job_dir: service.downloads.job_dir(&id),
+                    music_folder,
+                    naming_template: service
+                        .naming_template
+                        .read()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone(),
+                };
+
+                run_pipeline(context, &track, source_url.as_deref(), &mut pipeline_cancel, &emit).await
+            };
 
             let outcome = tokio::select! {
-                permit = slots.acquire_owned() => match permit {
-                    Ok(_permit) => {
-                        let context = PipelineContext {
-                            tools: &service.tools,
-                            deezer: &service.deezer,
-                            musicbrainz: &service.musicbrainz,
-                            placement: service.downloads.placement(),
-                            job_dir: service.downloads.job_dir(&id),
-                            music_folder,
-                            naming_template: service
-                                .naming_template
-                                .read()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .clone(),
-                        };
-
-                        run_pipeline(context, &track, source_url.as_deref(), &mut cancel.clone(), &emit).await
-                    }
-                    Err(_) => Err(OnlineError::Other("Download queue closed".into())),
-                },
+                result = run => result,
                 _ = cancel.cancelled() => Err(OnlineError::Cancelled),
             };
 
@@ -484,5 +518,48 @@ mod tests {
         assert!(!searches.is_current("a", a1));
         assert!(searches.is_current("a", a2));
         assert!(searches.is_current("b", b1));
+    }
+
+    #[test]
+    fn paused_downloads_wait_and_can_be_cancelled() {
+        let dir = std::env::temp_dir().join(format!("music-core-pause-{}", std::process::id()));
+        let service = Arc::new(OnlineService::new(dir.join("bin"), dir.join("downloads")).expect("service"));
+        service.set_downloads_paused(true);
+        assert!(service.downloads_paused());
+
+        let track: OnlineTrack = serde_json::from_value(serde_json::json!({
+            "recordingId": "test-recording",
+            "title": "Song",
+            "artistCredit": "Artist",
+            "artists": [],
+            "disambiguation": null,
+            "lengthMs": null,
+            "isrc": null,
+            "release": null,
+            "coverUrl": null,
+        }))
+        .expect("track");
+
+        let states = block_on(async {
+            let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+            let job = service
+                .start_download(track, dir.join("music"), None, move |update| {
+                    let _ = sender.send(update.state);
+                })
+                .expect("started");
+
+            // Still queued a while later: nothing starts while paused.
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            assert!(service.cancel_download(&job));
+
+            let mut states = Vec::new();
+            while let Some(state) = receiver.recv().await {
+                states.push(state);
+            }
+            states
+        });
+
+        assert!(matches!(states.as_slice(), [DownloadState::Queued, DownloadState::Cancelled]), "{:?}", states);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

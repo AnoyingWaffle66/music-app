@@ -1,9 +1,12 @@
-import { memo, useCallback, useMemo, useState } from "react";
-import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useArtists, type Artist } from "../library/browse";
 import { Cover } from "../ui/Cover";
 import { songCount } from "../ui/format";
+import { useFastScroll } from "../ui/FastScroll";
+import { matchesWords, searchWords } from "../ui/match-words";
+import { SearchField } from "../ui/SearchField";
 import { colors } from "../ui/theme";
 
 const ROW_HEIGHT = 72;
@@ -14,33 +17,33 @@ export default function ArtistsScreen() {
     const [filter, setFilter] = useState("");
 
     const shown = useMemo(() => {
-        const text = filter.trim().toLowerCase();
-        return text ? artists.filter(artist => artist.key.includes(text)) : artists;
+        const words = searchWords(filter);
+        return words.length === 0 ? artists : artists.filter(artist => matchesWords(artist.name, words));
     }, [artists, filter]);
 
     const renderItem = useCallback(({ item }: { item: Artist }) => <ArtistRow artist={item} />, []);
+    const list = useRef<FlatList<Artist>>(null);
+    const fastScroll = useFastScroll(list);
 
     return (
-        <FlatList
-            data={shown}
-            keyExtractor={artist => artist.key}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            ListHeaderComponent={
-                <View style={styles.header}>
-                    <TextInput
-                        value={filter}
-                        onChangeText={setFilter}
-                        placeholder={`Filter ${artists.length} artists`}
-                        placeholderTextColor={colors.faint}
-                        style={styles.filter}
-                        autoCorrect={false}
-                    />
-                </View>
-            }
-            ListEmptyComponent={<Text style={styles.empty}>{artists.length === 0 ? "No songs have an artist yet." : "No artists match."}</Text>}
-            renderItem={renderItem}
-        />
+        <View style={{ flex: 1 }}>
+            <FlatList
+                ref={list}
+                {...fastScroll.listProps}
+                data={shown}
+                keyExtractor={artist => artist.key}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                ListHeaderComponent={
+                    <View style={styles.header}>
+                        <SearchField value={filter} onChangeText={setFilter} placeholder={`Filter ${artists.length} artists`} />
+                    </View>
+                }
+                ListEmptyComponent={<Text style={styles.empty}>{artists.length === 0 ? "No songs have an artist yet." : "No artists match."}</Text>}
+                renderItem={renderItem}
+            />
+            {fastScroll.overlay}
+        </View>
     );
 }
 
@@ -66,14 +69,6 @@ const ArtistRow = memo(function ArtistRow({ artist }: { artist: Artist }) {
 
 const styles = StyleSheet.create({
     header: { padding: 16, paddingBottom: 8 },
-    filter: {
-        backgroundColor: colors.surface,
-        color: colors.text,
-        borderRadius: 10,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        fontSize: 15,
-    },
     row: { height: ROW_HEIGHT, flexDirection: "row", alignItems: "center", gap: 14, paddingHorizontal: 16 },
     name: { color: colors.text, fontSize: 15, fontWeight: "500" },
     meta: { color: colors.muted, fontSize: 13, marginTop: 2 },

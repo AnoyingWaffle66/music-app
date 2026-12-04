@@ -703,6 +703,16 @@ export class ApiClient {
         );
     }
 
+    /** Whether the server's downloads (and Spotify import matching) are paused. */
+    async downloadsPaused(): Promise<boolean> {
+        return (await this.request("GET", "/api/downloads/paused", z.object({ paused: z.boolean() }))).paused;
+    }
+
+    /** Pauses or resumes the server's downloads; every device gets a `downloadsPaused` event. */
+    async setDownloadsPaused(paused: boolean): Promise<void> {
+        await this.request("PUT", "/api/downloads/paused", z.object({ paused: z.boolean() }), { paused });
+    }
+
     async cancelDownload(jobId: string): Promise<boolean> {
         try {
             await this.request("DELETE", `/api/downloads/${encodeURIComponent(jobId)}`, null);

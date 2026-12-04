@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { LikedTrack, OnlineTrack, SpotifyPlaylist, SpotifyTrack, Track } from "@music/shared-types";
 import { describeOnlineError } from "../online/online-api";
+import { localDownloadsPaused } from "../online/download-pause";
 import { onDownloadDone, useDownloadStore } from "../online/download-store";
 import { findInLibrary, findMatchInLibrary } from "../online/library-match";
 import { useLibraryStore } from "../stores/library-store";
@@ -444,6 +445,8 @@ async function processQueue(): Promise<void> {
         for (;;) {
             // Switched to server mode: those items are the server's to run.
             if (generation !== myGeneration || get().source === "server") return;
+            // Paused downloads pause matching too; resuming continues.
+            if (localDownloadsPaused()) return;
 
             const item = Object.values(get().items).find(i => i.status === "pending");
             if (!item) return;
@@ -453,7 +456,11 @@ async function processQueue(): Promise<void> {
     } finally {
         processing = false;
         // Items queued after the loop decided to stop.
-        if (Object.values(get().items).some(i => i.status === "pending") && generation === myGeneration) {
+        if (
+            Object.values(get().items).some(i => i.status === "pending") &&
+            generation === myGeneration &&
+            !localDownloadsPaused()
+        ) {
             void processQueue();
         }
     }
@@ -562,6 +569,11 @@ export function cancelAllImports(): void {
     set(state => ({
         items: Object.fromEntries(Object.entries(state.items).filter(([, item]) => item.status === "done")),
     }));
+}
+
+/** Carries on matching after downloads were resumed. */
+export function continueSpotifyImport(): void {
+    if (get().source === "local") void processQueue();
 }
 
 /** Continues an import interrupted by closing the app, once the library is loaded. */

@@ -214,6 +214,11 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
             let job_id: String = arg(&args, "jobId")?;
             ok(online.cancel_download(&job_id))
         }
+        "setDownloadsPaused" => {
+            let paused: bool = arg(&args, "paused")?;
+            online.set_downloads_paused(paused);
+            ok(paused)
+        }
         "redownloadPrepare" => {
             let track_id: String = arg(&args, "trackId")?;
             let path: String = arg(&args, "path")?;

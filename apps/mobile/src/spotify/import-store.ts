@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { LikedTrack, OnlineTrack, SpotifyPlaylist, SpotifyTrack, Track } from "@music/shared-types";
 import { appendToPlaylist, createPlaylist, likeTracks, movePlaylistEntry, useCollections } from "../library/collections-store";
 import { useLibrary } from "../library/library-store";
+import { localDownloadsPaused, onLocalResume } from "../online/download-pause";
 import { onDownloadDone, startDownload, useDownloads } from "../online/download-store";
 import { findInLibrary, findMatchInLibrary } from "../online/library-match";
 import { describeOnlineError } from "../online/online-search";
@@ -156,7 +157,7 @@ async function onServer(what: string, action: (client: Awaited<ReturnType<typeof
 const VARIANT_WORDS = /\b(live|demo|remix|acoustic|instrumental|karaoke|cover|sped up|slowed)\b/i;
 
 /** Mirrors `core_title` in musicbrainz.rs: "Song - Remastered 2011" → "Song". */
-function coreTitle(title: string): string {
+export function coreTitle(title: string): string {
     let core = title;
     const dash = core.indexOf(" - ");
     if (dash > 0 && !VARIANT_WORDS.test(core.slice(dash + 3))) core = core.slice(0, dash);
@@ -339,13 +340,20 @@ async function processQueue(): Promise<void> {
     try {
         for (;;) {
             if (generation !== myGeneration || get().source === "server") return;
+            // Paused downloads pause matching too; resuming carries on.
+            if (localDownloadsPaused()) return;
             const item = Object.values(get().items).find(i => i.status === "pending");
             if (!item) return;
             await processItem(item);
         }
     } finally {
         processing = false;
-        if (Object.values(get().items).some(i => i.status === "pending") && generation === myGeneration && get().source === "local") {
+        if (
+            Object.values(get().items).some(i => i.status === "pending") &&
+            generation === myGeneration &&
+            get().source === "local" &&
+            !localDownloadsPaused()
+        ) {
             void processQueue();
         }
     }
@@ -406,6 +414,11 @@ useDownloads.subscribe((state, previous) => {
     }
 });
 
+// Downloads resumed: matching carries on.
+onLocalResume(() => {
+    if (get().source === "local") void processQueue();
+});
+
 /** Continues an import interrupted by closing the app, once the library is loaded. */
 export function resumeImports(): void {
     const start = () => {
@@ -425,6 +438,14 @@ export function resumeImports(): void {
 export function retryItem(spotifyId: string): Promise<void> {
     if (get().source === "server") return onServer("retry", client => client.retryImportItem(spotifyId));
     updateItem(spotifyId, { status: "pending", error: null });
+    void processQueue();
+    return Promise.resolve();
+}
+
+/** Downloads the song the user picked for an item that wasn't matched. */
+export function chooseImportMatch(spotifyId: string, online: OnlineTrack): Promise<void> {
+    if (get().source === "server") return onServer("use that song", client => client.chooseImportMatch(spotifyId, online));
+    updateItem(spotifyId, { status: "pending", online, error: null });
     void processQueue();
     return Promise.resolve();
 }

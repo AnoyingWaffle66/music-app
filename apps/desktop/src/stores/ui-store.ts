@@ -122,7 +122,9 @@ export const useNavigationStore = create<NavigationState>((set, get) => ({
     },
     searchFocusPending: false,
     focusSearch: () => {
-        get().navigate({ name: "songs" });
+        // Liked Songs and playlists search within themselves.
+        const here = get().page.name;
+        if (here !== "liked" && here !== "playlist") get().navigate({ name: "songs" });
         set({ searchFocusPending: true });
     },
 }));

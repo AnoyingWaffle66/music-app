@@ -76,6 +76,12 @@ pub fn cancel_download(job_id: String, online: Online<'_>) -> bool {
     online.cancel_download(&job_id)
 }
 
+/// Paused, queued downloads wait; running ones finish.
+#[tauri::command]
+pub fn set_downloads_paused(paused: bool, online: Online<'_>) {
+    online.set_downloads_paused(paused);
+}
+
 #[tauri::command]
 pub async fn redownload_prepare(
     app: AppHandle,

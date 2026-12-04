@@ -221,6 +221,8 @@ export interface UserSettings {
     visualizer: VisualizerSettings;
     // Whether the sidebar links to the Visualizer page.
     showVisualizerPage: boolean;
+    // Downloads made here (no server connected) are paused: kept across restarts.
+    downloadsPaused: boolean;
     // The user's server, or null when this device has none. With one, the
     // library is the server's (and this device's songs sync to it).
     server: ServerConnection | null;
@@ -261,6 +263,7 @@ const DEFAULTS: UserSettings = {
     idleVisualizer: DEFAULT_IDLE_VISUALIZER,
     visualizer: DEFAULT_VISUALIZER,
     showVisualizerPage: true,
+    downloadsPaused: false,
     server: null,
     downloadedPlaylists: [],
     keptSongs: [],
@@ -305,6 +308,7 @@ function isUserSettings(value: unknown): value is UserSettings {
         isIdleVisualizerSettings(settings.idleVisualizer) &&
         isVisualizerSettings(settings.visualizer) &&
         typeof settings.showVisualizerPage === 'boolean' &&
+        typeof settings.downloadsPaused === 'boolean' &&
         (settings.server === null || isServerConnection(settings.server)) &&
         Array.isArray(settings.downloadedPlaylists) &&
         settings.downloadedPlaylists.every(id => typeof id === 'string') &&

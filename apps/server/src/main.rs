@@ -79,6 +79,7 @@ impl AppState {
             settings::MAX_CONCURRENT_DOWNLOADS,
             true,
         );
+        online::load_paused(self);
     }
 }
 

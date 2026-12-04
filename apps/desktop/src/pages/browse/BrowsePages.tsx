@@ -1,8 +1,8 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { artistKey, isSingleArtist, type Album, type Artist } from "@music/library";
 import { CardGrid } from "../../components/card-grid/CardGrid";
 import { CoverArt } from "../../components/cover-art/CoverArt";
-import { SearchIcon } from "../../components/icons/icons";
+import { FilterBox, useFilter } from "../../components/filter-box/FilterBox";
 import type { TrackListRow } from "../../components/track-list/TrackList";
 import { pluralize } from "../../format";
 import { usePlayback } from "../../playback-context";
@@ -15,37 +15,6 @@ import { namedSource, playMenuItems } from "./browse-actions";
 import "../pages.css";
 
 const noExtraItems = () => [];
-
-function useFilter<T>(items: T[], text: (item: T) => string) {
-    const [filter, setFilter] = useState("");
-    const deferred = useDeferredValue(filter);
-
-    const shown = useMemo(() => {
-        const words = deferred.toLowerCase().split(/\s+/).filter(Boolean);
-        if (words.length === 0) return items;
-        return items.filter(item => {
-            const haystack = text(item).toLowerCase();
-            return words.every(word => haystack.includes(word));
-        });
-    }, [items, deferred, text]);
-
-    return { filter, setFilter, shown };
-}
-
-function FilterBox({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }) {
-    return (
-        <label className="search-box">
-            <SearchIcon />
-            <input
-                type="search"
-                placeholder={label}
-                value={value}
-                onChange={event => onChange(event.target.value)}
-                aria-label={label}
-            />
-        </label>
-    );
-}
 
 /** What a list page shows when the library isn't there or has nothing to group. */
 function useEmptyMessage(what: string): string {

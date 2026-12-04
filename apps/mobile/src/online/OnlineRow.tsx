@@ -4,6 +4,7 @@ import { Image } from "expo-image";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import type { OnlineTrack, Track } from "@music/shared-types";
+import { DurationDiff } from "../ui/DurationDiff";
 import { formatTime } from "../ui/format";
 import { colors } from "../ui/theme";
 import { cancelDownload, isRestartable, startDownload, useDownloads } from "./download-store";
@@ -21,17 +22,27 @@ const STATE_LABELS: Record<string, string> = {
     failed: "Failed",
 };
 
-/** A song found online: preview it (tap the cover), download it, or play it if it's already in the library. */
+/**
+ * A song found online: preview it (tap the cover), download it, or play it
+ * if it's already in the library. With `onPick` it's a choice instead (a
+ * match for an imported song): tapping picks it, and `expectedSeconds`
+ * shows how far its length is from the wanted one.
+ */
 export const OnlineRow = memo(function OnlineRow({
     track,
     inLibrary,
     onPlay,
+    onPick,
+    expectedSeconds = null,
 }: {
     track: OnlineTrack;
     inLibrary: Track | null;
-    onPlay: (track: Track) => void;
+    onPlay?: (track: Track) => void;
+    onPick?: (track: OnlineTrack) => void;
+    expectedSeconds?: number | null;
 }) {
-    const job = useDownloads(state => state.jobs[track.recordingId]);
+    const downloadJob = useDownloads(state => state.jobs[track.recordingId]);
+    const job = onPick ? undefined : downloadJob;
     const previewing = usePreview(state => state.recordingId === track.recordingId);
     const previewLoading = usePreview(state => state.recordingId === track.recordingId && state.loading);
     const [coverFailed, setCoverFailed] = useState(false);
@@ -43,7 +54,8 @@ export const OnlineRow = memo(function OnlineRow({
     const status = job ? STATE_LABELS[job.state] + (job.progress !== null ? ` ${Math.round(job.progress * 100)}%` : "") : null;
 
     const action = () => {
-        if (inLibrary) onPlay(inLibrary);
+        if (onPick) onPick(track);
+        else if (inLibrary) onPlay?.(inLibrary);
         else if (job?.state === "needsChoice") router.push("/downloads");
         else if (!job || isRestartable(job)) void startDownload(track);
         else cancelDownload(track.recordingId);
@@ -80,6 +92,12 @@ export const OnlineRow = memo(function OnlineRow({
                 </Text>
             </View>
             {track.lengthMs ? <Text style={styles.duration}>{formatTime(track.lengthMs / 1000)}</Text> : null}
+            {onPick ? (
+                <View style={styles.diff}>
+                    <DurationDiff expected={expectedSeconds} actual={track.lengthMs ? track.lengthMs / 1000 : null} />
+                    {inLibrary && <MaterialIcons name="check-circle" size={16} color={colors.accent} />}
+                </View>
+            ) : (
             <View style={styles.action}>
                 {inLibrary ? (
                     <MaterialIcons name="check-circle" size={24} color={colors.accent} />
@@ -93,6 +111,7 @@ export const OnlineRow = memo(function OnlineRow({
                     <MaterialIcons name="close" size={22} color={colors.muted} />
                 )}
             </View>
+            )}
         </Pressable>
     );
 });
@@ -131,4 +150,5 @@ const styles = StyleSheet.create({
     subtitle: { color: colors.muted, fontSize: 13, marginTop: 2 },
     duration: { color: colors.faint, fontSize: 12, fontVariant: ["tabular-nums"] },
     action: { width: 28, alignItems: "center" },
+    diff: { minWidth: 40, alignItems: "flex-end", gap: 2 },
 });

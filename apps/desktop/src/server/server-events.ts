@@ -60,6 +60,7 @@ function catchUp(): void {
     void reloadCollections();
     void reloadDeletedSongs();
     void reloadImports();
+    void import("../online/download-pause").then(({ loadServerDownloadPause }) => loadServerDownloadPause());
     void import("./playback-sync").then(({ loadDevices }) => loadDevices());
 }
 
@@ -68,6 +69,12 @@ async function handle(event: ServerEvent): Promise<void> {
         case "ready":
             catchUp();
             return;
+
+        case "downloadsPaused": {
+            const { applyServerDownloadPause } = await import("../online/download-pause");
+            applyServerDownloadPause((event.payload as { paused: boolean }).paused);
+            return;
+        }
 
         case "download": {
             const { applyServerDownloadUpdate } = await import("../online/download-store");

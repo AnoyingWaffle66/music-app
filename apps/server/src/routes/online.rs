@@ -97,6 +97,21 @@ pub async fn downloads(_d: CurrentDevice, State(state): AppStateRef) -> Json<Vec
     Json(online::downloads(&state))
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct Paused {
+    paused: bool,
+}
+
+pub async fn downloads_paused(_d: CurrentDevice, State(state): AppStateRef) -> Json<Paused> {
+    Json(Paused { paused: online::downloads_paused(&state) })
+}
+
+/// Pauses or resumes downloads (a `downloadsPaused` event tells every device).
+pub async fn set_downloads_paused(_d: CurrentDevice, State(state): AppStateRef, Json(body): Json<Paused>) -> ApiResult<Json<Paused>> {
+    online::set_downloads_paused(&state, body.paused)?;
+    Ok(Json(body))
+}
+
 pub async fn cancel_download(_d: CurrentDevice, State(state): AppStateRef, Path(job_id): Path<String>) -> StatusCode {
     if online::cancel_download(&state, &job_id) {
         StatusCode::NO_CONTENT

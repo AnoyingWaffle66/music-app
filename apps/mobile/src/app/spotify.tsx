@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import type { SpotifyLibrary, SpotifyStatus } from "@music/shared-types";
 import { updateSettings, useSettings } from "../settings";
 import {
@@ -16,6 +16,7 @@ import {
     spotifyOnServer,
     spotifyStatus,
 } from "../spotify/spotify-api";
+import { MatchSheet } from "../online/MatchSheet";
 import { Button } from "../ui/Button";
 import { colors } from "../ui/theme";
 import { notify } from "../ui/toast-store";
@@ -47,6 +48,8 @@ export default function SpotifyScreen() {
     const [liked, setLiked] = useState(false);
     const [chosen, setChosen] = useState<Set<string>>(new Set());
     const [starting, setStarting] = useState(false);
+    // Reading playlists from Spotify: leaving now would only confuse.
+    const reading = useImports(state => state.fetching !== null);
 
     const load = useCallback(async () => {
         try {
@@ -112,6 +115,13 @@ export default function SpotifyScreen() {
                 straight away; the rest are found online and downloaded{" "}
                 {spotifyOnServer() ? "by the server" : "into this phone's music folder"}.
             </Text>
+
+            <Button
+                title="Go to downloads"
+                kind="secondary"
+                disabled={reading || starting}
+                onPress={() => router.push("/downloads")}
+            />
 
             <ImportProgress />
 
@@ -255,6 +265,7 @@ const WAITING: ImportItem["status"][] = ["pending", "matching", "downloading"];
 function ImportProgress() {
     const items = useImports(state => state.items);
     const fetching = useImports(state => state.fetching);
+    const [matching, setMatching] = useState<ImportItem | null>(null);
     const { waiting, done, unmatched } = useMemo(() => {
         const all = Object.values(items);
         return {
@@ -283,8 +294,11 @@ function ImportProgress() {
                             {item.error ?? item.spotify.artists.join(", ")}
                         </Text>
                     </View>
-                    <Pressable onPress={() => void retryItem(item.spotify.spotifyId)} hitSlop={8} style={styles.icon}>
+                    <Pressable onPress={() => void retryItem(item.spotify.spotifyId)} hitSlop={8} style={styles.icon} accessibilityLabel="Retry">
                         <MaterialIcons name="refresh" size={22} color={colors.text} />
+                    </Pressable>
+                    <Pressable onPress={() => setMatching(item)} hitSlop={8} style={styles.icon} accessibilityLabel="Find match">
+                        <MaterialIcons name="search" size={22} color={colors.text} />
                     </Pressable>
                     <Pressable onPress={() => void skipItem(item.spotify.spotifyId)} hitSlop={8} style={styles.icon}>
                         <MaterialIcons name="close" size={22} color={colors.muted} />
@@ -295,6 +309,7 @@ function ImportProgress() {
                 {done + unmatched.length > 0 && <Button title="Clear finished" kind="secondary" onPress={() => void clearFinished()} />}
                 {waiting > 0 && <Button title="Cancel all" kind="danger" onPress={() => void cancelAll()} />}
             </View>
+            <MatchSheet item={matching} onClose={() => setMatching(null)} />
         </View>
     );
 }

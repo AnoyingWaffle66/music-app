@@ -5,6 +5,7 @@ import { CoverArt } from "../../components/cover-art/CoverArt";
 import { IconButton } from "../../components/icon-button/IconButton";
 import { CloseIcon } from "../../components/icons/icons";
 import { pluralize } from "../../format";
+import { setDownloadsPaused, useDownloadsPaused } from "../../online/download-pause";
 import { onDownloadDone, useDownloadStore, type DownloadJob } from "../../online/download-store";
 import {
     cancelAllImports,
@@ -15,7 +16,7 @@ import {
     useImportStore,
     type ImportItem,
 } from "../../spotify/import-store";
-import { confirmDialog } from "../../stores/ui-store";
+import { confirmDialog, notify } from "../../stores/ui-store";
 import { ProgressRing } from "../../components/progress-ring/ProgressRing";
 import { SourcePicker } from "../songs/SourcePicker";
 import { MatchPicker } from "./MatchPicker";
@@ -57,6 +58,7 @@ export function DownloadsPage() {
     const cancelDownload = useDownloadStore(state => state.cancel);
     const items = useImportStore(state => state.items);
     const finished = useFinishedStore(state => state.finished);
+    const paused = useDownloadsPaused();
 
     const [choosingSource, setChoosingSource] = useState<OnlineTrack | null>(null);
     const [matching, setMatching] = useState<ImportItem | null>(null);
@@ -103,8 +105,11 @@ export function DownloadsPage() {
                     <h1 className="page__title">Downloads</h1>
                     <p className="page__subtitle">
                         {nothing
-                            ? "Nothing downloading"
+                            ? paused
+                                ? "Paused"
+                                : "Nothing downloading"
                             : [
+                                  paused && "Paused",
                                   groups.active.length > 0 && `${groups.active.length} in progress`,
                                   queuedCount > 0 && `${queuedCount} waiting`,
                                   attentionCount > 0 && `${attentionCount} need attention`,
@@ -115,6 +120,19 @@ export function DownloadsPage() {
                 </div>
 
                 <div className="page__header-actions">
+                    {(paused || queuedCount + groups.active.length > 0) && (
+                        <button
+                            className="button button--secondary"
+                            title={paused ? undefined : "Songs already downloading finish; nothing new starts"}
+                            onClick={() =>
+                                void setDownloadsPaused(!paused).catch(error =>
+                                    notify(`Couldn't ${paused ? "resume" : "pause"} downloads: ${String(error)}`),
+                                )
+                            }
+                        >
+                            {paused ? "Resume" : "Pause"}
+                        </button>
+                    )}
                     {(failedJobs.length > 0 || groups.attentionItems.some(i => i.status === "cancelled")) && (
                         <button
                             className="button button--secondary"
@@ -174,9 +192,9 @@ export function DownloadsPage() {
             {queuedCount > 0 && (
                 <Section title="Waiting" count={queuedCount}>
                     {groups.queuedJobs.map(([recordingId, job]) => (
-                        <JobRow key={recordingId} job={job} onCancel={() => cancelDownload(recordingId)} />
+                        <JobRow key={recordingId} job={job} paused={paused} onCancel={() => cancelDownload(recordingId)} />
                     ))}
-                    <WaitingItems items={groups.waitingItems} />
+                    <WaitingItems items={groups.waitingItems} paused={paused} />
                 </Section>
             )}
 
@@ -267,12 +285,14 @@ function Section({
 
 interface JobRowProps {
     job: DownloadJob;
+    /** Queued rows say "Paused". */
+    paused?: boolean;
     onCancel: () => void;
     onRetry?: () => void;
     onChoose?: () => void;
 }
 
-function JobRow({ job, onCancel, onRetry, onChoose }: JobRowProps) {
+function JobRow({ job, paused, onCancel, onRetry, onChoose }: JobRowProps) {
     const { track } = job;
 
     let subtitle: ReactNode = track.artistCredit;
@@ -314,7 +334,9 @@ function JobRow({ job, onCancel, onRetry, onChoose }: JobRowProps) {
                 ? progress !== null
                     ? `${Math.round(progress * 100)}%`
                     : "Downloading…"
-                : JOB_LABELS[job.state];
+                : job.state === "queued" && paused
+                  ? "Paused"
+                  : JOB_LABELS[job.state];
 
         status = (
             <span className="download-row__status">
@@ -376,7 +398,7 @@ function ImportRow({ item, onFindMatch }: { item: ImportItem; onFindMatch: () =>
 }
 
 /** Import songs waiting to be matched online. Can be thousands, so only the first few are listed. */
-function WaitingItems({ items }: { items: ImportItem[] }) {
+function WaitingItems({ items, paused }: { items: ImportItem[]; paused: boolean }) {
     const SHOWN = 50;
 
     return (
@@ -394,6 +416,8 @@ function WaitingItems({ items }: { items: ImportItem[] }) {
                                 <span className="spinner" aria-hidden="true" />
                                 Matching…
                             </>
+                        ) : paused ? (
+                            "Paused"
                         ) : item.online ? (
                             "Waiting to download"
                         ) : (

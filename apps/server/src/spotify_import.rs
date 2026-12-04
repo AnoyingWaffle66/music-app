@@ -425,7 +425,8 @@ pub fn spawn_worker(state: &Arc<AppState>) {
         let generation = state.importer.generation.load(Ordering::SeqCst);
 
         loop {
-            if state.importer.generation.load(Ordering::SeqCst) != generation {
+            // Paused downloads pause matching too; resuming starts a worker.
+            if state.importer.generation.load(Ordering::SeqCst) != generation || state.online.downloads_paused() {
                 break;
             }
 
@@ -442,7 +443,7 @@ pub fn spawn_worker(state: &Arc<AppState>) {
 
         // Items queued after the loop decided to stop.
         let more = items(&state).map(|items| items.iter().any(|i| i.status == Status::Pending)).unwrap_or(false);
-        if more && state.importer.generation.load(Ordering::SeqCst) == generation {
+        if more && state.importer.generation.load(Ordering::SeqCst) == generation && !state.online.downloads_paused() {
             spawn_worker(&state);
         }
     });

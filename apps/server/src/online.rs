@@ -85,6 +85,32 @@ fn is_listed(job: &Value, at: i64, now: i64) -> bool {
     }
 }
 
+/// Where the paused flag is kept, so a restart doesn't start downloads again.
+const PAUSED_SETTING: &str = "downloadsPaused";
+
+/// Applies the saved paused flag. At start, before imports resume.
+pub fn load_paused(state: &AppState) {
+    let paused = state.db.setting(PAUSED_SETTING).ok().flatten().as_deref() == Some("true");
+    state.online.set_downloads_paused(paused);
+}
+
+pub fn downloads_paused(state: &AppState) -> bool {
+    state.online.downloads_paused()
+}
+
+/// Pauses or resumes downloads, and Spotify import matching with them:
+/// queued downloads wait, running ones finish. Every device is told with a
+/// `downloadsPaused` event.
+pub fn set_downloads_paused(state: &Arc<AppState>, paused: bool) -> ApiResult<()> {
+    state.db.set_setting(PAUSED_SETTING, if paused { "true" } else { "false" })?;
+    state.online.set_downloads_paused(paused);
+    state.events.publish("downloadsPaused", json!({ "paused": paused }));
+    if !paused {
+        crate::spotify_import::spawn_worker(state);
+    }
+    Ok(())
+}
+
 /// Starts downloading `track` into the library. Returns the job id.
 pub fn start_download(state: &Arc<AppState>, track: OnlineTrack, source_url: Option<String>) -> ApiResult<String> {
     let root = library_root(state)?;

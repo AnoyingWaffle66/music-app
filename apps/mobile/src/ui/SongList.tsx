@@ -1,10 +1,11 @@
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import type { PlaybackSource, Track } from "@music/shared-types";
 import { useOffline } from "../offline/downloads";
 import { player } from "../playback/controller";
 import { usePlayerSelector } from "../playback/use-player";
 import { Button } from "./Button";
+import { useFastScroll } from "./FastScroll";
 import { songCount } from "./format";
 import { colors } from "./theme";
 import { ListTrackRow, TRACK_ROW_HEIGHT } from "./TrackRow";
@@ -16,6 +17,8 @@ export function SongList({ tracks, source, header }: { tracks: Track[]; source: 
     const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const kept = useOffline(state => state.kept);
     const canPlay = useCanPlay();
+    const list = useRef<FlatList<Track>>(null);
+    const fastScroll = useFastScroll(list);
 
     const playFrom = (track: Track | null, shuffled = false) => {
         const playable = tracks.filter(t => canPlay(t.id));
@@ -40,24 +43,29 @@ export function SongList({ tracks, source, header }: { tracks: Track[]; source: 
     );
 
     return (
-        <FlatList
-            data={tracks}
-            keyExtractor={track => track.id}
-            ListHeaderComponent={
-                <View>
-                    {header}
-                    <View style={styles.header}>
-                        <Text style={styles.count}>{songCount(tracks.length)}</Text>
-                        <View style={styles.actions}>
-                            <Button title="Shuffle" kind="secondary" disabled={tracks.length === 0} onPress={() => playFrom(null, true)} style={{ flex: 1 }} />
-                            <Button title="Play" disabled={tracks.length === 0} onPress={() => playFrom(null)} style={{ flex: 1 }} />
+        <View style={{ flex: 1 }}>
+            <FlatList
+                ref={list}
+                {...fastScroll.listProps}
+                data={tracks}
+                keyExtractor={track => track.id}
+                ListHeaderComponent={
+                    <View>
+                        {header}
+                        <View style={styles.header}>
+                            <Text style={styles.count}>{songCount(tracks.length)}</Text>
+                            <View style={styles.actions}>
+                                <Button title="Shuffle" kind="secondary" disabled={tracks.length === 0} onPress={() => playFrom(null, true)} style={{ flex: 1 }} />
+                                <Button title="Play" disabled={tracks.length === 0} onPress={() => playFrom(null)} style={{ flex: 1 }} />
+                            </View>
                         </View>
                     </View>
-                </View>
-            }
-            renderItem={renderItem}
-            initialNumToRender={Math.ceil(900 / TRACK_ROW_HEIGHT)}
-        />
+                }
+                renderItem={renderItem}
+                initialNumToRender={Math.ceil(900 / TRACK_ROW_HEIGHT)}
+            />
+            {fastScroll.overlay}
+        </View>
     );
 }
 
