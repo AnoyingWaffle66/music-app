@@ -5,7 +5,7 @@ import { clearOutbox, copyCollectionsBack, forgetCollectionsCopied } from "@musi
 import * as Core from "../../modules/music-core";
 import { LOCAL_USER_ID, switchCollections, userLibraryFile } from "../library/collections-store";
 import { forgetDeletedSongs, type DeletedSong } from "../library/deleted-songs";
-import { ensureFolderPermission, fileUri, folderPath, chooseDefaultMusicFolder } from "../library/folder";
+import { ensureFolderPermission, fileUri, folderPath, chooseDefaultMusicFolder, safeRelativePath } from "../library/folder";
 import { forgetLibrary, refreshLibrary } from "../library/library-store";
 import { player } from "../playback/controller";
 import { localSong, removeAllSongs } from "../playback/song-cache";
@@ -56,7 +56,10 @@ async function copySongsBack(tracks: Track[]): Promise<void> {
 
     for (const [index, track] of onPhone.entries()) {
         step("Saving songs to this phone…", { done: index, total: onPhone.length });
-        const target = `${folder}/${track.uri.replace(/^\/+/, "")}`;
+        // The server names where it goes; it must stay inside the folder.
+        const relative = safeRelativePath(track.uri);
+        if (!relative) continue;
+        const target = `${folder}/${relative}`;
         const file = new File(fileUri(target));
         if (file.exists) continue;
         const parent = file.parentDirectory;
@@ -77,8 +80,8 @@ async function copyDeletedSongsBack(): Promise<void> {
     const local = readJson<DeletedSong[]>(key, []);
     const known = new Set(local.map(song => song.id));
     const added = songs
-        .filter(song => !known.has(song.id))
-        .map(song => ({ ...song, sourceId: "local", uri: `${folder}/${song.uri}`, inTrash: false }));
+        .filter(song => !known.has(song.id) && safeRelativePath(song.uri) !== null)
+        .map(song => ({ ...song, sourceId: "local", uri: `${folder}/${safeRelativePath(song.uri)}`, inTrash: false }));
 
     writeJson(key, [...local, ...added]);
 }

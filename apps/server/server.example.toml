@@ -9,9 +9,11 @@
 # this file: MUSIC_SERVER_LISTEN, MUSIC_SERVER_DATA_DIR, MUSIC_SERVER_LIBRARY_DIR, MUSIC_SERVER_NAME,
 # MUSIC_SERVER_BEHIND_PROXY.
 
-# Address and port to listen on. 0.0.0.0 accepts connections from other
-# devices on your network; 127.0.0.1 only from this machine.
-listen = "0.0.0.0:4600"
+# Address and port to listen on. 127.0.0.1 (the default) takes connections
+# only from this machine, which is how the apps reach it: through SSH.
+# 0.0.0.0 takes them from your whole network, over plain HTTP, where device
+# tokens can be read as they pass; only do that behind an HTTPS proxy (below).
+listen = "127.0.0.1:4600"
 
 # Where the database and server files live. Relative paths are relative to
 # this file. Back this folder up (with the library) to back up the server.

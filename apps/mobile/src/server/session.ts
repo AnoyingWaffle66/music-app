@@ -34,6 +34,11 @@ export type ServerStatus =
 export type SetupState =
     | { phase: "idle" }
     | { phase: "working"; step: string }
+    /**
+     * A server this phone hasn't seen: nothing was sent to it. The user
+     * checks `fingerprint`, then joins again with it (see {@link joinServer}).
+     */
+    | { phase: "confirmHostKey"; message: string; fingerprint: string }
     /** `publicKey`: this phone's key, for the user to add on the server. */
     | { phase: "error"; message: string; publicKey?: string };
 
@@ -188,8 +193,17 @@ function failSetup(message: string, publicKey?: string): void {
     set({ setup: { phase: "error", message, publicKey } });
 }
 
-/** Joins the server on the user's account: signs in, adds this phone's key, pairs. */
-export async function joinServer(form: JoinForm): Promise<void> {
+/** Back to the form, after declining to trust a server. */
+export function cancelSetup(): void {
+    set({ setup: { phase: "idle" } });
+}
+
+/**
+ * Joins the server on the user's account: signs in, adds this phone's key,
+ * pairs. The first try stops at `confirmHostKey` before anything is sent;
+ * `confirmedHostKey` is the fingerprint the user then checked.
+ */
+export async function joinServer(form: JoinForm, confirmedHostKey: string | null = null): Promise<void> {
     const target = {
         host: form.host.trim(),
         port: form.port,
@@ -208,7 +222,13 @@ export async function joinServer(form: JoinForm): Promise<void> {
             ...target,
             password: form.password,
             deviceKey: key,
+            expectedHostKey: confirmedHostKey,
         });
+
+        if (!signedIn.ok && signedIn.kind === "confirmHostKey" && signedIn.fingerprint) {
+            set({ setup: { phase: "confirmHostKey", message: signedIn.message, fingerprint: signedIn.fingerprint } });
+            return;
+        }
 
         if (!signedIn.ok) {
             const keysOnly =

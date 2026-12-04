@@ -10,6 +10,7 @@ import net.schmizz.keepalive.KeepAliveProvider
 import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
+import net.schmizz.sshj.common.KeyType
 import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
 import net.schmizz.sshj.connection.channel.direct.Parameters
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
@@ -97,7 +98,21 @@ fun fingerprint(key: PublicKey): String {
 /** How a connect attempt ended. Expected failures are results, not exceptions. */
 sealed class ConnectResult {
   data class Ok(val hostKey: String, val signIn: String) : ConnectResult()
-  data class Failed(val kind: String, val message: String, val methods: List<String> = emptyList()) : ConnectResult()
+  data class Failed(
+    val kind: String,
+    val message: String,
+    val methods: List<String> = emptyList(),
+    /** confirmHostKey: the new server's identity, for the user to check. */
+    val fingerprint: String? = null
+  ) : ConnectResult()
+}
+
+/** `ed25519` for `ssh-ed25519`, as in the server's `/etc/ssh/ssh_host_<kind>_key.pub`. */
+private fun hostKeyFile(keyType: String): String = when {
+  keyType.contains("ed25519") -> "ed25519"
+  keyType.startsWith("ecdsa") -> "ecdsa"
+  keyType.contains("rsa") -> "rsa"
+  else -> "*"
 }
 
 data class ExecResult(val status: Int?, val stdout: String, val stderr: String)
@@ -126,12 +141,16 @@ class SshSession(private val onDisconnected: (String) -> Unit) {
     val config = DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE }
     val ssh = SSHClient(config)
     var seen: String? = null
+    var seenType: String? = null
 
     ssh.addHostKeyVerifier(object : HostKeyVerifier {
       override fun verify(hostname: String?, port: Int, key: PublicKey): Boolean {
         val print = fingerprint(key)
         seen = print
-        return expectedHostKey == null || expectedHostKey == print
+        seenType = KeyType.fromKey(key).toString()
+        // A server not seen before stops here, before anything is sent to
+        // it: the user checks its fingerprint and joins again with it.
+        return expectedHostKey != null && expectedHostKey == print
       }
 
       override fun findExistingAlgorithms(hostname: String?, port: Int): List<String> = emptyList()
@@ -147,6 +166,16 @@ class SshSession(private val onDisconnected: (String) -> Unit) {
       return ConnectResult.Failed("unreachable", "$host didn't answer. Check the address, and that Tailscale is on.")
     } catch (error: IOException) {
       val print = seen
+      if (expectedHostKey == null && print != null) {
+        val type = seenType ?: "unknown"
+        return ConnectResult.Failed(
+          "confirmHostKey",
+          "This phone hasn't connected to $host before. Before your password is sent, check that this is your server: " +
+            "its fingerprint should be $print ($type). To see it, run this on the server: " +
+            "ssh-keygen -lf /etc/ssh/ssh_host_${hostKeyFile(type)}_key.pub",
+          fingerprint = print
+        )
+      }
       if (expectedHostKey != null && print != null && print != expectedHostKey) {
         return ConnectResult.Failed(
           "hostKeyChanged",

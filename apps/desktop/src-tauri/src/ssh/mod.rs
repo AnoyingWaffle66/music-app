@@ -43,6 +43,15 @@ pub enum SshError {
     Unreachable { message: String },
     /// The server's identity differs from the one remembered: refused.
     HostKeyChanged { message: String },
+    /// Setting up a server this computer doesn't know yet (not in
+    /// `~/.ssh/known_hosts`). Nothing was sent to it: the user checks
+    /// `fingerprint` and connects again with it as the expected host key.
+    ConfirmHostKey {
+        message: String,
+        fingerprint: String,
+        /// e.g. `ssh-ed25519`.
+        algorithm: String,
+    },
     /// No sign-in method worked. `methods` is what the server offered.
     /// While setting up, `public_key` is this device's key, for the user to
     /// add to the server's `authorized_keys` themselves (needed when the
@@ -99,7 +108,7 @@ pub struct Client {
     /// The host key remembered from the first connection, if any.
     expected: Option<String>,
     /// The host key this connection saw.
-    seen: Arc<std::sync::Mutex<Option<String>>>,
+    seen: Arc<std::sync::Mutex<Option<PublicKey>>>,
 }
 
 impl client::Handler for Client {
@@ -111,9 +120,58 @@ impl client::Handler for Client {
             PublicKeyOrCertificate::Certificate(certificate) => PublicKey::from(certificate.public_key().clone()),
         };
         let seen = fingerprint(&key);
-        *self.seen.lock().unwrap_or_else(|p| p.into_inner()) = Some(seen.clone());
+        *self.seen.lock().unwrap_or_else(|p| p.into_inner()) = Some(key);
 
+        // Without an expected key the handshake goes on, but `connect` asks
+        // the user (or `known_hosts`) before signing in.
         Ok(self.expected.as_ref().is_none_or(|expected| *expected == seen))
+    }
+}
+
+/// What `~/.ssh/known_hosts` says about a server's key.
+#[derive(Debug, PartialEq, Eq)]
+enum KnownHost {
+    /// The user's SSH client already trusts this key for this host.
+    Trusted,
+    /// It remembers a different key of the same kind (at that line).
+    Changed(usize),
+    Unknown,
+}
+
+fn known_host(target: &Target, key: &PublicKey, known_hosts: Option<&std::path::Path>) -> KnownHost {
+    let checked = match known_hosts {
+        Some(path) => russh::keys::check_known_hosts_path(&target.host, target.port, key, path),
+        None => russh::keys::check_known_hosts(&target.host, target.port, key),
+    };
+
+    match checked {
+        Ok(true) => KnownHost::Trusted,
+        Err(russh::keys::Error::KeyChanged { line }) => KnownHost::Changed(line),
+        // Not listed, no file, or a line it can't read: ask.
+        _ => KnownHost::Unknown,
+    }
+}
+
+/// Asks the user to check a new server's identity, with how to find it on
+/// the server.
+fn confirm_host_key(target: &Target, key: &PublicKey) -> SshError {
+    let algorithm = key.algorithm().as_str().to_string();
+    let file = match key.algorithm() {
+        russh::keys::Algorithm::Ed25519 => "ed25519",
+        russh::keys::Algorithm::Ecdsa { .. } => "ecdsa",
+        russh::keys::Algorithm::Rsa { .. } => "rsa",
+        _ => "*",
+    };
+    let fingerprint = fingerprint(key);
+
+    SshError::ConfirmHostKey {
+        message: format!(
+            "This computer hasn't connected to {} before. Before your password or keys are sent, check that this is your server: \
+             its fingerprint should be {} ({}). To see it, run this on the server: ssh-keygen -lf /etc/ssh/ssh_host_{}_key.pub",
+            target.host, fingerprint, algorithm, file
+        ),
+        fingerprint,
+        algorithm,
     }
 }
 
@@ -278,7 +336,8 @@ pub async fn connect(
     let connecting = client::connect(config, (target.host.as_str(), target.port), client);
     let connected = tokio::time::timeout(CONNECT_TIMEOUT, connecting).await;
 
-    let seen_key = || seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let seen_public_key = || seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let seen_key = || seen_public_key().map(|key| fingerprint(&key));
 
     let mut handle = match connected {
         Err(_) => {
@@ -306,7 +365,31 @@ pub async fn connect(
         }
     };
 
-    let host_key = seen_key().ok_or_else(|| SshError::other("The server didn't identify itself."))?;
+    let public_key = seen_public_key().ok_or_else(|| SshError::other("The server didn't identify itself."))?;
+    let host_key = fingerprint(&public_key);
+
+    // A server seen for the first time: trusted only if the user's SSH
+    // client already trusts it; otherwise the user checks it first. Either
+    // way nothing (no password, no key) is sent before that.
+    if expected_host_key.is_none() {
+        let refusal = match known_host(target, &public_key, None) {
+            KnownHost::Trusted => None,
+            KnownHost::Changed(line) => Some(SshError::HostKeyChanged {
+                message: format!(
+                    "The server at {} isn't the one your SSH client knows: its identity ({}) differs from the one in ~/.ssh/known_hosts (line {}). \
+                     Someone may be intercepting the connection. If the server was reinstalled, update known_hosts first.",
+                    target.host, host_key, line
+                ),
+            }),
+            KnownHost::Unknown => Some(confirm_host_key(target, &public_key)),
+        };
+
+        if let Some(error) = refusal {
+            let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
+            return Err(error);
+        }
+    }
+
     let user = target.user.as_str();
     let mut offered = Vec::new();
 
@@ -535,7 +618,18 @@ mod tests {
         let password = std::env::var("MUSIC_TEST_SSH_PASSWORD").ok();
 
         tauri::async_runtime::block_on(async {
-            let session = connect(&target, None, None, false, password.as_deref()).await.unwrap();
+            // A server this computer doesn't know is shown for checking first.
+            let expected = match connect(&target, None, None, false, password.as_deref()).await {
+                Err(SshError::ConfirmHostKey { fingerprint, .. }) => Some(fingerprint),
+                Ok(session) => {
+                    // Already in ~/.ssh/known_hosts.
+                    let key = session.host_key.clone();
+                    session.close().await;
+                    Some(key)
+                }
+                Err(other) => panic!("{:?}", other),
+            };
+            let session = connect(&target, expected, None, false, password.as_deref()).await.unwrap();
             println!("signed in with {:?}; host key {}", session.sign_in, session.host_key);
             assert_eq!(session.run("echo hello", None).await.unwrap(), "hello");
             assert_eq!(session.run("cat", Some(b"via stdin")).await.unwrap(), "via stdin");
@@ -563,6 +657,43 @@ mod tests {
             assert!(!gone.ok(), "revoked");
             session.close().await;
         });
+    }
+
+    #[test]
+    fn known_hosts_decide_whether_to_ask() {
+        let dir = std::env::temp_dir().join(format!("known-hosts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("known_hosts");
+
+        let key = new_device_key("").unwrap();
+        let other = new_device_key("").unwrap();
+        let line = |host: &str, key: &PrivateKey| format!("{} {}\n", host, authorized_line(key).unwrap().trim());
+        std::fs::write(
+            &file,
+            format!("# comment\n{}{}", line("box.tail1234.ts.net", &key), line("[elsewhere]:2222", &other)),
+        )
+        .unwrap();
+
+        let target = |host: &str, port: u16| Target { host: host.into(), port, user: "me".into() };
+        let check = |t: &Target, k: &PrivateKey| known_host(t, k.public_key(), Some(&file));
+
+        assert_eq!(check(&target("box.tail1234.ts.net", 22), &key), KnownHost::Trusted);
+        assert!(matches!(check(&target("box.tail1234.ts.net", 22), &other), KnownHost::Changed(_)));
+        assert_eq!(check(&target("box.tail1234.ts.net", 2200), &key), KnownHost::Unknown, "another port is another host");
+        assert_eq!(check(&target("elsewhere", 2222), &other), KnownHost::Trusted);
+        assert_eq!(check(&target("new-host", 22), &key), KnownHost::Unknown);
+        assert_eq!(
+            known_host(&target("x", 22), key.public_key(), Some(&dir.join("missing"))),
+            KnownHost::Unknown
+        );
+
+        let error = serde_json::to_value(confirm_host_key(&target("new-host", 22), key.public_key())).unwrap();
+        assert_eq!(error["kind"], "confirmHostKey");
+        assert_eq!(error["fingerprint"], fingerprint(key.public_key()).as_str());
+        assert_eq!(error["algorithm"], "ssh-ed25519");
+        assert!(error["message"].as_str().unwrap().contains("ssh_host_ed25519_key.pub"));
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

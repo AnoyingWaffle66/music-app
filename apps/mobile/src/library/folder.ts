@@ -44,6 +44,19 @@ export function relativeTo(folder: string, path: string): string {
 }
 
 /**
+ * `path` (from the server, e.g. `Artist/Album/Song.m4a`) as a relative path
+ * that stays inside the folder it's joined to, with `/`; null for anything
+ * that could leave it (`..`, absolute paths) or names no file.
+ */
+export function safeRelativePath(path: string): string | null {
+    const parts = path.replace(/\\/g, "/").split("/");
+    if (parts.length === 0 || parts[0] === "" || parts.some(part => part === "" || part === "." || part === ".." || part.includes("\0"))) {
+        return null;
+    }
+    return parts.join("/");
+}
+
+/**
  * A folder picked with Android's picker, as a path: its tree uri names a
  * volume ("primary" is the phone's own storage, others an SD card's id)
  * and a folder on it. Null for folders that aren't on a storage volume.

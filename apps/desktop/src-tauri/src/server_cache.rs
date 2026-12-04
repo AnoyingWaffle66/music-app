@@ -38,14 +38,24 @@ fn automatic_max_bytes(dir: &Path) -> u64 {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp"];
 
+fn safe_part(part: &str, max: usize) -> bool {
+    !part.is_empty() && part.len() <= max && part.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Whether `id` can be a server song's id. Ids come from the server and end
+/// up in file names and URLs here, so anything else is refused.
+pub fn is_track_id(id: &str) -> bool {
+    safe_part(id, 64)
+}
+
+fn check_track_id(id: &str) -> Result<(), String> {
+    if is_track_id(id) { Ok(()) } else { Err("Invalid song id from the server.".into()) }
+}
+
 /// `(track id, extension)` of a server uri.
 pub fn parse_server_uri(uri: &str) -> Option<(&str, &str)> {
     let (id, extension) = uri.strip_prefix(SERVER_URI_PREFIX)?.rsplit_once('.')?;
-    let safe = |part: &str, max: usize| {
-        !part.is_empty() && part.len() <= max && part.chars().all(|c| c.is_ascii_alphanumeric())
-    };
-
-    (safe(id, 64) && safe(extension, 5)).then_some((id, extension))
+    (is_track_id(id) && safe_part(extension, 5)).then_some((id, extension))
 }
 
 #[derive(Clone)]
@@ -215,6 +225,7 @@ impl ServerCache {
     async fn download_track(&self, id: &str, path: &Path) -> Result<(), String> {
         use tokio::io::AsyncWriteExt;
 
+        check_track_id(id)?;
         let active = self.active().map_err(|_| {
             "This song isn't saved on this device, and there's no connection to the server.".to_string()
         })?;
@@ -265,6 +276,7 @@ impl ServerCache {
     /// The cached cover of server song `id`, downloading it if needed. None
     /// when it has none, or when the server can't be reached.
     pub async fn artwork(&self, id: &str) -> Result<Option<String>, String> {
+        check_track_id(id)?;
         let base = self.artwork_dir.join(format!("server-{}", id));
 
         for extension in ARTWORK_EXTENSIONS {
@@ -625,7 +637,7 @@ pub async fn server_copy_back(
     for (index, file) in files.iter().enumerate() {
         let _ = app.emit(COPY_BACK_EVENT, PinProgress { done: index, total });
 
-        let Some(relative) = safe_relative(&file.relative_path) else {
+        let Some(relative) = safe_relative(&file.relative_path).filter(|_| is_track_id(&file.id)) else {
             summary.failed += 1;
             continue;
         };
@@ -829,6 +841,9 @@ impl ServerCache {
     /// Drops the cached cover of server song `id`, so the next lookup
     /// fetches the new one.
     fn forget_artwork(&self, id: &str) {
+        if !is_track_id(id) {
+            return;
+        }
         let base = self.artwork_dir.join(format!("server-{}", id));
 
         for extension in ARTWORK_EXTENSIONS {
@@ -865,6 +880,7 @@ pub struct ServerCoverResult {
 /// link (fetched by the server), then caches the new cover here.
 #[tauri::command]
 pub async fn server_set_cover(track_id: String, source: CoverSource, cache: Cache<'_>) -> Result<ServerCoverResult, String> {
+    check_track_id(&track_id)?;
     let active = cache.active()?;
     let url = format!("{}/api/tracks/{}/cover", active.url, track_id);
     let request = cache.http.put(url).bearer_auth(&active.token);
@@ -991,6 +1007,28 @@ mod tests {
         // Trimming the cache to nothing leaves kept songs alone.
         trim_cache(&cache.tracks_dir, 0, Path::new(""));
         assert!(cache.pinned_path("abc", "mp3").is_file());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ids_from_the_server_never_leave_the_cache_folders() {
+        let dir = std::env::temp_dir().join(format!("cache-ids-{}", uuid_suffix()));
+        let cache = ServerCache::in_dirs(&dir, dir.join("artwork")).unwrap();
+
+        // A file next to the artwork folder that a crafted id would reach.
+        fs::create_dir_all(&dir).unwrap();
+        let victim = dir.join("victim.jpg");
+        fs::write(&victim, b"keep me").unwrap();
+
+        assert!(is_track_id("0123456789abcdef0123456789abcdef"));
+        for bad in ["../victim", "x/../../victim", "..", "", "a b", "a\\b", &"a".repeat(65)] {
+            assert!(!is_track_id(bad), "{:?}", bad);
+            cache.forget_artwork(bad);
+            assert!(tauri::async_runtime::block_on(cache.artwork(bad)).is_err());
+        }
+        cache.forget_artwork("x/../../victim");
+        assert!(victim.is_file(), "nothing outside the artwork folder is touched");
 
         fs::remove_dir_all(&dir).unwrap();
     }

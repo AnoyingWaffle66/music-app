@@ -6,7 +6,7 @@ mod devices;
 mod info;
 mod library;
 mod online;
-mod pairing;
+pub mod pairing;
 mod playback;
 mod settings;
 mod spotify;
@@ -263,22 +263,58 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
+    /// A pairing request from `ip`.
+    async fn pair_from(app: &Router, ip: &str, code: &str) -> StatusCode {
+        let addr: std::net::SocketAddr = format!("{}:5000", ip).parse().unwrap();
+        let request = Request::post("/api/pair")
+            .header(header::CONTENT_TYPE, "application/json")
+            .extension(axum::extract::ConnectInfo(addr))
+            .body(Body::from(json!({ "code": code, "deviceName": "x" }).to_string()))
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+
     #[tokio::test]
-    async fn too_many_wrong_codes_cancel_all_codes() {
+    async fn a_guesser_is_locked_out_without_stopping_others() {
         let (app, state) = app();
         let (code, _) = auth::create_pairing_code(&state).unwrap();
 
         let mut last = StatusCode::OK;
-        for _ in 0..pairing::MAX_FAILED_ATTEMPTS {
-            let wrong = json!({ "code": "ZZZZ-ZZZZ", "deviceName": "x" });
-            last = call(&app, Method::POST, "/api/pair", None, Some(wrong)).await.0;
+        for _ in 0..pairing::MAX_FAILED_PER_CLIENT {
+            last = pair_from(&app, "203.0.113.7", "ZZZZ-ZZZZ").await;
+        }
+        assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+
+        // The guesser is refused even with the right code…
+        assert_eq!(pair_from(&app, "203.0.113.7", &code).await, StatusCode::TOO_MANY_REQUESTS);
+        // …while the code still works for everyone else.
+        assert_eq!(pair_from(&app, "203.0.113.8", &code).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn ipv6_guessers_count_by_their_block() {
+        let (app, _) = app();
+
+        for n in 0..pairing::MAX_FAILED_PER_CLIENT {
+            pair_from(&app, &format!("[2001:db8:1:2::{:x}]", n + 1), "ZZZZ-ZZZZ").await;
+        }
+        assert_eq!(pair_from(&app, "[2001:db8:1:2::ffff]", "ZZZZ-ZZZZ").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(pair_from(&app, "[2001:db8:1:3::1]", "ZZZZ-ZZZZ").await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn guessing_from_many_addresses_cancels_all_codes() {
+        let (app, state) = app();
+        let (code, _) = auth::create_pairing_code(&state).unwrap();
+
+        let mut last = StatusCode::OK;
+        for n in 0..pairing::MAX_FAILED_TOTAL {
+            last = pair_from(&app, &format!("198.51.100.{}", n % 250), "ZZZZ-ZZZZ").await;
         }
         assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 
         // The real code was cancelled too.
-        let (status, _) =
-            call(&app, Method::POST, "/api/pair", None, Some(json!({ "code": code, "deviceName": "x" }))).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(pair_from(&app, "192.0.2.1", &code).await, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
@@ -593,6 +629,41 @@ mod tests {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sockets_waiting_to_sign_in_are_capped() {
+        use futures_util::{SinkExt, StreamExt};
+        use std::sync::atomic::Ordering;
+        use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Desktop").await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = app.clone();
+        tokio::spawn(async move { axum::serve(listener, server).await });
+        let url = format!("ws://{}/api/events", address);
+
+        state.pending_sockets.store(crate::events::MAX_PENDING_SOCKETS, Ordering::SeqCst);
+        let refused = tokio_tungstenite::connect_async(&url).await;
+        assert!(refused.is_err(), "refused while full");
+
+        // Signing in frees the place.
+        state.pending_sockets.store(crate::events::MAX_PENDING_SOCKETS - 1, Ordering::SeqCst);
+        let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        socket.send(WsMessage::Text(json!({ "token": token }).to_string().into())).await.unwrap();
+        let ready = socket.next().await.unwrap().unwrap();
+        assert!(ready.to_text().unwrap().contains("ready"));
+        assert_eq!(state.pending_sockets.load(Ordering::SeqCst), crate::events::MAX_PENDING_SOCKETS - 1);
+
+        // An oversized sign-in message ends the connection.
+        state.pending_sockets.store(0, Ordering::SeqCst);
+        let (mut socket, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let _ = socket.send(WsMessage::Text("x".repeat(64 * 1024).into())).await;
+        let reply = socket.next().await;
+        assert!(!matches!(reply, Some(Ok(WsMessage::Text(ref t))) if t.contains("ready")));
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -56,7 +56,13 @@ class MusicSshModule : Module() {
         val seed = options.deviceKey?.let { Base64.decode(it, Base64.NO_WRAP) }
         when (val result = session.connect(options.host, options.port, options.user, options.password, seed, options.expectedHostKey)) {
           is ConnectResult.Ok -> mapOf("ok" to true, "hostKey" to result.hostKey, "signIn" to result.signIn)
-          is ConnectResult.Failed -> mapOf("ok" to false, "kind" to result.kind, "message" to result.message, "methods" to result.methods)
+          is ConnectResult.Failed -> mapOf(
+            "ok" to false,
+            "kind" to result.kind,
+            "message" to result.message,
+            "methods" to result.methods,
+            "fingerprint" to result.fingerprint
+          )
         }
       }
     }

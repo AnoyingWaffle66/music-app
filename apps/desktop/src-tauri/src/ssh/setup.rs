@@ -213,8 +213,11 @@ impl Session {
 
     async fn upload_program(&self, program: &[u8], hash: &str) -> SshResult<()> {
         // Replaced with a rename: a running server keeps its old file.
+        // The folder is this account's alone (its data has the database and
+        // the Spotify login); also tightens installs made before that.
         self.run(
             "mkdir -p \"$HOME/.music-server/bin\" \
+             && chmod 700 \"$HOME/.music-server\" \
              && cat > \"$HOME/.music-server/bin/music-server.part\" \
              && chmod 755 \"$HOME/.music-server/bin/music-server.part\" \
              && mv -f \"$HOME/.music-server/bin/music-server.part\" \"$HOME/.music-server/bin/music-server\"",
@@ -259,7 +262,7 @@ impl Session {
                 let name = self.run("hostname", None).await.unwrap_or_else(|_| "Music server".into());
 
                 self.run(
-                    &format!("mkdir -p {} && cat > {}", DIR, CONFIG),
+                    &format!("umask 077; mkdir -p {} && chmod 700 {} && cat > {}", DIR, DIR, CONFIG),
                     Some(config_text(port, &name, &library.path).as_bytes()),
                 )
                 .await?;
@@ -414,16 +417,23 @@ impl Session {
         self.run(&format!("rm -rf {}", DIR), None).await?;
         self.run(
             &format!(
-                "[ -f ~/.ssh/authorized_keys ] || exit 0; \
-                 grep -v -- ' {}' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.music-app; \
+                "[ -f ~/.ssh/authorized_keys ] || exit 0; umask 077; \
+                 grep -vE -- '{}' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.music-app; \
                  chmod 600 ~/.ssh/authorized_keys.music-app && mv -f ~/.ssh/authorized_keys.music-app ~/.ssh/authorized_keys",
-                KEY_COMMENT_PREFIX
+                app_key_pattern()
             ),
             None,
         )
         .await
         .map(|_| ())
     }
+}
+
+/// An extended regex for exactly the `authorized_keys` lines this app writes
+/// (desktop and phone alike): `ssh-ed25519 <key> music-app[ <device name>]`.
+/// A key of the user's own that merely mentions the marker doesn't match.
+fn app_key_pattern() -> String {
+    format!("^ssh-ed25519 [A-Za-z0-9+/]+=* {}( |$)", KEY_COMMENT_PREFIX)
 }
 
 pub const MISSING_PROGRAM: &str =
@@ -498,6 +508,40 @@ mod tests {
 ").as_deref(), Some("0.8.1"));
         assert_eq!(version_from_output("bash: music-server: not found"), None);
         assert_eq!(version_from_output(""), None);
+    }
+
+    /// Runs the wipe's pattern through a real `grep -vE`, as the server
+    /// does. Skipped where there's no grep.
+    #[test]
+    fn wiping_removes_only_the_apps_own_keys() {
+        use std::io::Write;
+
+        let ours = [
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB+/x= music-app Josh PC",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBx music-app",
+        ];
+        let theirs = [
+            "ssh-ed25519 AAAAC3Nza josh@laptop music-app backup",
+            "ssh-ed25519 AAAAC3Nza music-apps",
+            "ssh-rsa AAAAB3Nza music-app",
+            "command=\"x\" ssh-ed25519 AAAAC3Nza music-app",
+        ];
+
+        let child = std::process::Command::new("grep")
+            .args(["-vE", "--", &app_key_pattern()])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn();
+        let Ok(mut child) = child else {
+            eprintln!("no grep here; skipped");
+            return;
+        };
+
+        let input: String = ours.iter().chain(theirs.iter()).map(|line| format!("{}\n", line)).collect();
+        child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+        let kept = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+
+        assert_eq!(kept.lines().collect::<Vec<_>>(), theirs);
     }
 
     #[test]

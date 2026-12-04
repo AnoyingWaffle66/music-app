@@ -17,14 +17,18 @@
 //! - `history`: `{ trackId }`, a song was listened to.
 //! - `resync`: this device fell behind and missed events; reload everything.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         State,
     },
-    response::Response,
+    http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -35,6 +39,11 @@ use crate::{auth, now_ms, AppState};
 /// Events kept for slow devices before they're told to resync.
 const BACKLOG: usize = 256;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Connections allowed to wait for their sign-in message at once; more are
+/// refused, so nobody can tie the server up with idle sockets.
+pub const MAX_PENDING_SOCKETS: usize = 32;
+/// Devices only send their sign-in message (and closes), all tiny.
+const MAX_INCOMING_MESSAGE_BYTES: usize = 16 * 1024;
 /// Keeps proxies and NAT from dropping a quiet connection.
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -62,8 +71,41 @@ struct Hello {
     token: String,
 }
 
+/// Counts a connection as waiting to sign in, until dropped.
+struct Pending(Arc<AppState>);
+
+impl Pending {
+    fn start(state: &Arc<AppState>) -> Option<Self> {
+        let pending = &state.pending_sockets;
+        let mut current = pending.load(Ordering::Relaxed);
+
+        loop {
+            if current >= MAX_PENDING_SOCKETS {
+                return None;
+            }
+            match pending.compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Relaxed) {
+                Ok(_) => return Some(Self(state.clone())),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        self.0.pending_sockets.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 pub async fn connect(State(state): State<Arc<AppState>>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| serve(socket, state))
+    let Some(pending) = Pending::start(&state) else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Too many connections are signing in; try again shortly.").into_response();
+    };
+
+    upgrade
+        .max_message_size(MAX_INCOMING_MESSAGE_BYTES)
+        .max_frame_size(MAX_INCOMING_MESSAGE_BYTES)
+        .on_upgrade(move |socket| serve(socket, state, pending))
 }
 
 async fn authenticate(socket: &mut WebSocket, state: &AppState) -> Option<String> {
@@ -79,16 +121,17 @@ async fn authenticate(socket: &mut WebSocket, state: &AppState) -> Option<String
         .map(|device| device.id)
 }
 
-async fn serve(mut socket: WebSocket, state: Arc<AppState>) {
-    // Subscribe before answering, so nothing between "ready" and the loop is lost.
-    let mut events = state.events.subscribe();
-
+async fn serve(mut socket: WebSocket, state: Arc<AppState>, pending: Pending) {
     let Some(device_id) = authenticate(&mut socket, &state).await else {
         let refusal = json!({ "type": "unauthorized" }).to_string();
         let _ = socket.send(Message::Text(refusal.into())).await;
         let _ = socket.send(Message::Close(None)).await;
         return;
     };
+    drop(pending);
+
+    // Subscribe before answering, so nothing between "ready" and the loop is lost.
+    let mut events = state.events.subscribe();
 
     let ready = json!({ "type": "ready", "payload": { "deviceId": device_id } }).to_string();
     if socket.send(Message::Text(ready.into())).await.is_err() {

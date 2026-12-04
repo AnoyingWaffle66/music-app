@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
-import { notify, promptDialog } from "../stores/ui-store";
+import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
 
 /**
  * The connection to the user's server: their account on a Linux machine,
@@ -72,6 +72,7 @@ const STEP_LABELS: Record<string, string> = {
     starting: "Starting the server…",
     pairing: "Pairing this device…",
     choosingLibrary: "Choosing the music folder…",
+    checkingIdentity: "Checking the server's identity…",
     movingLibrary: "Moving the music folder…",
 };
 
@@ -81,12 +82,14 @@ export function stepLabel(step: string): string {
 
 /** Matches `SshError` in src-tauri/src/ssh/mod.rs. */
 interface SshError {
-    kind: "unreachable" | "hostKeyChanged" | "authFailed" | "needsLibraryDir" | "unsupported" | "other";
+    kind: "unreachable" | "hostKeyChanged" | "confirmHostKey" | "authFailed" | "needsLibraryDir" | "unsupported" | "other";
     message: string;
     /** authFailed while setting up: this device's key. */
     publicKey?: string | null;
     /** needsLibraryDir: the folder to offer. */
     suggested?: string;
+    /** confirmHostKey: the new server's identity, for the user to check. */
+    fingerprint?: string;
 }
 
 function isSshError(error: unknown): error is SshError {
@@ -325,6 +328,15 @@ export function isServerFolderPath(path: string): boolean {
     return path.startsWith("/") || path === "~" || path.startsWith("~/");
 }
 
+/** Shows a new server's identity before anything is sent to it. */
+function confirmHostKey(message: string): Promise<boolean> {
+    return confirmDialog({
+        title: "Is this your server?",
+        message: `${message}\n\nOnly continue if the fingerprints match.`,
+        confirmLabel: "It's my server",
+    });
+}
+
 /** Asks where a new server keeps the music. Null if cancelled. */
 function askLibraryDir(suggested: string): Promise<string | null> {
     return promptDialog({
@@ -353,25 +365,49 @@ export async function setUpServer(host: string, user: string, password: string, 
     try {
         const deviceName = await defaultDeviceName();
         const onStep = (step: string) => set({ setup: { phase: "working", step } });
-        const request = { host: host.trim(), port, user: user.trim(), password, hostKey: null, wantPairingCode: true, deviceName };
+        let request: Parameters<typeof sshConnect>[0] = {
+            host: host.trim(),
+            port,
+            user: user.trim(),
+            password,
+            hostKey: null,
+            wantPairingCode: true,
+            deviceName,
+        };
 
-        let result: ConnectResult;
-        try {
-            result = await sshConnect(request, onStep);
-        } catch (error) {
-            if (!(isSshError(error) && error.kind === "needsLibraryDir")) throw error;
+        let result: ConnectResult | null = null;
+        while (!result) {
+            try {
+                result = await sshConnect(request, onStep);
+            } catch (error) {
+                if (!isSshError(error)) throw error;
 
-            // Not installed yet: nothing has changed on the server so far.
-            onStep("choosingLibrary");
-            const libraryDir = await askLibraryDir(error.suggested ?? "~/Music");
-            if (libraryDir === null) {
-                set({ setup: { phase: "idle" } });
-                return false;
+                if (error.kind === "confirmHostKey" && error.fingerprint && !request.hostKey) {
+                    // A server this computer doesn't know: nothing was sent
+                    // to it yet. The user checks it's theirs first.
+                    onStep("checkingIdentity");
+                    if (!(await confirmHostKey(error.message))) {
+                        set({ setup: { phase: "idle" } });
+                        return false;
+                    }
+                    request = { ...request, hostKey: error.fingerprint };
+                } else if (error.kind === "needsLibraryDir" && !request.libraryDir) {
+                    // Not installed yet: nothing has changed on the server so far.
+                    onStep("choosingLibrary");
+                    const libraryDir = await askLibraryDir(error.suggested ?? "~/Music");
+                    if (libraryDir === null) {
+                        set({ setup: { phase: "idle" } });
+                        return false;
+                    }
+
+                    lastLibraryDir = libraryDir;
+                    request = { ...request, libraryDir };
+                } else {
+                    throw error;
+                }
+
+                onStep("connecting");
             }
-
-            lastLibraryDir = libraryDir;
-            onStep("connecting");
-            result = await sshConnect({ ...request, libraryDir }, onStep);
         }
 
         lastLibraryDir = null;

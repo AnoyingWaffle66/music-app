@@ -1,6 +1,6 @@
 # Used by `pnpm dev:server`. For a real install, copy server.example.toml to
 # server.toml instead.
-listen = "0.0.0.0:4600"
+listen = "127.0.0.1:4600"
 data_dir = "dev-data"
 library_dir = "dev-library"
 name = "Dev server"

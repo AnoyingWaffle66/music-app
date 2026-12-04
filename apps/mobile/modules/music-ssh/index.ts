@@ -12,10 +12,13 @@ export type ConnectResult =
     | { ok: true; hostKey: string; signIn: SignIn }
     | {
           ok: false;
-          kind: "unreachable" | "hostKeyChanged" | "authFailed" | "other";
+          /** confirmHostKey: a server not seen before; nothing was sent to it. */
+          kind: "unreachable" | "hostKeyChanged" | "confirmHostKey" | "authFailed" | "other";
           message: string;
           /** Sign-in methods the server offered (authFailed). */
           methods: string[];
+          /** confirmHostKey: its fingerprint, to check and then pass as `expectedHostKey`. */
+          fingerprint?: string | null;
       };
 
 export interface ConnectOptions {

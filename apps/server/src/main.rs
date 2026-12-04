@@ -49,8 +49,10 @@ pub struct AppState {
     pub server_id: String,
     /// Unix ms.
     pub started_at: i64,
-    /// When recent wrong pairing codes were sent (Unix ms).
-    pub pairing_failures: Mutex<Vec<i64>>,
+    /// Recent wrong pairing codes, to slow down guessing.
+    pub pairing_failures: Mutex<routes::pairing::PairingFailures>,
+    /// Live-update connections that haven't signed in yet.
+    pub pending_sockets: std::sync::atomic::AtomicUsize,
 }
 
 impl AppState {
@@ -111,7 +113,8 @@ impl AppState {
             downloads: Mutex::new(std::collections::HashMap::new()),
             server_id,
             started_at: now_ms(),
-            pairing_failures: Mutex::new(Vec::new()),
+            pairing_failures: Mutex::default(),
+            pending_sockets: Default::default(),
         })
     }
 }
@@ -263,6 +266,7 @@ fn print_pairing_code(state: &AppState, json: bool) -> Result<(), String> {
 
 fn open_state(config_path: Option<PathBuf>) -> Result<AppState, String> {
     let config = Config::load(config_path)?;
+    config.prepare_data_dir()?;
     let db = Db::open(&config.database_path())?;
     AppState::new(config, db)
 }
@@ -277,6 +281,9 @@ async fn serve(state: AppState) -> Result<(), String> {
 
     println!("music-server {} \"{}\"", env!("CARGO_PKG_VERSION"), config.name);
     println!("  Listening on http://{}", config.listen);
+    if let Some(warning) = config.exposure_warning() {
+        eprintln!("  {}", warning);
+    }
     println!("  Data: {}", config.data_dir.display());
 
     println!("  Library: {}", config.library_dir.display());
@@ -294,7 +301,10 @@ async fn serve(state: AppState) -> Result<(), String> {
         println!("  {} paired device(s). For a pairing code, run: music-server pairing-code", paired);
     }
 
-    axum::serve(listener, routes::router(state.clone()))
+    // With the peer's address, which pairing counts wrong codes by.
+    let app = routes::router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
+
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
             println!("Shutting down.");

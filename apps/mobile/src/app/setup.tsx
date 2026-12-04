@@ -4,7 +4,7 @@ import * as Clipboard from "expo-clipboard";
 import { MaterialIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { joinServer, SETUP_ON_DESKTOP, useSession } from "../server/session";
+import { cancelSetup, joinServer, SETUP_ON_DESKTOP, useSession } from "../server/session";
 import { useSettings } from "../settings";
 import { Button } from "../ui/Button";
 import { notify } from "../ui/toast-store";
@@ -28,7 +28,8 @@ export default function SetupScreen() {
     const [password, setPassword] = useState("");
 
     const working = setup.phase === "working";
-    const join = () => void joinServer({ host, port: Number(port) || 22, user, password });
+    const form = { host, port: Number(port) || 22, user, password };
+    const join = () => void joinServer(form);
 
     return (
         <SafeAreaView style={styles.screen} edges={["left", "right"]}>
@@ -72,7 +73,26 @@ export default function SetupScreen() {
                         onSubmitEditing={join}
                     />
 
-                    <Button title="Join" onPress={join} busy={working} style={{ marginTop: 8 }} />
+                    {setup.phase === "confirmHostKey" ? (
+                        <View style={styles.confirm}>
+                            <Text style={styles.confirmTitle}>Is this your server?</Text>
+                            <Text style={styles.errorText}>{setup.message}</Text>
+                            <Text selectable style={styles.code}>
+                                {setup.fingerprint}
+                            </Text>
+                            <Text style={styles.small}>Only continue if the fingerprints match.</Text>
+                            <View style={styles.confirmActions}>
+                                <Button title="Cancel" kind="secondary" onPress={cancelSetup} style={{ flex: 1 }} />
+                                <Button
+                                    title="It's my server"
+                                    onPress={() => void joinServer(form, setup.fingerprint)}
+                                    style={{ flex: 1 }}
+                                />
+                            </View>
+                        </View>
+                    ) : (
+                        <Button title="Join" onPress={join} busy={working} style={{ marginTop: 8 }} />
+                    )}
                     {working && <Text style={styles.step}>{setup.step}</Text>}
 
                     {setup.phase === "error" && (
@@ -152,6 +172,16 @@ const styles = StyleSheet.create({
         borderLeftColor: colors.danger,
     },
     errorText: { color: colors.text, fontSize: 14, lineHeight: 20 },
+    confirm: {
+        gap: 12,
+        backgroundColor: colors.surface,
+        borderRadius: 12,
+        padding: 14,
+        borderLeftWidth: 3,
+        borderLeftColor: colors.accent,
+    },
+    confirmTitle: { color: colors.text, fontSize: 16, fontWeight: "700" },
+    confirmActions: { flexDirection: "row", gap: 10 },
     small: { color: colors.muted, fontSize: 13 },
     code: {
         color: colors.text,

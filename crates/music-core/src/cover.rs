@@ -7,6 +7,7 @@
 
 use std::{
     fs,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
     thread,
     time::Duration,
@@ -71,38 +72,140 @@ fn check_image(data: Vec<u8>) -> Result<(Vec<u8>, MimeType), String> {
     Ok((data, mime))
 }
 
+const MAX_REDIRECTS: usize = 5;
+const NOT_PUBLIC: &str = "Only links to images on the internet are supported, not to this computer or its network.";
+
+/// Whether `ip` is on the public internet: not this machine, a private or
+/// shared network (LAN, Tailscale, carrier NAT), link-local (which includes
+/// cloud metadata services), multicast or reserved.
+pub fn is_public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
+            !(ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_multicast()
+                || ip.is_documentation()
+                || a == 0
+                || (a == 100 && (64..128).contains(&b)) // shared / carrier NAT, Tailscale
+                || (a == 192 && b == 0 && ip.octets()[2] == 0) // IETF protocol assignments
+                || (a == 198 && (18..20).contains(&b)) // benchmarking
+                || a >= 240) // reserved
+        }
+        IpAddr::V6(ip) => {
+            if let Some(v4) = ip.to_ipv4_mapped() {
+                return is_public_ip(IpAddr::V4(v4));
+            }
+            let first = ip.segments()[0];
+            !(ip.is_unspecified()
+                || ip.is_loopback()
+                || ip.is_multicast()
+                || (first & 0xfe00) == 0xfc00 // unique local
+                || (first & 0xffc0) == 0xfe80 // link-local
+                || (first & 0xffc0) == 0xfec0 // site-local (deprecated)
+                || first == 0x2001 && ip.segments()[1] == 0x0db8 // documentation
+                || first == 0x0064 && ip.segments()[1] == 0xff9b) // NAT64 (wraps IPv4)
+        }
+    }
+}
+
+/// `url`'s host as an address when it's written as one, else its name.
+fn host_of(url: &reqwest::Url) -> Option<Result<IpAddr, &str>> {
+    let host = url.host_str()?;
+    // IPv6 literals come bracketed: `[::1]`.
+    Some(host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().map_err(|_| host))
+}
+
+/// The addresses `url`'s host has, refusing any that aren't public.
+async fn public_addresses(url: &reqwest::Url) -> Result<Vec<SocketAddr>, String> {
+    let port = url.port_or_known_default().ok_or("That isn't a valid link.")?;
+
+    let addresses: Vec<SocketAddr> = match host_of(url) {
+        Some(Ok(ip)) => vec![SocketAddr::new(ip, port)],
+        Some(Err(domain)) => tokio::net::lookup_host((domain, port))
+            .await
+            .map_err(|_| format!("Couldn't find {}.", domain))?
+            .collect(),
+        None => return Err("That isn't a valid link.".into()),
+    };
+
+    if addresses.is_empty() {
+        return Err("That link's site couldn't be found.".into());
+    }
+    if !addresses.iter().all(|address| is_public_ip(address.ip())) {
+        return Err(NOT_PUBLIC.into());
+    }
+
+    Ok(addresses)
+}
+
+/// Downloads an image from a public link, following redirects only to
+/// other public addresses. The addresses checked are the ones connected to,
+/// so a name can't point somewhere else between the check and the request.
 async fn fetch_image(url: &str) -> Result<Vec<u8>, String> {
-    let parsed = reqwest::Url::parse(url.trim()).map_err(|_| "That isn't a valid link.".to_string())?;
+    let mut url = reqwest::Url::parse(url.trim()).map_err(|_| "That isn't a valid link.".to_string())?;
 
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("Only http and https links are supported.".into());
+    for _ in 0..=MAX_REDIRECTS {
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err("Only http and https links are supported.".into());
+        }
+
+        let addresses = public_addresses(&url).await?;
+        let mut builder = crate::http::client_builder()
+            .timeout(COVER_DOWNLOAD_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy();
+        if let Some(Err(domain)) = host_of(&url) {
+            builder = builder.resolve_to_addrs(domain, &addresses);
+        }
+        let client = builder.build().map_err(|error| error.to_string())?;
+
+        let mut response = client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|error| format!("Couldn't download the image: {}", error))?;
+
+        if response.status().is_redirection() {
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok())
+                .ok_or("The link redirected nowhere.")?;
+            url = url.join(location).map_err(|_| "The link redirected to an invalid address.".to_string())?;
+            continue;
+        }
+
+        if !response.status().is_success() {
+            return Err(format!("Couldn't download the image (HTTP {}).", response.status().as_u16()));
+        }
+
+        let too_large = || "The image is too large (15 MB max).".to_string();
+
+        if response.content_length().is_some_and(|length| length as usize > MAX_COVER_BYTES) {
+            return Err(too_large());
+        }
+
+        // Read in pieces: a missing or false length mustn't let it grow past the cap.
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|error| format!("Couldn't download the image: {}", error))?
+        {
+            if bytes.len() + chunk.len() > MAX_COVER_BYTES {
+                return Err(too_large());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+
+        return Ok(bytes);
     }
 
-    let client = crate::http::client_builder()
-        .timeout(COVER_DOWNLOAD_TIMEOUT)
-        .build()
-        .map_err(|error| error.to_string())?;
-
-    let response = client
-        .get(parsed)
-        .send()
-        .await
-        .map_err(|error| format!("Couldn't download the image: {}", error))?;
-
-    if !response.status().is_success() {
-        return Err(format!("Couldn't download the image (HTTP {}).", response.status().as_u16()));
-    }
-
-    if response.content_length().is_some_and(|length| length as usize > MAX_COVER_BYTES) {
-        return Err("The image is too large (15 MB max).".into());
-    }
-
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("Couldn't download the image: {}", error))?;
-
-    Ok(bytes.to_vec())
+    Err("The link redirected too many times.".into())
 }
 
 /// Renames, retrying briefly: right after the player releases a file,
@@ -251,6 +354,36 @@ mod tests {
             detect_image(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]),
             Some(MimeType::Png)
         );
+    }
+
+    #[test]
+    fn only_public_addresses_count_as_public() {
+        let public = |s: &str| is_public_ip(s.parse().unwrap());
+
+        for ok in ["1.1.1.1", "93.184.216.34", "2606:4700::1111", "::ffff:8.8.8.8"] {
+            assert!(public(ok), "{}", ok);
+        }
+        for blocked in [
+            "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.10", "169.254.169.254", "100.91.1.124",
+            "0.0.0.0", "255.255.255.255", "224.0.0.1", "240.0.0.1", "::1", "::", "fe80::1", "fd7a:115c:a1e0::1",
+            "::ffff:127.0.0.1", "64:ff9b::7f00:1",
+        ] {
+            assert!(!public(blocked), "{}", blocked);
+        }
+    }
+
+    #[tokio::test]
+    async fn links_to_this_machine_or_its_network_are_refused() {
+        for url in [
+            "http://127.0.0.1:4600/api/info",
+            "http://localhost/cover.png",
+            "http://[::1]/cover.png",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://192.168.1.1/cover.jpg",
+        ] {
+            assert_eq!(fetch_image(url).await.unwrap_err(), NOT_PUBLIC, "{}", url);
+        }
+        assert!(fetch_image("file:///etc/passwd").await.is_err());
     }
 
     #[test]

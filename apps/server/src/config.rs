@@ -10,7 +10,9 @@ use std::{
 
 use serde::Deserialize;
 
-pub const DEFAULT_LISTEN: &str = "0.0.0.0:4600";
+/// Loopback only: the apps reach the server through SSH. Listening on the
+/// network means plain HTTP there (see [`Config::exposure_warning`]).
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:4600";
 const DEFAULT_CONFIG_FILE: &str = "server.toml";
 const DATABASE_FILE: &str = "music-server.db";
 
@@ -109,6 +111,39 @@ impl Config {
         })
     }
 
+    /// A warning when the server takes connections from other machines over
+    /// plain HTTP, where device tokens and pairing codes can be read off the
+    /// network. None for loopback, or behind an HTTPS reverse proxy.
+    pub fn exposure_warning(&self) -> Option<String> {
+        if self.listen.ip().is_loopback() || self.behind_proxy {
+            return None;
+        }
+
+        Some(format!(
+            "WARNING: listening on {} over plain HTTP. Anyone on that network can read device tokens \
+             and pairing codes as they pass. Listen on 127.0.0.1 and connect through SSH (as the app does), \
+             or put the server behind a reverse proxy with HTTPS and set behind_proxy = true.",
+            self.listen
+        ))
+    }
+
+    /// Creates the data folder, readable by this account only: it holds the
+    /// database, the Spotify login and the trash. Also tightens an existing
+    /// folder made before this was done.
+    pub fn prepare_data_dir(&self) -> Result<(), String> {
+        let dir = &self.data_dir;
+        std::fs::create_dir_all(dir).map_err(|error| format!("Couldn't create {}: {}", dir.display(), error))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|error| format!("Couldn't make {} private: {}", dir.display(), error))?;
+        }
+
+        Ok(())
+    }
+
     pub fn database_path(&self) -> PathBuf {
         self.data_dir.join(DATABASE_FILE)
     }
@@ -121,4 +156,30 @@ impl Config {
 
 fn env_string(name: &str) -> Option<String> {
     env::var(name).ok().map(|value| value.trim().to_string()).filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(listen: &str, behind_proxy: bool) -> Config {
+        Config {
+            listen: listen.parse().unwrap(),
+            data_dir: PathBuf::from("data"),
+            library_dir: PathBuf::from("library"),
+            name: "Test".into(),
+            behind_proxy,
+            config_path: None,
+        }
+    }
+
+    #[test]
+    fn plain_http_on_the_network_is_warned_about() {
+        assert!(DEFAULT_LISTEN.parse::<SocketAddr>().unwrap().ip().is_loopback());
+        assert!(config("127.0.0.1:4600", false).exposure_warning().is_none());
+        assert!(config("[::1]:4600", false).exposure_warning().is_none());
+        assert!(config("0.0.0.0:4600", false).exposure_warning().is_some());
+        assert!(config("192.168.1.10:4600", false).exposure_warning().is_some());
+        assert!(config("0.0.0.0:4600", true).exposure_warning().is_none(), "HTTPS proxy in front");
+    }
 }
