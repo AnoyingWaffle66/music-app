@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { MaterialIcons } from "@expo/vector-icons";
 import type { DevicePlayback } from "@music/api-client";
 import { useLibrary } from "../../library/library-store";
 import { player } from "../../playback/controller";
-import { livePosition, loadDevices, playHere, sendRemoteCommand, useDevices } from "../../server/devices";
+import { livePosition, loadDevices, playHere, removeDevice, sendRemoteCommand, useDevices } from "../../server/devices";
 import { Button } from "../../ui/Button";
 import { Cover } from "../../ui/Cover";
 import { formatTime } from "../../ui/format";
@@ -29,7 +29,15 @@ export default function DevicesScreen() {
             keyExtractor={device => device.deviceId}
             contentContainerStyle={{ padding: 16, gap: 12 }}
             refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void loadDevices()} tintColor={colors.muted} />}
-            ListHeaderComponent={error ? <Text style={styles.error}>{error}</Text> : undefined}
+            ListHeaderComponent={
+                <>
+                    {error && <Text style={styles.error}>{error}</Text>}
+                    <Text style={styles.note}>
+                        To unpair this phone, use Leave this server in Settings. To unpair another device, such as a lost or
+                        old one, tap Remove on it here; it doesn't need to be on hand.
+                    </Text>
+                </>
+            }
             ListEmptyComponent={!loading ? <Text style={styles.empty}>No other devices are paired with the server yet.</Text> : undefined}
             renderItem={({ item }) => <DeviceCard device={item} />}
         />
@@ -48,6 +56,9 @@ function DeviceCard({ device }: { device: DevicePlayback }) {
                     {device.deviceName}
                 </Text>
                 <Text style={styles.presence}>{device.online ? "Online" : "Offline"}</Text>
+                <Pressable onPress={() => askRemove(device)} hitSlop={8} style={({ pressed }) => pressed && { opacity: 0.6 }}>
+                    <Text style={styles.remove}>Remove</Text>
+                </Pressable>
             </View>
 
             {state?.trackId && track ? (
@@ -86,6 +97,17 @@ function DeviceCard({ device }: { device: DevicePlayback }) {
     );
 }
 
+function askRemove(device: DevicePlayback): void {
+    Alert.alert(
+        `Remove “${device.deviceName}”?`,
+        "It loses access to the server right away. To use the server on it again, pair it with a new code.",
+        [
+            { text: "Cancel", style: "cancel" },
+            { text: "Remove", style: "destructive", onPress: () => void removeDevice(device) },
+        ],
+    );
+}
+
 function Control({ icon, onPress }: { icon: keyof typeof MaterialIcons.glyphMap; onPress: () => void }) {
     return (
         <Pressable onPress={onPress} hitSlop={8} style={({ pressed }) => [styles.control, pressed && { opacity: 0.6 }]}>
@@ -104,6 +126,8 @@ const styles = StyleSheet.create({
     cardHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
     deviceName: { flex: 1, color: colors.text, fontSize: 16, fontWeight: "600" },
     presence: { color: colors.muted, fontSize: 12 },
+    remove: { color: colors.danger, fontSize: 13, fontWeight: "500", marginLeft: 8 },
+    note: { color: colors.muted, fontSize: 13, marginBottom: 4 },
     nowPlaying: { flexDirection: "row", gap: 12, alignItems: "center" },
     title: { color: colors.text, fontSize: 15, fontWeight: "500" },
     subtitle: { color: colors.muted, fontSize: 13, marginTop: 2 },

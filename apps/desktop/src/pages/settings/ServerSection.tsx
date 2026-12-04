@@ -9,6 +9,7 @@ import {
     loadCacheUsage,
     setCacheLimit,
     refreshServer,
+    removeOtherDevice,
     renameThisDevice,
     setUpServer,
     stepLabel,
@@ -313,6 +314,9 @@ function DeviceRow({ device }: { device: ServerDevice }) {
                 <>
                     <span className="server-devices__name">{device.name}</span>
                     <span className="server-devices__meta">Last seen {formatAgo(device.lastSeenAt)}</span>
+                    <button type="button" className="button button--secondary" onClick={() => void removeDevice(device)}>
+                        Remove
+                    </button>
                 </>
             )}
         </li>
@@ -328,8 +332,9 @@ function DeviceList() {
         <div className="server-group">
             <h3 className="settings-card__subtitle">Devices</h3>
             <p className="settings-card__text settings-card__text--muted">
-                Every device that logs in to the server with your account joins it. To take one out,
-                remove the server on that device.
+                Every device paired with the server shares its music, playlists and likes. To unpair
+                this device, use Remove server below. To unpair another one, such as a lost or old
+                device, press Remove next to it here; it doesn't need to be on hand.
             </p>
             <ul className="server-devices">
                 {devices.map(device => (
@@ -338,6 +343,18 @@ function DeviceList() {
             </ul>
         </div>
     );
+}
+
+async function removeDevice(device: ServerDevice): Promise<void> {
+    const ok = await confirmDialog({
+        title: `Remove “${device.name}”?`,
+        message:
+            "It loses access to the server right away. To use the server on it again, pair it with a new code.",
+        confirmLabel: "Remove",
+        destructive: true,
+    });
+
+    if (ok && (await removeOtherDevice(device.id))) notify(`Removed “${device.name}”`);
 }
 
 function formatBytes(bytes: number): string {

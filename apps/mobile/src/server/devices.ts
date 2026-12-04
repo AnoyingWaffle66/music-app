@@ -34,6 +34,19 @@ export async function loadDevices(): Promise<void> {
     }
 }
 
+/** Unpairs another device: its access to the server ends. */
+export async function removeDevice(device: DevicePlayback): Promise<boolean> {
+    try {
+        await (await serverClient()).removeDevice(device.deviceId);
+        useDevices.setState(({ devices }) => ({ devices: devices.filter(d => d.deviceId !== device.deviceId) }));
+        notify(`Removed “${device.deviceName}”`);
+        return true;
+    } catch (error) {
+        notify(`Couldn't remove “${device.deviceName}”: ${describeServerError(error)}`);
+        return false;
+    }
+}
+
 export function applyPlaybackEvent(payload: { deviceId: string; deviceName: string; state: PlaybackReport; updatedAt: number }): void {
     useDevices.setState(({ devices }) => {
         if (!devices.some(device => device.deviceId === payload.deviceId)) {

@@ -520,6 +520,21 @@ export async function renameThisDevice(name: string): Promise<boolean> {
     }
 }
 
+/** Unpairs another device: its access to the server ends. */
+export async function removeOtherDevice(id: string): Promise<boolean> {
+    try {
+        await (await serverClient()).removeDevice(id);
+        set(state => ({
+            devices: state.devices?.filter(d => d.id !== id) ?? null,
+            error: null,
+        }));
+        return true;
+    } catch (error) {
+        handleError(error, "remove that device");
+        return false;
+    }
+}
+
 // ---------- The server's library ----------
 
 let watchingScan = false;
