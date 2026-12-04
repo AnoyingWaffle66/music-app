@@ -1,1 +1,3 @@
-pub mod player;pub mod tap;
+pub mod player;
+mod sequence;
+pub mod tap;

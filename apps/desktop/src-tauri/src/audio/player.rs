@@ -1,14 +1,15 @@
-
 // rodio renamed `Sink` to `Player`; the alias avoids a clash with this
 // module's own `AudioPlayer` and keeps the `sink` naming below.
-use rodio::{Decoder, DeviceSinkBuilder, Player as Sink, Source};
-use serde::Serialize;
-use std::fs::File;
-
-use super::tap::{SampleTap, TappedSource};
+use rodio::{DeviceSinkBuilder, Player as Sink};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
+
+pub use super::sequence::PlaybackStatus;
+use super::sequence::{OutputFormat, PlaybackWindow, PreparedTrack, TrackSequence};
+use super::tap::SampleTap;
 
 type AudioResult = Result<(), String>;
 /// Track duration in seconds, when the decoder can determine it.
@@ -17,21 +18,25 @@ type StatusResult = Result<PlaybackStatus, String>;
 
 const FADE_DURATION: Duration = Duration::from_millis(50);
 
-/// Everything the frontend needs from one progress poll.
-#[derive(Debug, Clone, Copy, Serialize)]
-pub struct PlaybackStatus {
-    pub position: f64,
-    pub finished: bool,
-}
-
 enum AudioCommand {
-    Play {
-        path: String,
+    Load {
+        track: PreparedTrack,
+        load_id: u64,
+        paused: bool,
         reply: SyncSender<LoadResult>,
     },
-    Load {
+    ReserveNext {
+        load_id: u64,
+        sequence: u32,
+        revision: u32,
+        reply: SyncSender<Result<bool, String>>,
+    },
+    InstallNext {
         path: String,
-        reply: SyncSender<LoadResult>,
+        uri: String,
+        load_id: u64,
+        revision: u32,
+        reply: SyncSender<AudioResult>,
     },
     Pause {
         reply: SyncSender<AudioResult>,
@@ -53,6 +58,7 @@ enum AudioCommand {
     /// Stops playback and drops the decoder, closing the audio file so it can
     /// be rewritten or replaced.
     Release {
+        load_id: u64,
         reply: SyncSender<AudioResult>,
     },
 }
@@ -62,6 +68,8 @@ enum AudioCommand {
 #[derive(Clone)]
 pub struct AudioPlayer {
     sender: Sender<AudioCommand>,
+    format: OutputFormat,
+    latest_load: Arc<AtomicU64>,
     /// The latest decoded audio, read by the visualizer.
     tap: SampleTap,
 }
@@ -72,6 +80,8 @@ impl AudioPlayer {
         let (init_sender, init_receiver) = mpsc::sync_channel(1);
         let tap = SampleTap::new();
         let thread_tap = tap.clone();
+        let latest_load = Arc::new(AtomicU64::new(0));
+        let requested_load = latest_load.clone();
 
         thread::spawn(move || {
             // Audio stops when this is dropped, so it lives as long as the
@@ -85,40 +95,77 @@ impl AudioPlayer {
             };
             device_sink.log_on_drop(false);
 
-            let _ = init_sender.send(Ok(()));
+            let format = OutputFormat {
+                channels: device_sink.config().channel_count(),
+                rate: device_sink.config().sample_rate(),
+            };
+            let _ = init_sender.send(Ok(format));
 
             let mut sink: Option<Sink> = None;
+            let mut window: Option<Arc<Mutex<PlaybackWindow>>> = None;
             let mut volume = 0.05f32;
 
             while let Ok(command) = receiver.recv() {
                 match command {
-                    AudioCommand::Play { path, reply } => {
-                        let result = play_audio(
-                            path,
-                            device_sink.mixer(),
-                            &mut sink,
-                            volume,
-                            &thread_tap,
-                        );
-
-                        send_reply(reply, result);
-                    }
-
-                    AudioCommand::Load { path, reply } => {
-                        let result = play_audio(
-                            path,
-                            device_sink.mixer(),
-                            &mut sink,
-                            volume,
-                            &thread_tap,
-                        );
-
-                        if result.is_ok() {
-                            if let Some(current_sink) = &sink {
-                                current_sink.pause();
-                            }
+                    AudioCommand::Load {
+                        track,
+                        load_id,
+                        paused,
+                        reply,
+                    } => {
+                        if load_id != requested_load.load(Ordering::Acquire) {
+                            send_reply(reply, Err("Playback request was superseded".into()));
+                            continue;
                         }
 
+                        if let Some(old_sink) = sink.take() {
+                            old_sink.stop();
+                        }
+                        thread_tap.clear();
+                        let (source, new_window) = TrackSequence::new(track, load_id, format);
+                        let duration = new_window.lock().unwrap().status().duration;
+                        let (new_sink, output) = Sink::new();
+                        new_sink.set_volume(volume);
+                        if paused {
+                            new_sink.pause();
+                        }
+                        new_sink.append(source);
+                        device_sink.mixer().add(output);
+                        sink = Some(new_sink);
+                        window = Some(new_window);
+                        send_reply(reply, Ok(duration));
+                    }
+
+                    AudioCommand::ReserveNext {
+                        load_id,
+                        sequence,
+                        revision,
+                        reply,
+                    } => {
+                        let reserved = window.as_ref().is_some_and(|window| {
+                            window
+                                .lock()
+                                .unwrap()
+                                .reserve_next(load_id, sequence, revision)
+                        });
+                        send_reply(reply, Ok(reserved));
+                    }
+
+                    AudioCommand::InstallNext {
+                        path,
+                        uri,
+                        load_id,
+                        revision,
+                        reply,
+                    } => {
+                        let result = window.as_ref().map_or(Ok(()), |window| {
+                            if window.lock().unwrap().accepts_next(load_id, revision) {
+                                let track =
+                                    PreparedTrack::open(path, uri, format, thread_tap.clone())?;
+                                window.lock().unwrap().install_next(revision, track);
+                            }
+                            Ok(())
+                        });
                         send_reply(reply, result);
                     }
 
@@ -144,7 +191,10 @@ impl AudioPlayer {
                         send_reply(reply, Ok(()));
                     }
 
-                    AudioCommand::VolumeSet { volume: new_volume, reply } => {
+                    AudioCommand::VolumeSet {
+                        volume: new_volume,
+                        reply,
+                    } => {
                         volume = new_volume.clamp(0.0, 1.0);
 
                         if let Some(current_sink) = &sink {
@@ -179,20 +229,21 @@ impl AudioPlayer {
                     }
 
                     AudioCommand::GetStatus { reply } => {
-                        let result = match &sink {
-                            Some(current_sink) => Ok(PlaybackStatus {
-                                position: current_sink.get_pos().as_secs_f64(),
-                                finished: current_sink.empty(),
-                            }),
-                            None => Err("No song is currently playing".to_string()),
-                        };
+                        let result = window
+                            .as_ref()
+                            .map(|window| window.lock().unwrap().status())
+                            .ok_or_else(|| "No song is currently playing".to_string());
 
                         send_reply(reply, result);
                     }
 
-                    AudioCommand::Release { reply } => {
-                        if let Some(old_sink) = sink.take() {
-                            old_sink.stop();
+                    AudioCommand::Release { load_id, reply } => {
+                        if load_id == requested_load.load(Ordering::Acquire) {
+                            if let Some(old_sink) = sink.take() {
+                                old_sink.stop();
+                                old_sink.sleep_until_end();
+                            }
+                            window = None;
                         }
 
                         send_reply(reply, Ok(()));
@@ -201,11 +252,14 @@ impl AudioPlayer {
             }
         });
 
-        init_receiver
-            .recv()
-            .map_err(|e| e.to_string())??;
+        let format = init_receiver.recv().map_err(|e| e.to_string())??;
 
-        Ok(Self { sender, tap })
+        Ok(Self {
+            sender,
+            format,
+            latest_load,
+            tap,
+        })
     }
 
     // Shared request/response handling.
@@ -219,19 +273,46 @@ impl AudioPlayer {
             .send(build(reply_sender))
             .map_err(|e| e.to_string())?;
 
-        reply_receiver
-            .recv()
-            .map_err(|e| e.to_string())?
+        reply_receiver.recv().map_err(|e| e.to_string())?
     }
 
-    /// Starts playing `path` and returns its duration, if known.
-    pub fn play(&self, path: String) -> LoadResult {
-        self.send_command(|reply| AudioCommand::Play { path, reply })
+    pub fn request_load(&self, load_id: u64) {
+        self.latest_load.fetch_max(load_id, Ordering::AcqRel);
     }
 
-    /// Loads `path` paused and returns its duration, if known.
-    pub fn load(&self, path: String) -> LoadResult {
-        self.send_command(|reply| AudioCommand::Load { path, reply })
+    pub fn load(&self, path: String, uri: String, load_id: u64, paused: bool) -> LoadResult {
+        let track = PreparedTrack::open(path, uri, self.format, self.tap.clone())?;
+        self.send_command(|reply| AudioCommand::Load {
+            track,
+            load_id,
+            paused,
+            reply,
+        })
+    }
+
+    pub fn reserve_next(&self, load_id: u64, sequence: u32, revision: u32) -> Result<bool, String> {
+        self.send_command(|reply| AudioCommand::ReserveNext {
+            load_id,
+            sequence,
+            revision,
+            reply,
+        })
+    }
+
+    pub fn install_next(
+        &self,
+        path: String,
+        uri: String,
+        load_id: u64,
+        revision: u32,
+    ) -> AudioResult {
+        self.send_command(|reply| AudioCommand::InstallNext {
+            path,
+            uri,
+            load_id,
+            revision,
+            reply,
+        })
     }
 
     pub fn pause(&self) -> AudioResult {
@@ -250,10 +331,7 @@ impl AudioPlayer {
     }
 
     pub fn seek(&self, position: f64) -> AudioResult {
-        self.send_command(|reply| AudioCommand::SeekPosition {
-            position,
-            reply,
-        })
+        self.send_command(|reply| AudioCommand::SeekPosition { position, reply })
     }
 
     pub fn status(&self) -> StatusResult {
@@ -261,8 +339,8 @@ impl AudioPlayer {
     }
 
     /// Stops playback and closes the current file.
-    pub fn release(&self) -> AudioResult {
-        self.send_command(|reply| AudioCommand::Release { reply })
+    pub fn release(&self, load_id: u64) -> AudioResult {
+        self.send_command(|reply| AudioCommand::Release { load_id, reply })
     }
 
     /// The latest audio for the visualizer. Reads the tap directly rather than
@@ -272,47 +350,8 @@ impl AudioPlayer {
     }
 }
 
-// Handles the actual playback setup.
-fn play_audio(
-    path: String,
-    mixer: &rodio::mixer::Mixer,
-    sink: &mut Option<Sink>,
-    volume: f32,
-    tap: &SampleTap,
-) -> LoadResult {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-
-    // `try_from(File)` passes the file length to the decoder; MP4/m4a can't
-    // be opened without it.
-    let source = Decoder::try_from(file)
-        .map_err(|e| e.to_string())?;
-
-    let new_sink = Sink::connect_new(mixer);
-
-    // Get the duration before moving the source into the sink.
-    let song_duration = source
-        .total_duration()
-        .map(|d| d.as_secs_f64());
-
-    new_sink.set_volume(volume);
-
-    if let Some(old_sink) = sink.take() {
-        old_sink.stop();
-    }
-
-    new_sink.append(TappedSource::new(source, tap.clone()));
-    *sink = Some(new_sink);
-
-    Ok(song_duration)
-}
-
 // Smoothly transitions the sink volume between two levels.
-fn fade_volume(
-    sink: &Sink,
-    start_volume: f32,
-    target_volume: f32,
-    duration: Duration,
-) {
+fn fade_volume(sink: &Sink, start_volume: f32, target_volume: f32, duration: Duration) {
     const FADE_STEPS: u32 = 10;
 
     let step_duration = duration / FADE_STEPS;
@@ -320,8 +359,7 @@ fn fade_volume(
     for step in 1..=FADE_STEPS {
         let progress = step as f32 / FADE_STEPS as f32;
 
-        let current_volume =
-            start_volume + (target_volume - start_volume) * progress;
+        let current_volume = start_volume + (target_volume - start_volume) * progress;
 
         sink.set_volume(current_volume);
 
@@ -330,9 +368,6 @@ fn fade_volume(
 }
 
 // Shared reply handling.
-fn send_reply<T>(
-    reply: SyncSender<Result<T, String>>,
-    result: Result<T, String>,
-) {
+fn send_reply<T>(reply: SyncSender<Result<T, String>>, result: Result<T, String>) {
     let _ = reply.send(result);
 }

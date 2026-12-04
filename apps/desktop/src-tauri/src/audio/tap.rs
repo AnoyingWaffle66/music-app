@@ -96,8 +96,6 @@ pub struct TappedSource<S: Source> {
 
 impl<S: Source> TappedSource<S> {
     pub fn new(inner: S, tap: SampleTap) -> Self {
-        tap.clear();
-
         let channels = inner.channels().get();
 
         Self {

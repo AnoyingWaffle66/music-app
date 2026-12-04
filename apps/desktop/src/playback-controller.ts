@@ -25,6 +25,10 @@ export interface PlaybackSnapshot {
 }
 
 interface PlaybackStatus {
+    loadId: number;
+    sequence: number;
+    uri: string;
+    duration: number | null;
     position: number;
     finished: boolean;
 }
@@ -59,6 +63,12 @@ export class PlaybackControllerDesktop implements PlaybackController {
     private progressInterval: ReturnType<typeof setInterval> | null = null;
     private requestInProgress = false;
     private changingPosition = false;
+    private loadId = Date.now();
+    private activeLoad: number | null = null;
+    private sequence = 0;
+    private revision = 0;
+    private stagedUri: string | null = null;
+    private editingTracks = new Map<string, number>();
     // Set while the current track's file is being replaced; the player has
     // released it, so status polls would report errors or a false "finished".
     private replacingFile = false;
@@ -82,7 +92,68 @@ export class PlaybackControllerDesktop implements PlaybackController {
             queueVersion: this.queue.getVersion()
         };
 
+        void this.prepareNext();
         this.listeners.forEach(listener => listener());
+    }
+
+    private nextTrack(): Track | null {
+        return this.snapshot.repeatOne ? this.queue.getCurrentTrack() : this.queue.peekNext();
+    }
+
+    private async prepareNext(track = this.nextTrack()): Promise<void> {
+        if (this.activeLoad === null) return;
+        const path = track && !this.editingTracks.has(track.id) ? track.uri : null;
+        if (path === this.stagedUri) return;
+        this.stagedUri = path;
+
+        try {
+            await invoke("prepare_next_file", {
+                path,
+                loadId: this.activeLoad,
+                sequence: this.sequence,
+                revision: ++this.revision,
+            });
+        } catch {
+            // At EOF the regular load path can retry or skip an unavailable track.
+        }
+    }
+
+    private async loadTrack(track: Track, paused: boolean): Promise<number | undefined> {
+        this.stopProgressPolling();
+        void this.prepareNext(null);
+        this.activeLoad = null;
+        const loadId = ++this.loadId;
+
+        try {
+            const duration = await invoke<number | null>("load_file", { path: track.uri, loadId, paused });
+            if (loadId !== this.loadId) return;
+
+            this.activeLoad = loadId;
+            this.sequence = 0;
+            this.stagedUri = null;
+            return resolveDuration(duration, track);
+        } catch (error) {
+            if (loadId === this.loadId) throw error;
+        }
+    }
+
+    private async releaseTrack(): Promise<void> {
+        this.activeLoad = null;
+        await invoke("release_file", { loadId: ++this.loadId });
+    }
+
+    /** Edits can replace a file the native player has already opened for its next track. */
+    private async editUpcoming<T>(trackId: string, operation: () => Promise<T>): Promise<T> {
+        this.editingTracks.set(trackId, (this.editingTracks.get(trackId) ?? 0) + 1);
+        try {
+            await this.prepareNext();
+            return await operation();
+        } finally {
+            const remaining = (this.editingTracks.get(trackId) ?? 1) - 1;
+            if (remaining > 0) this.editingTracks.set(trackId, remaining);
+            else this.editingTracks.delete(trackId);
+            this.updateSnapshot({});
+        }
     }
 
     private setError(error: unknown) {
@@ -151,14 +222,13 @@ export class PlaybackControllerDesktop implements PlaybackController {
         }
 
         try {
-            const duration = resolveDuration(
-                await invoke<number | null>("play_file", { path: track.uri }),
-                track
-            );
+            const duration = await this.loadTrack(track, false);
+            if (duration === undefined) return;
 
             this.playbackProgress.isPlaying = true;
 
             this.playbackProgress.setDuration(duration);
+            this.playbackProgress.setPosition(0);
 
             this.updateSnapshot({
                 state: PlaybackState.PLAYING,
@@ -216,6 +286,11 @@ export class PlaybackControllerDesktop implements PlaybackController {
                 state: PlaybackState.STOPPED
             });
 
+            try {
+                await this.releaseTrack();
+            } catch (error) {
+                this.setError(error);
+            }
             return null;
         }
 
@@ -282,15 +357,37 @@ export class PlaybackControllerDesktop implements PlaybackController {
     }
 
     private async updateProgress() {
-        if (this.requestInProgress || this.changingPosition || this.replacingFile) return;
+        const activeLoad = this.activeLoad;
+        if (activeLoad === null || this.requestInProgress || this.changingPosition || this.replacingFile) return;
 
         this.requestInProgress = true;
 
         try {
-            const { position, finished } =
+            const { loadId, sequence, uri, duration, position, finished } =
                 await invoke<PlaybackStatus>("get_playback_status");
 
-            if (this.changingPosition || this.replacingFile) return;
+            if (loadId !== this.activeLoad || this.changingPosition || this.replacingFile ||
+                this.snapshot.state !== PlaybackState.PLAYING) return;
+
+            if (sequence !== this.sequence) {
+                this.sequence = sequence;
+                this.stagedUri = null;
+                const track = this.nextTrack();
+
+                if (!track || track.uri !== uri) {
+                    // The queue changed just as the audio device took the previous successor.
+                    if (this.snapshot.repeatOne) await this.play();
+                    else await this.next();
+                    return;
+                }
+
+                if (!this.snapshot.repeatOne) this.queue.next();
+                const trackDuration = resolveDuration(duration, track);
+                this.playbackProgress.setDuration(trackDuration);
+                this.playbackProgress.setPosition(position);
+                this.updateSnapshot({ duration: trackDuration, position });
+                return;
+            }
 
             if (finished) {
                 // Repeat one: the song starts over instead of moving on.
@@ -305,7 +402,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
                 position
             });
         } catch (error) {
-            this.setError(error);
+            if (activeLoad === this.activeLoad) this.setError(error);
         } finally {
             this.requestInProgress = false;
         }
@@ -328,12 +425,11 @@ export class PlaybackControllerDesktop implements PlaybackController {
         const { state, position } = this.snapshot;
 
         if (current?.id !== trackId || state === PlaybackState.STOPPED || this.replacingFile) {
-            const result = await operation();
-
-            this.queue.replaceTrack(trackId, result.track);
-            this.updateSnapshot({});
-
-            return result;
+            return this.editUpcoming(trackId, async () => {
+                const result = await operation();
+                this.queue.replaceTrack(trackId, result.track);
+                return result;
+            });
         }
 
         const wasPlaying = state === PlaybackState.PLAYING;
@@ -342,7 +438,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
         this.stopProgressPolling();
 
         try {
-            await invoke("release_file");
+            await this.releaseTrack();
 
             let result: T | undefined;
             let failure: unknown;
@@ -387,12 +483,11 @@ export class PlaybackControllerDesktop implements PlaybackController {
         const { state, position } = this.snapshot;
 
         if (current?.id !== trackId || this.replacingFile) {
-            const result = await operation();
-
-            this.queue.removeTrack(trackId);
-            this.updateSnapshot({});
-
-            return result;
+            return this.editUpcoming(trackId, async () => {
+                const result = await operation();
+                this.queue.removeTrack(trackId);
+                return result;
+            });
         }
 
         const wasPlaying = state === PlaybackState.PLAYING;
@@ -403,7 +498,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
 
         try {
             // Even a stopped player may still hold the file it last played.
-            await invoke("release_file");
+            await this.releaseTrack();
 
             let result: T;
 
@@ -454,10 +549,8 @@ export class PlaybackControllerDesktop implements PlaybackController {
     /** Loads `track` at `position`, playing or paused. */
     private async reload(track: Track, position: number, play: boolean): Promise<void> {
         try {
-            const duration = resolveDuration(
-                await invoke<number | null>("load_file", { path: track.uri }),
-                track
-            );
+            const duration = await this.loadTrack(track, true);
+            if (duration === undefined) return;
             const resumeAt = Math.max(0, Math.min(position, duration - 1));
 
             if (resumeAt > 0) {
@@ -614,13 +707,12 @@ export class PlaybackControllerDesktop implements PlaybackController {
         if (!track) return;
 
         try {
-            const duration = resolveDuration(
-                await invoke<number | null>("load_file", { path: track.uri }),
-                track
-            );
+            const duration = await this.loadTrack(track, true);
+            if (duration === undefined) return;
 
             this.playbackProgress.isPlaying = false;
             this.playbackProgress.setDuration(duration);
+            this.playbackProgress.setPosition(0);
 
             this.updateSnapshot({
                 state: PlaybackState.PAUSED,

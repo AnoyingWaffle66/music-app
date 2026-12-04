@@ -31,28 +31,39 @@ where
         .map_err(|error| format!("Audio task failed: {}", error))?
 }
 
-/// Loads a track paused. Returns its duration in seconds, if known. A
+/// Loads a track and returns its duration in seconds, if known. A
 /// server song is fetched into the cache first.
 #[tauri::command]
 async fn load_file(
     path: String,
+    load_id: u64,
+    paused: bool,
     player: State<'_, AudioPlayer>,
     cache: State<'_, Arc<server_cache::ServerCache>>,
 ) -> Result<Option<f64>, String> {
-    let path = cache.resolve(&path).await?;
-    with_player(player, move |player| player.load(path)).await
+    player.request_load(load_id);
+    let resolved = cache.resolve(&path).await?;
+    with_player(player, move |player| player.load(resolved, path, load_id, paused)).await
 }
 
-/// Starts playing a track. Returns its duration in seconds, if known. A
-/// server song is fetched into the cache first.
+/// Replaces the upcoming track while the current one continues playing.
 #[tauri::command]
-async fn play_file(
-    path: String,
+async fn prepare_next_file(
+    path: Option<String>,
+    load_id: u64,
+    sequence: u32,
+    revision: u32,
     player: State<'_, AudioPlayer>,
     cache: State<'_, Arc<server_cache::ServerCache>>,
-) -> Result<Option<f64>, String> {
-    let path = cache.resolve(&path).await?;
-    with_player(player, move |player| player.play(path)).await
+) -> Result<(), String> {
+    let reserved = with_player(player.clone(), move |player| {
+        player.reserve_next(load_id, sequence, revision)
+    }).await?;
+    if let Some(path) = path.filter(|_| reserved) {
+        let resolved = cache.resolve(&path).await?;
+        with_player(player, move |player| player.install_next(resolved, path, load_id, revision)).await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -88,9 +99,11 @@ async fn seek_file(
 /// Stops playback and closes the current file, so it can be replaced.
 #[tauri::command]
 async fn release_file(
+    load_id: u64,
     player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
-    with_player(player, |player| player.release()).await
+    player.request_load(load_id);
+    with_player(player, move |player| player.release(load_id)).await
 }
 
 /// Current position and whether the track has finished, in one round-trip.
@@ -200,7 +213,7 @@ pub fn run() {
             ssh::commands::ssh_can_install,
             ssh::commands::ssh_set_library_dir,
             load_file,
-            play_file,
+            prepare_next_file,
             pause_file,
             set_volume,
             resume_file,

@@ -1,4 +1,10 @@
-import { createAudioPlaylist, setAudioModeAsync, type AudioPlaylist, type AudioPlaylistStatus } from "expo-audio";
+import {
+    createAudioPlaylist,
+    setAudioModeAsync,
+    type AudioPlaylist,
+    type AudioPlaylistLoopMode,
+    type AudioPlaylistStatus,
+} from "expo-audio";
 import type { PlaybackReport } from "@music/api-client";
 import { PlaybackQueue } from "@music/queue";
 import type { PlaybackSource, Track } from "@music/shared-types";
@@ -10,16 +16,14 @@ import { ensureCover } from "./covers";
 import { ensureSong, localSong } from "./song-cache";
 
 /**
- * The phone's player. The queue (`@music/queue`, as on the desktop) decides
- * what plays; the native playlist holds only a window of it — the previous,
- * current and next songs, as files on the phone — so the lock screen's
- * next/previous buttons work and songs follow each other without a gap.
- * The window is matched back to the queue by track id after every change.
+ * PlaybackQueue defines the order. Expo's playlist holds the ready portion
+ * of that queue and advances through its files on the native audio thread.
  */
 
 const RESTART_THRESHOLD_SECONDS = 3;
 const SAVE_KEY = "music-playback";
 const SAVE_DELAY_MS = 2000;
+const PREFETCH_COUNT = 2;
 /** How long a tap's result is shown before the native player confirms it (or not). */
 const PENDING_MS = 1500;
 
@@ -56,15 +60,20 @@ interface SavedPlayback {
     position: number;
 }
 
+interface PlaylistEntry {
+    track: Track;
+    uri: string;
+}
+
 export class PlayerController implements SyncedPlayer {
     readonly queue = new PlaybackQueue();
     private playlist: AudioPlaylist | null = null;
-    /** Track ids in the native playlist, in its order. */
-    private windowIds: string[] = [];
+    private entries: PlaylistEntry[] = [];
+    private playlistIndex = 0;
     private listeners = new Set<() => void>();
     private snapshot: PlayerSnapshot;
     private nativeStatus: AudioPlaylistStatus | null = null;
-    /** The song `nativeStatus` describes (the window shifts under it as neighbours come and go). */
+    /** The song `nativeStatus` describes. */
     private statusTrackId: string | null = null;
     /** When `nativeStatus` arrived. */
     private statusAt = 0;
@@ -100,31 +109,14 @@ export class PlayerController implements SyncedPlayer {
 
     // ---------- Native player ----------
 
-    private native(): AudioPlaylist {
-        if (!this.playlist) {
-            const playlist = createAudioPlaylist({
-                sources: [],
-                updateInterval: 500,
-                loop: this.nativeLoop(),
-            });
-            playlist.addListener("playlistStatusUpdate", status => this.onStatus(status));
-            playlist.setActiveForLockScreen(true, undefined, {
-                showNextTrack: true,
-                showPreviousTrack: true,
-            });
-            this.playlist = playlist;
-        }
-        return this.playlist;
-    }
-
     private onStatus(status: AudioPlaylistStatus): void {
-        // Calls on the playlist take effect at once, but its events arrive
-        // later: an event sent before the last add/remove/skip describes a
-        // window that's gone, and its index points at the wrong song. Only
-        // events that match the playlist as it is now are used.
+        // Native events can arrive after a queue edit or a new load.
         const playlist = this.playlist;
-        if (!playlist || this.loading) return;
-        if (status.trackCount !== this.windowIds.length || status.currentIndex !== playlist.currentIndex) return;
+        if (!playlist || this.loading || status.id !== playlist.id) return;
+        // A download can append an item after the old last item already ended.
+        const finished = status.didJustFinish && status.loop === "none" && !playlist.playing &&
+            status.currentIndex === this.playlistIndex && status.currentIndex === status.trackCount - 1;
+        if (!finished && (status.trackCount !== this.entries.length || status.currentIndex !== playlist.currentIndex)) return;
 
         const before = this.nativeStatus;
         this.nativeStatus = status;
@@ -136,63 +128,69 @@ export class PlayerController implements SyncedPlayer {
             return;
         }
 
-        const playingId = this.windowIds[status.currentIndex];
+        const playingId = this.entries[status.currentIndex]?.track.id;
         this.statusTrackId = playingId ?? null;
-        const current = this.queue.getCurrentTrack();
 
-        if (playingId && playingId === current?.id) {
-            if (this.pendingPlaying === status.playing) this.pendingPlaying = null;
-            if (this.pendingPosition !== null && Math.abs(status.currentTime - this.pendingPosition) < 1) this.pendingPosition = null;
-        }
-
-        if (playingId && current && playingId !== current.id) {
-            // The native side moved on: the song ended, or the lock screen's buttons.
-            if (playingId === this.peekNext()?.id) {
-                this.queue.next();
-                this.afterTrackChange();
-            } else if (playingId === this.peekPrevious()?.id) {
-                this.queue.previous();
-                this.afterTrackChange();
-            } else {
-                // Out of step with the queue: play the queue's song.
+        if (playingId && status.currentIndex !== this.playlistIndex) {
+            if (!this.followNativeIndex(status.currentIndex, playlist.loop === "all")) {
                 void this.loadCurrent(this.wantsPlaying);
                 return;
             }
+            this.afterTrackChange();
         } else if (
-            before?.playing &&
-            !status.playing &&
-            this.wantsPlaying &&
-            before.currentIndex === status.currentIndex &&
-            status.duration > 0 &&
-            status.currentTime >= status.duration - 0.5 &&
-            status.currentIndex === this.windowIds.length - 1
+            this.wantsPlaying && (finished || (
+                playlist.loop === "none" &&
+                !status.playing && !playlist.playing &&
+                before?.playing &&
+                before.currentIndex === status.currentIndex &&
+                status.duration > 0 &&
+                status.currentTime >= status.duration - 0.5 &&
+                status.currentIndex === this.entries.length - 1
+            ))
         ) {
             if (this.sleep.kind === "endOfSong") {
-                // The sleep timer kept the next song out of the window: stop there.
-                this.setSleep({ kind: "off" });
                 this.wantsPlaying = false;
+                this.sleep = { kind: "off" };
                 if (this.queue.next()) void this.loadCurrent(false);
                 else this.emit();
                 return;
             }
-            // The last song in the window ended before the next was ready.
+            // The playlist reached the end of the queue or an unavailable file.
             void this.next();
             return;
         }
 
+        if (playingId && playingId === this.queue.getCurrentTrack()?.id) {
+            if (this.pendingPlaying === status.playing) this.pendingPlaying = null;
+            if (this.pendingPosition !== null && Math.abs(status.currentTime - this.pendingPosition) < 1) this.pendingPosition = null;
+        }
+
         this.emit();
+    }
+
+    /** Reflect native transitions in the app queue, including repeated track ids. */
+    private followNativeIndex(index: number, looping: boolean): boolean {
+        const previousIndex = this.playlistIndex;
+        const last = this.entries.length - 1;
+        const wrappedForward = looping && previousIndex === last && index === 0;
+        const wrappedBackward = looping && previousIndex === 0 && index === last;
+        const forward = wrappedForward || (index > previousIndex && !wrappedBackward);
+        const steps = wrappedForward || wrappedBackward ? 1 : Math.abs(index - previousIndex);
+
+        for (let step = 1; step <= steps; step++) {
+            const slot = steps === 1 ? index : previousIndex + (forward ? step : -step);
+            const track = forward ? this.queue.next() : this.queue.previous();
+            if (!track || track.id !== this.entries[slot]?.track.id) return false;
+        }
+        this.playlistIndex = index;
+        return true;
     }
 
     // ---------- What's around the current song ----------
 
     /** What `next()` would play, or null at the end of the queue. */
     peekNext(): Track | null {
-        const priority = this.queue.getPriorityEntries();
-        if (priority.length > 0) return priority[0].track;
-        const tracks = this.queue.getTracks();
-        const index = this.queue.getCurrentIndex();
-        if (index + 1 < tracks.length) return tracks[index + 1];
-        return this.queue.isLooping() && tracks.length > 0 ? tracks[0] : null;
+        return this.queue.peekNext();
     }
 
     /** What `previous()` would go back to, or null at the start of the queue. */
@@ -204,71 +202,95 @@ export class PlayerController implements SyncedPlayer {
         return this.queue.isLooping() && tracks.length > 1 ? tracks[tracks.length - 1] : null;
     }
 
-    /**
-     * Brings the native window in line with the queue around the current
-     * song, without touching the song that's playing. Neighbours join only
-     * once their files are on the phone.
-     */
-    private syncNeighbours(): void {
-        const playlist = this.playlist;
-        const current = this.queue.getCurrentTrack();
-        if (!playlist || !current) return;
+    /** The order after the current item and whether Expo can loop the whole playlist. */
+    private upcoming(): { tracks: Track[]; loopAll: boolean } {
+        if (this.sleep.kind === "endOfSong") return { tracks: [], loopAll: false };
 
-        let at = this.windowIds.indexOf(current.id);
-        if (at < 0) return;
+        const main = this.queue.getTracks();
+        const index = this.queue.getCurrentIndex();
+        const priority = this.queue.getPriorityEntries();
+        const loopAll = this.queue.isLooping() && priority.length === 0 &&
+            !this.queue.isPlayingFromPriority() && this.playlistIndex === index &&
+            this.entries.slice(0, index + 1).every((entry, slot) => entry.track.id === main[slot]?.id);
 
-        // With "stop after this song", nothing follows it, so playback ends there.
-        const next = this.sleep.kind === "endOfSong" ? null : this.peekNext();
-        const previous = this.peekPrevious();
-        const nextUri = next && next.id !== current.id ? localSong(next) : null;
-        const previousUri = previous && previous.id !== current.id ? localSong(previous) : null;
-
-        // After the current song: exactly the next one.
-        const keepNext = nextUri !== null && this.windowIds[at + 1] === next!.id;
-        for (let i = this.windowIds.length - 1; i > at + (keepNext ? 1 : 0); i--) {
-            playlist.remove(i);
-            this.windowIds.splice(i, 1);
-        }
-        if (nextUri && !keepNext) {
-            playlist.add({ uri: nextUri, name: next!.title });
-            this.windowIds.push(next!.id);
-        }
-
-        // Before it: exactly the previous one.
-        const keepPrevious = previousUri !== null && at > 0 && this.windowIds[at - 1] === previous!.id;
-        const removeBefore = keepPrevious ? at - 1 : at;
-        for (let i = removeBefore - 1; i >= 0; i--) {
-            playlist.remove(i);
-            this.windowIds.splice(i, 1);
-        }
-        at = this.windowIds.indexOf(current.id);
-        if (previousUri && !keepPrevious && at === 0) {
-            playlist.insert({ uri: previousUri, name: previous!.title }, 0);
-            this.windowIds.unshift(previous!.id);
-        }
+        // A playlist with a different prefix can still play through the wrap in queue order.
+        return {
+            tracks: [
+                ...priority.map(entry => entry.track),
+                ...main.slice(index + 1),
+                ...(this.queue.isLooping() && !loopAll ? main.slice(0, index + 1) : []),
+            ],
+            loopAll,
+        };
     }
 
-    /** Fetches the neighbours, then adds them to the window. */
-    private prefetch(): void {
-        const token = this.loadToken;
-        const wanted = [this.peekNext(), this.peekPrevious()].filter((track): track is Track => track !== null);
+    private playlistLoop(loopAll: boolean): AudioPlaylistLoopMode {
+        if (this.sleep.kind === "endOfSong") return "none";
+        if (this.repeatOne) return "single";
+        return loopAll ? "all" : "none";
+    }
 
-        for (const track of wanted) {
+    /** Extends or edits the upcoming suffix. Expo retains its current item and played prefix. */
+    private syncPlaylist(): void {
+        const playlist = this.playlist;
+        if (!playlist || this.loading || playlist.currentIndex !== this.playlistIndex) return;
+
+        const { tracks, loopAll } = this.upcoming();
+        const start = this.playlistIndex + 1;
+        let keep = 0;
+        while (keep < tracks.length) {
+            const entry = this.entries[start + keep];
+            const track = tracks[keep];
+            if (!entry || entry.track.id !== track.id) break;
+            if (keep < PREFETCH_COUNT && entry.uri !== localSong(track)) break;
+            keep++;
+        }
+
+        for (let index = this.entries.length - 1; index >= start + keep; index--) {
+            playlist.remove(index);
+            this.entries.pop();
+        }
+
+        const ready = this.readyEntries(tracks, keep);
+        for (const entry of ready) {
+            playlist.add({ uri: entry.uri, name: entry.track.title });
+            this.entries.push(entry);
+        }
+        const loop = this.playlistLoop(loopAll && keep + ready.length === tracks.length);
+        if (playlist.loop !== loop) playlist.loop = loop;
+    }
+
+    private readyEntries(tracks: Track[], start = 0): PlaylistEntry[] {
+        const entries: PlaylistEntry[] = [];
+        for (let index = start; index < tracks.length; index++) {
+            const track = tracks[index];
+            const uri = localSong(track);
+            if (!uri) break;
+            entries.push({ track, uri });
+        }
+        return entries;
+    }
+
+    /** Downloads the next few server files so Expo can queue them before they play. */
+    private prefetch(): void {
+        this.syncPlaylist();
+        if (this.loading) return;
+
+        const token = this.loadToken;
+        for (const track of this.upcoming().tracks.slice(0, PREFETCH_COUNT)) {
             if (localSong(track)) continue;
             void ensureSong(track)
                 .then(() => {
-                    if (token === this.loadToken) this.syncNeighbours();
+                    if (token === this.loadToken) this.syncPlaylist();
                 })
                 .catch(() => {
                     // Offline: the song is skipped when reached.
                 });
         }
-        this.syncNeighbours();
     }
 
     private afterTrackChange(): void {
         this.pendingPosition = null;
-        this.loadToken++;
         this.prefetch();
         void this.updateLockScreen();
         this.saveSoon();
@@ -287,22 +309,21 @@ export class PlayerController implements SyncedPlayer {
         playlist.updateLockScreenMetadata(metadata);
 
         const cover = await ensureCover(track.id);
-        if (cover && this.queue.getCurrentTrack()?.id === track.id) {
+        if (cover && this.playlist === playlist && this.queue.getCurrentTrack()?.id === track.id) {
             playlist.updateLockScreenMetadata({ ...metadata, artworkUrl: cover });
         }
     }
 
     /**
-     * Loads the queue's current song into a fresh window and (with
-     * `autoplay`) plays it. Songs that can't be fetched are skipped.
+     * Starts a native playlist at the selected song, with its ready neighbours
+     * in queue order. Songs that can't be fetched are skipped.
      */
     private async loadCurrent(autoplay: boolean, startAt = 0, skipped = 0): Promise<void> {
         const track = this.queue.getCurrentTrack();
         const token = ++this.loadToken;
 
         if (!track) {
-            this.playlist?.clear();
-            this.windowIds = [];
+            this.disposePlaylist();
             this.loading = false;
             this.emit();
             return;
@@ -311,6 +332,7 @@ export class PlayerController implements SyncedPlayer {
         this.loading = true;
         this.wantsPlaying = autoplay;
         this.pendingPlaying = null;
+        this.playlist?.pause();
         this.emit();
 
         let uri: string;
@@ -321,10 +343,11 @@ export class PlayerController implements SyncedPlayer {
             if (token !== this.loadToken) return;
             const total = this.queue.getTracks().length + this.queue.getPriorityEntries().length;
             if (skipped < total && this.queue.next()) {
-                return this.loadCurrent(autoplay, 0, skipped + 1);
+                return this.loadCurrent(this.wantsPlaying, 0, skipped + 1);
             }
             this.loading = false;
             this.wantsPlaying = false;
+            this.disposePlaylist();
             notify(`Couldn't play “${track.title}”: it isn't on this phone and the server can't be reached.`);
             this.emit();
             return;
@@ -334,23 +357,62 @@ export class PlayerController implements SyncedPlayer {
         if (skipped > 0)
             notify(skipped === 1 ? "Skipped a song that isn't on this phone." : `Skipped ${skipped} songs that aren't on this phone.`);
 
-        const playlist = this.native();
-        playlist.clear();
-        playlist.add({ uri, name: track.title });
-        this.windowIds = [track.id];
+        const playlist = this.createPlaylist(track, uri);
         this.nativeStatus = null;
         this.statusTrackId = null;
         this.pendingPosition = null;
-        playlist.skipTo(0);
-        if (startAt > 0) await playlist.seekTo(startAt);
-        if (autoplay) playlist.play();
-        this.expect(autoplay ? true : null, startAt > 0 ? startAt : null);
+        if (startAt > 0) {
+            await playlist.seekTo(startAt);
+            if (token !== this.loadToken) return;
+        }
 
         this.loading = false;
         this.prefetch();
+        if (this.wantsPlaying) playlist.play();
+        this.expect(this.wantsPlaying ? true : null, startAt > 0 ? startAt : null);
         void this.updateLockScreen();
         this.saveSoon();
         this.emit();
+    }
+
+    private createPlaylist(track: Track, uri: string): AudioPlaylist {
+        this.disposePlaylist();
+
+        // Keep the playable prefix for Expo's Previous control and full-queue repeat.
+        const index = this.queue.getCurrentIndex();
+        const prefixEnd = Math.max(0, index + (this.queue.isPlayingFromPriority() ? 1 : 0));
+        const before = this.queue.getTracks().slice(0, prefixEnd);
+        const prefix = this.readyEntries(before.reverse()).reverse();
+        this.playlistIndex = prefix.length;
+        this.entries = [...prefix, { track, uri }];
+
+        const { tracks, loopAll } = this.upcoming();
+        const ready = this.readyEntries(tracks);
+        this.entries = this.entries.concat(ready);
+        const playlist = createAudioPlaylist({
+            sources: this.entries.map(entry => ({ uri: entry.uri, name: entry.track.title })),
+            updateInterval: 500,
+            loop: this.playlistLoop(loopAll && ready.length === tracks.length),
+        });
+        this.playlist = playlist;
+        if (this.playlistIndex > 0) playlist.skipTo(this.playlistIndex);
+        playlist.addListener("playlistStatusUpdate", status => this.onStatus(status));
+        playlist.setActiveForLockScreen(true, undefined, {
+            showNextTrack: true,
+            showPreviousTrack: true,
+        });
+        return playlist;
+    }
+
+    private disposePlaylist(): void {
+        const playlist = this.playlist;
+        this.playlist = null;
+        this.entries = [];
+        this.playlistIndex = 0;
+        if (!playlist) return;
+        playlist.pause();
+        playlist.destroy();
+        playlist.release();
     }
 
     // ---------- Controls ----------
@@ -367,7 +429,11 @@ export class PlayerController implements SyncedPlayer {
 
     play(): void {
         if (!this.queue.getCurrentTrack()) return;
-        if (!this.playlist || this.windowIds.length === 0) {
+        if (this.loading) {
+            this.wantsPlaying = true;
+            return;
+        }
+        if (!this.playlist || this.nativeStatus?.didJustFinish) {
             void this.loadCurrent(true, this.restorePosition);
             this.restorePosition = 0;
             return;
@@ -417,7 +483,7 @@ export class PlayerController implements SyncedPlayer {
             this.pause();
             return;
         }
-        await this.moveTo();
+        await this.moveTo(1);
     }
 
     /** Back a song; with `restart` (the default), first back to this song's start. */
@@ -430,20 +496,31 @@ export class PlayerController implements SyncedPlayer {
             await this.seek(0);
             return;
         }
-        await this.moveTo();
+        await this.moveTo(-1);
     }
 
-    /** Plays the queue's (new) current song: within the window if it's there. */
-    private async moveTo(): Promise<void> {
+    /** Plays the selected song using its existing native slot when available. */
+    private async moveTo(offset?: number): Promise<void> {
+        const playlist = this.playlist;
         const current = this.queue.getCurrentTrack();
-        const at = current ? this.windowIds.indexOf(current.id) : -1;
+        const count = this.entries.length;
+        const relative = this.playlistIndex + (offset ?? 0);
+        const at = offset === undefined
+            ? this.entries.findIndex(entry => entry.track.id === current?.id)
+            : playlist?.loop === "all" && count > 0 ? (relative + count) % count : relative;
 
-        if (this.playlist && at >= 0) {
-            this.playlist.skipTo(at);
+        const entry = this.entries[at];
+        if (playlist && current && entry?.track.id === current.id && entry.uri === localSong(current)) {
+            this.loadToken++;
+            playlist.skipTo(at);
+            this.playlistIndex = at;
             this.wantsPlaying = true;
-            this.expect(true, null);
-            this.playlist.play();
+            this.loading = false;
+            this.nativeStatus = null;
+            this.statusTrackId = null;
+            playlist.play();
             this.afterTrackChange();
+            this.expect(true, 0);
             this.emit();
         } else {
             await this.loadCurrent(true);
@@ -460,7 +537,7 @@ export class PlayerController implements SyncedPlayer {
 
     async seek(seconds: number): Promise<void> {
         const to = Math.max(0, seconds);
-        if (this.playlist && this.windowIds.length > 0) {
+        if (this.playlist) {
             this.expect(null, to);
             this.emit();
         }
@@ -524,11 +601,6 @@ export class PlayerController implements SyncedPlayer {
             this.setLooping(true);
         }
         updateSettings({ repeatOne: this.repeatOne });
-        if (this.playlist) this.playlist.loop = this.nativeLoop();
-    }
-
-    private nativeLoop(): "none" | "single" {
-        return this.repeatOne && this.sleep.kind !== "endOfSong" ? "single" : "none";
     }
 
     // ---------- Sleep timer ----------
@@ -541,8 +613,7 @@ export class PlayerController implements SyncedPlayer {
         if (timer.kind === "at") {
             this.sleepTimer = setTimeout(() => this.sleepNow(), Math.max(0, timer.endsAt - Date.now()));
         }
-        if (this.playlist) this.playlist.loop = this.nativeLoop();
-        // "End of song" drops the next song from the window; "off" brings it back.
+        // "End of song" removes upcoming items so the playlist stops here.
         this.prefetch();
         this.emit();
     }
@@ -582,8 +653,8 @@ export class PlayerController implements SyncedPlayer {
             void this.loadCurrent(this.wantsPlaying);
         } else {
             this.loadToken++;
-            this.playlist?.clear();
-            this.windowIds = [];
+            this.disposePlaylist();
+            this.loading = false;
             this.nativeStatus = null;
             this.statusTrackId = null;
             this.wantsPlaying = false;
@@ -596,8 +667,8 @@ export class PlayerController implements SyncedPlayer {
     reset(): void {
         this.loadToken++;
         this.queue.setMain([], 0, null);
-        this.playlist?.clear();
-        this.windowIds = [];
+        this.disposePlaylist();
+        this.loading = false;
         this.nativeStatus = null;
         this.statusTrackId = null;
         this.pendingPlaying = null;

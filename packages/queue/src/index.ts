@@ -290,6 +290,14 @@ export class PlaybackQueue {
         return entry.track;
     }
 
+    /** The track that would play next, without consuming a queue entry. */
+    peekNext(): Track | null {
+        return this.priority[0]?.track ??
+            this.tracks[this.currentIndex + 1] ??
+            (this.looping ? this.tracks[0] : undefined) ??
+            null;
+    }
+
     next(): Track | null {
         // Priority tracks play first, even when the main queue has ended and
         // looping is disabled.
