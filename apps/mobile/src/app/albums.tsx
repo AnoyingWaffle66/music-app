@@ -62,7 +62,7 @@ const AlbumTile = memo(function AlbumTile({ album, size }: { album: Album; size:
             onPress={() => router.push({ pathname: "/album/[key]", params: { key: album.key } })}
             style={({ pressed }) => [{ width: size }, pressed && { opacity: 0.6 }]}
         >
-            <Cover trackId={album.tracks[0]?.id} size={size} />
+            <Cover albumArt={album.albumArt} trackId={album.tracks[0]?.id} size={size} />
             <Text style={styles.name} numberOfLines={1}>
                 {album.name}
             </Text>

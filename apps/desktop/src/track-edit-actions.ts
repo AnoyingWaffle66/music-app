@@ -184,7 +184,7 @@ async function changeCover(track: Track, source: CoverSource): Promise<void> {
         const result = await replaceFile(track.id, () =>
             invoke<CoverResult>("set_track_cover", { path: track.uri, source }).then(result => ({
                 ...result,
-                track: { ...result.track, id: track.id },
+                track: { ...result.track, id: track.id, albumArt: track.albumArt },
             }))
         );
 
@@ -193,6 +193,11 @@ async function changeCover(track: Track, source: CoverSource): Promise<void> {
             result.track.uri,
             result.artworkPath ? convertFileSrc(result.artworkPath) : null
         );
+        if (track.album) {
+            void useLibraryStore.getState().refresh().catch(error =>
+                console.warn(`Couldn't refresh album artwork: ${error}`)
+            );
+        }
         notify("Cover updated");
     } catch (error) {
         console.error(`Failed to change cover: ${error}`);

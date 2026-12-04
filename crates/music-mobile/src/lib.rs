@@ -11,7 +11,7 @@
 //! `onEvent(name, json)`.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 
@@ -147,7 +147,9 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
         "scanMusicFolder" => {
             let path: String = arg(&args, "path")?;
             let index = core.cache_dir.join("library-index.json");
-            let tracks: Vec<Track> = library::scan_music_folder(path, index).map_err(err)?;
+            let cover_root = args.get("coverRoot").and_then(Value::as_str).map(Path::new);
+            let tracks: Vec<Track> = library::scan_music_folder_with_covers(path, index, cover_root)
+                .map_err(err)?;
             ok(tracks)
         }
         "artwork" => {
@@ -155,6 +157,13 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
             let cover = library::extract_and_cache_artwork(PathBuf::from(path), core.cache_dir.join("artwork"))
                 .map_err(err)?;
             ok(cover)
+        }
+
+        "albumArtwork" => {
+            let name: String = arg(&args, "name")?;
+            let path = library::artwork_cache_path(&core.cache_dir.join("artwork"), &name)
+                .filter(|path| path.is_file());
+            ok(path)
         }
 
         // Playlists and likes: `<data>/users/local/library.json`, as on the desktop.

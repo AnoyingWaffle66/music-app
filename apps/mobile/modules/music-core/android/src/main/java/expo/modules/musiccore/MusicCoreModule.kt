@@ -84,7 +84,21 @@ class MusicCoreModule : Module() {
 
     /** One music-core call (see crates/music-mobile): JSON in, JSON out. */
     AsyncFunction("call") Coroutine { method: String, args: String ->
-      withContext(Dispatchers.IO) { NativeCore.call(method, args) }
+      withContext(Dispatchers.IO) {
+        if (method != "scanMusicFolder") {
+          NativeCore.call(method, args)
+        } else {
+          val scanArgs = JSONObject(args)
+          scanArgs.remove("coverRoot")
+          val covers = stageFolderCovers(context, File(scanArgs.getString("path")))
+          try {
+            if (covers != null) scanArgs.put("coverRoot", covers.absolutePath)
+            NativeCore.call(method, scanArgs.toString())
+          } finally {
+            covers?.deleteRecursively()
+          }
+        }
+      }
     }
 
     /** Updates yt-dlp from its GitHub releases; returns its version. */

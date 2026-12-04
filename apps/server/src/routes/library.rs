@@ -86,22 +86,54 @@ pub async fn file(
     Ok(response.map(Body::new))
 }
 
-/// The cover embedded in the song, or 404 when it has none.
+#[derive(Deserialize)]
+pub struct ArtworkQuery {
+    #[serde(default)]
+    embedded: bool,
+}
+
+/// The song's embedded cover, with the album cover as a fallback.
 pub async fn artwork(
     _device: CurrentDevice,
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    Query(query): Query<ArtworkQuery>,
     request: Request,
 ) -> ApiResult<Response> {
     let path = song_path(&state, &id)?;
     let cache_dir = state.config.data_dir.join("artwork");
 
-    let cover = tokio::task::spawn_blocking(move || core_library::extract_and_cache_artwork(path, cache_dir))
+    let embedded_dir = cache_dir.clone();
+    let cover = tokio::task::spawn_blocking(move || core_library::extract_and_cache_artwork(path, embedded_dir))
         .await
         .map_err(|error| ApiError::Internal(error.to_string()))?
         .map_err(ApiError::Internal)?
+        .map(PathBuf::from)
+        .or_else(|| {
+            if query.embedded {
+                return None;
+            }
+            let name = state.library.track(&id)?.album_art?;
+            core_library::artwork_cache_path(&cache_dir, &name)
+        })
         .ok_or_else(|| ApiError::NotFound("This song has no cover.".into()))?;
 
+    Ok(serve_artwork(cover, request).await)
+}
+
+/// Serves the immutable album image referenced by the library listing.
+pub async fn album_artwork(
+    _device: CurrentDevice,
+    State(state): State<Arc<AppState>>,
+    UrlPath(name): UrlPath<String>,
+    request: Request,
+) -> ApiResult<Response> {
+    let path = core_library::artwork_cache_path(&state.config.data_dir.join("artwork"), &name)
+        .ok_or_else(|| ApiError::NotFound("No such album cover.".into()))?;
+    Ok(serve_artwork(path, request).await)
+}
+
+async fn serve_artwork(cover: PathBuf, request: Request) -> Response {
     let mut response = ServeFile::new(cover)
         .oneshot(request)
         .await
@@ -114,7 +146,7 @@ pub async fn artwork(
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400"));
 
-    Ok(response)
+    response
 }
 
 #[derive(Deserialize)]

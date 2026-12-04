@@ -1,6 +1,7 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { useLibraryStore } from "../../stores/library-store";
 import "./CoverArt.css";
 
 // Built once and shared by every placeholder. The background gradient lives
@@ -84,7 +85,8 @@ function fetchArtwork(trackUri: string): Promise<string | null> {
                 // A lookup started before the cover changed must not cache
                 // the old image.
                 if (artworkVersion(trackUri) !== version) {
-                    return loadTrackArtwork(trackUri);
+                    const cached = resolvedArtwork.get(trackUri);
+                    return cached !== undefined ? cached : fetchArtwork(trackUri);
                 }
 
                 resolvedArtwork.set(trackUri, src);
@@ -102,10 +104,44 @@ function fetchArtwork(trackUri: string): Promise<string | null> {
     return pending;
 }
 
-/** A track's artwork URL (null when it has none), using the session cache. */
-export function loadTrackArtwork(trackUri: string): Promise<string | null> {
-    const cached = resolvedArtwork.get(trackUri);
-    return cached !== undefined ? Promise.resolve(cached) : fetchArtwork(trackUri);
+const albumArtwork = new Map<string, Promise<string | null>>();
+
+export function loadAlbumArtworkPath(name: string): Promise<string | null> {
+    let pending = albumArtwork.get(name);
+    if (!pending) {
+        pending = invoke<string | null>("get_album_artwork", { name })
+            .catch(() => null)
+            .then(path => {
+                if (!path) albumArtwork.delete(name);
+                return path;
+            });
+        albumArtwork.set(name, pending);
+    }
+    return pending;
+}
+
+function useAlbumArtwork(name?: string): string | null | undefined {
+    const [loaded, setLoaded] = useState<{ name: string; src: string | null }>();
+    useEffect(() => {
+        if (!name) return;
+        let current = true;
+        void loadAlbumArtworkPath(name).then(path => {
+            if (current) setLoaded({ name, src: path ? convertFileSrc(path) : null });
+        });
+        return () => { current = false; };
+    }, [name]);
+
+    return loaded && loaded.name === name ? loaded.src : undefined;
+}
+
+/** A track's cover URL, preferring its embedded image. */
+export async function loadTrackArtwork(trackUri: string): Promise<string | null> {
+    const embedded = resolvedArtwork.get(trackUri);
+    const src = embedded === undefined ? await fetchArtwork(trackUri).catch(() => null) : embedded;
+    if (src) return src;
+    const name = useLibraryStore.getState().tracks.find(track => track.uri === trackUri)?.albumArt;
+    const path = name ? await loadAlbumArtworkPath(name) : null;
+    return path ? convertFileSrc(path) : null;
 }
 
 // Rows that flash past during a fast scroll unmount before this elapses and
@@ -114,6 +150,8 @@ const LOAD_DELAY_MS = 75;
 
 interface CoverArtProps {
     trackUri?: string;
+    /** Use this image first when rendering an album. */
+    albumArt?: string;
     /**
      * A remote image (e.g. an online search result) used instead of looking
      * up `trackUri`'s embedded artwork. `null` shows the placeholder.
@@ -137,7 +175,7 @@ function cachedSrc(trackUri?: string): string | null | undefined {
  * cache. `undefined` while loading, `null` when there is none (or it failed).
  * Pass `enabled = false` to skip the lookup entirely.
  */
-export function useTrackArtwork(
+function useEmbeddedArtwork(
     trackUri?: string,
     enabled = true
 ): string | null | undefined {
@@ -179,8 +217,18 @@ export function useTrackArtwork(
     return imageSrc;
 }
 
+export function useTrackArtwork(trackUri?: string, enabled = true): string | null | undefined {
+    const name = useLibraryStore(state =>
+        enabled && trackUri ? state.tracks.find(track => track.uri === trackUri)?.albumArt : undefined
+    );
+    const embedded = useEmbeddedArtwork(trackUri, enabled);
+    const album = useAlbumArtwork(embedded === null ? name : undefined);
+    return embedded === null && name ? album : embedded;
+}
+
 export function CoverArt({
     trackUri,
+    albumArt,
     src,
     alt = "Cover art",
     className = "",
@@ -188,8 +236,9 @@ export function CoverArt({
     height = 76,
     fill = false,
 }: CoverArtProps) {
-    const artwork = useTrackArtwork(trackUri, src === undefined);
-    const imageSrc = src !== undefined ? src : artwork;
+    const album = useAlbumArtwork(src === undefined ? albumArt : undefined);
+    const artwork = useTrackArtwork(trackUri, src === undefined && (!albumArt || album === null));
+    const imageSrc = src !== undefined ? src : album ?? artwork;
     const [failed, setFailed] = useState(false);
 
     useEffect(() => setFailed(false), [imageSrc]);

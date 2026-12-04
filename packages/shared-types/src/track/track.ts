@@ -12,6 +12,8 @@ export interface Track {
     isrc?: string;
     musicbrainzRecordingId?: string;
     coverArt?: string;
+    /** Content-addressed image shared by the album’s tracks. */
+    albumArt?: string;
 
     // Identifies where the track is located.
     sourceId: string;

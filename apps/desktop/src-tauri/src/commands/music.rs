@@ -38,6 +38,15 @@ pub async fn get_track_artwork(
     .map_err(|error| format!("Artwork extraction task failed: {}", error))?
 }
 
+/// Returns the cached image for an album, fetching it from the paired server if needed.
+#[tauri::command]
+pub async fn get_album_artwork(
+    name: String,
+    server: tauri::State<'_, std::sync::Arc<crate::server_cache::ServerCache>>,
+) -> Result<Option<String>, String> {
+    server.album_artwork(&name).await
+}
+
 /// Maps each uri to the path-based id it had before content ids, so the
 /// frontend can migrate ids it saved.
 #[tauri::command]

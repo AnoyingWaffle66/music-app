@@ -148,6 +148,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::music::scan_music_folder,
             commands::music::get_track_artwork,
+            commands::music::get_album_artwork,
             commands::track_edit::set_track_cover,
             commands::track_delete::delete_track,
             commands::user_data::read_user_library,

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Directory, File, Paths } from "expo-file-system";
 import * as Core from "../../modules/music-core";
-import { folderPath } from "../library/folder";
+import { fileUri, folderPath } from "../library/folder";
+import { useLibrary } from "../library/library-store";
 import { serverClient } from "../server/session";
 
 /**
@@ -71,7 +72,7 @@ export function cachedCover(trackId: string): string | null {
     return file.exists && file.size > 0 ? file.uri : null;
 }
 
-/** The cover embedded in (or beside) a song in the music folder. */
+/** The cover embedded in a song in the music folder. */
 async function fromFolder(trackId: string, path: string): Promise<string | null> {
     const extracted = await Core.call<string | null>("artwork", { path });
     if (!extracted) {
@@ -81,7 +82,7 @@ async function fromFolder(trackId: string, path: string): Promise<string | null>
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
     const file = coverFile(trackId);
     if (file.exists) file.delete();
-    new File(`file://${extracted}`).copy(file);
+    await new File(fileUri(extracted)).copy(file);
     return file.uri;
 }
 
@@ -90,20 +91,20 @@ async function download(trackId: string): Promise<string | null> {
     if (path) return fromFolder(trackId, path);
 
     const client = await serverClient();
+    const uri = await downloadCover(client.artworkUrl(trackId, true), coverFile(trackId), client.authHeaders());
+    if (!uri) missing.add(trackId);
+    return uri;
+}
+
+async function downloadCover(url: string, file: File, headers: Record<string, string>): Promise<string | null> {
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-    const file = coverFile(trackId);
     // Written beside the cover and moved into place when complete, so a cut-off download is never shown.
     const part = new File(dir, `${file.name}.part`);
     if (part.exists) part.delete();
     try {
-        await File.downloadFileAsync(client.artworkUrl(trackId), part, {
-            headers: client.authHeaders(),
-            idempotent: true,
-        });
+        await File.downloadFileAsync(url, part, { headers, idempotent: true });
         if (part.size === 0) {
-            // An empty answer: the song has no cover.
             part.delete();
-            missing.add(trackId);
             return null;
         }
         if (file.exists) file.delete();
@@ -116,7 +117,7 @@ async function download(trackId: string): Promise<string | null> {
 }
 
 /** The cover's file uri, fetching it if needed; null when the song has none (or it can't be fetched now). */
-export function ensureCover(trackId: string): Promise<string | null> {
+function ensureEmbeddedCover(trackId: string): Promise<string | null> {
     const have = cachedCover(trackId);
     if (have) return Promise.resolve(have);
     if (missing.has(trackId)) return Promise.resolve(null);
@@ -156,7 +157,7 @@ export function forgetCover(trackId: string): void {
 }
 
 /** The cover for `trackId`, loading it when shown and updating when it arrives. */
-export function useCover(trackId: string | null | undefined): string | null {
+function useEmbeddedCover(trackId: string | null | undefined): string | null | undefined {
     const [loaded, setLoaded] = useState<{ trackId: string; uri: string | null } | null>(null);
     /** Bumped when this song's cover arrives or changes (whoever fetched it). */
     const [version, setVersion] = useState(0);
@@ -175,7 +176,7 @@ export function useCover(trackId: string | null | undefined): string | null {
     useEffect(() => {
         let alive = true;
         if (trackId) {
-            void ensureCover(trackId).then(uri => {
+            void ensureEmbeddedCover(trackId).then(uri => {
                 if (alive) setLoaded({ trackId, uri });
             });
         }
@@ -184,6 +185,57 @@ export function useCover(trackId: string | null | undefined): string | null {
         };
     }, [trackId, version]);
 
-    if (!trackId) return null;
-    return (loaded?.trackId === trackId ? loaded.uri : null) ?? cachedCover(trackId);
+    if (!trackId) return undefined;
+    return cachedCover(trackId) ?? (loaded?.trackId === trackId ? loaded.uri : undefined);
+}
+
+const albumRequests = new Map<string, Promise<string | null>>();
+
+function ensureAlbumCover(name: string): Promise<string | null> {
+    if (!/^[a-f0-9]{64}\.(jpg|png|webp|gif|bmp|tiff|avif)$/.test(name)) {
+        return Promise.resolve(null);
+    }
+    const pending = albumRequests.get(name);
+    if (pending) return pending;
+
+    const request = queued(async () => {
+        const local = await Core.call<string | null>("albumArtwork", { name }).catch(() => null);
+        if (local) return fileUri(local);
+
+        const file = new File(dir, name);
+        if (file.exists && file.size > 0) return file.uri;
+
+        const client = await serverClient();
+        return downloadCover(client.albumArtworkUrl(name), file, client.authHeaders());
+    }).catch(() => null).finally(() => albumRequests.delete(name));
+
+    albumRequests.set(name, request);
+    return request;
+}
+
+export async function ensureCover(trackId: string): Promise<string | null> {
+    const embedded = await ensureEmbeddedCover(trackId);
+    const name = useLibrary.getState().byId.get(trackId)?.albumArt;
+    return embedded ?? (name ? ensureAlbumCover(name) : null);
+}
+
+function useAlbumCover(name?: string): string | null | undefined {
+    const [loaded, setLoaded] = useState<{ name: string; uri: string | null }>();
+    useEffect(() => {
+        if (!name) return;
+        let current = true;
+        void ensureAlbumCover(name).then(uri => {
+            if (current) setLoaded({ name, uri });
+        });
+        return () => { current = false; };
+    }, [name]);
+    return loaded && loaded.name === name ? loaded.uri : undefined;
+}
+
+export function useCover(trackId: string | null | undefined, albumArt?: string): string | null {
+    const fallback = useLibrary(state => trackId ? state.byId.get(trackId)?.albumArt : undefined);
+    const album = useAlbumCover(albumArt);
+    const embedded = useEmbeddedCover(albumArt && album !== null ? null : trackId);
+    const trackFallback = useAlbumCover(!albumArt && embedded === null ? fallback : undefined);
+    return album ?? embedded ?? trackFallback ?? null;
 }

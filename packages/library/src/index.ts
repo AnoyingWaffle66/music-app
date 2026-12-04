@@ -15,6 +15,7 @@ export interface Album {
     /** The album's artist, "Various artists" when it has several. */
     artist: string;
     year?: number;
+    albumArt?: string;
     /** In album order (disc, then track number). */
     tracks: Track[];
 }
@@ -83,6 +84,7 @@ export function groupAlbums(tracks: Track[]): Album[] {
                 name: songs[0].album!.trim(),
                 artist: artists.size === 1 ? [...artists][0]! : artists.size === 0 ? UNKNOWN_ARTIST : VARIOUS_ARTISTS,
                 year: songs.find(song => song.year)?.year,
+                albumArt: songs.find(song => song.albumArt)?.albumArt,
                 tracks: songs,
             };
         })

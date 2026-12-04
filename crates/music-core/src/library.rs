@@ -1,9 +1,10 @@
 //! The music folder: scanning it into tracks (with an index that skips
-//! unchanged files), track ids, and extracting embedded cover art.
+//! unchanged files), track ids, and finding artwork.
 
 use std::{
     collections::HashMap,
     fs,
+    io::Read,
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -237,6 +238,7 @@ pub fn create_track(path: &Path) -> Option<Track> {
 
         // Artwork is loaded separately when requested.
         cover_art: None,
+        album_art: None,
 
         source_id: "local".to_string(),
         uri,
@@ -247,8 +249,7 @@ pub fn create_track(path: &Path) -> Option<Track> {
 // Library index (skips re-reading tags for unchanged files)
 // ------------------------------------------------------------
 
-/// Bump when `Track` or the extraction logic changes so stale indexes are
-/// discarded instead of serving outdated metadata.
+/// Bump when cached tag data or track ID calculation changes.
 /// Version 3: ids are content ids instead of path hashes.
 const LIBRARY_INDEX_VERSION: u32 = 3;
 
@@ -275,6 +276,20 @@ impl FileFingerprint {
 struct IndexedTrack {
     fingerprint: FileFingerprint,
     track: Track,
+    #[serde(default)]
+    embedded_art: Option<EmbeddedArt>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+enum EmbeddedArt {
+    Missing,
+    Cached(String),
+}
+
+struct ScannedTrack {
+    fingerprint: Option<FileFingerprint>,
+    track: Track,
+    embedded_art: Option<EmbeddedArt>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -309,9 +324,15 @@ fn save_library_index(
 /// Scans `path` for supported audio files and returns their tracks, sorted
 /// by title. `index_path` caches each file's track by mtime and size, so
 /// unchanged files aren't read again. Blocking: reads every new file.
-pub fn scan_music_folder(
+pub fn scan_music_folder(path: String, index_path: PathBuf) -> Result<Vec<Track>, String> {
+    scan_music_folder_with_covers(path, index_path, None)
+}
+
+/// Also accepts sidecars copied from a user-authorized Android directory.
+pub fn scan_music_folder_with_covers(
     path: String,
     index_path: PathBuf,
+    cover_root: Option<&Path>,
 ) -> Result<Vec<Track>, String> {
     let root = PathBuf::from(&path);
 
@@ -328,56 +349,98 @@ pub fn scan_music_folder(
     // Hidden files and folders are skipped: half-written downloads and
     // covers (`.Song.part.m4a`), Android's trash (`.trashed-…`), macOS's
     // `._Song.mp3` shadows.
-    let candidates: Vec<(PathBuf, Option<FileFingerprint>)> = WalkDir::new(&root)
+    let mut covers = FolderCovers::new();
+    let candidates: Vec<_> = WalkDir::new(&root)
         .follow_links(false)
         .into_iter()
-        .filter_entry(|entry| entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+        })
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
-        .filter(|entry| is_supported_audio_file(entry.path()))
-        .map(|entry| {
-            let fingerprint = entry
-                .metadata()
-                .ok()
-                .and_then(|metadata| FileFingerprint::from_metadata(&metadata));
-
-            (entry.into_path(), fingerprint)
+        .filter_map(|entry| {
+            if is_supported_audio_file(entry.path()) {
+                let fingerprint = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|metadata| FileFingerprint::from_metadata(&metadata));
+                Some((entry.into_path(), fingerprint))
+            } else {
+                if let (Some(rank), Some(parent)) =
+                    (cover_file_rank(entry.path()), entry.path().parent())
+                {
+                    covers
+                        .entry(parent.to_owned())
+                        .or_default()
+                        .push((rank, entry.into_path()));
+                }
+                None
+            }
         })
         .collect();
 
+    if let Some(cover_root) = cover_root {
+        for entry in WalkDir::new(cover_root).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let file = entry.into_path();
+            if let Some(rank) = cover_file_rank(&file) {
+                let Some(parent) = file
+                    .parent()
+                    .and_then(|parent| parent.strip_prefix(cover_root).ok())
+                else {
+                    continue;
+                };
+                covers
+                    .entry(root.join(parent))
+                    .or_default()
+                    .push((rank, file));
+            }
+        }
+    }
+
     let previous = load_library_index(&index_path);
 
-    let scanned: Vec<(Option<FileFingerprint>, Track)> = candidates
+    let mut scanned: Vec<_> = candidates
         .into_par_iter()
         .filter_map(|(file_path, fingerprint)| {
             let uri = file_path.to_string_lossy();
 
-            if let (Some(fingerprint), Some(indexed)) =
-                (fingerprint, previous.get(uri.as_ref()))
-            {
+            if let (Some(fingerprint), Some(indexed)) = (fingerprint, previous.get(uri.as_ref())) {
                 if indexed.fingerprint == fingerprint {
-                    return Some((Some(fingerprint), indexed.track.clone()));
+                    return Some(ScannedTrack {
+                        fingerprint: Some(fingerprint),
+                        track: indexed.track.clone(),
+                        embedded_art: indexed.embedded_art.clone(),
+                    });
                 }
             }
 
-            create_track(&file_path).map(|track| (fingerprint, track))
+            Some(ScannedTrack {
+                fingerprint,
+                track: create_track(&file_path)?,
+                embedded_art: None,
+            })
         })
         .collect();
 
+    let artwork_dir = index_path.with_file_name("artwork");
+    assign_album_art(&mut scanned, covers, &root, &artwork_dir);
+
     // Only files from this scan are kept, so removed files drop out of the
     // index. Files without a usable mtime are never indexed.
-    let index: HashMap<String, IndexedTrack> = scanned
+    let index: HashMap<_, _> = scanned
         .iter()
-        .filter_map(|(fingerprint, track)| {
-            fingerprint.map(|fingerprint| {
-                (
-                    track.uri.clone(),
-                    IndexedTrack {
-                        fingerprint,
-                        track: track.clone(),
-                    },
-                )
-            })
+        .filter_map(|entry| {
+            Some((
+                entry.track.uri.clone(),
+                IndexedTrack {
+                    fingerprint: entry.fingerprint?,
+                    track: entry.track.clone(),
+                    embedded_art: entry.embedded_art.clone(),
+                },
+            ))
         })
         .collect();
 
@@ -389,7 +452,7 @@ pub fn scan_music_folder(
 
     // The index keeps each file's own content id; duplicates are resolved
     // per scan, since which copy keeps the id depends on the others.
-    let mut tracks: Vec<Track> = scanned.into_iter().map(|(_, track)| track).collect();
+    let mut tracks: Vec<Track> = scanned.into_iter().map(|entry| entry.track).collect();
 
     disambiguate_duplicate_ids(&mut tracks, &root);
 
@@ -402,6 +465,175 @@ pub fn scan_music_folder(
 // Artwork extraction and caching
 // ------------------------------------------------------------
 
+const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp", "tiff", "avif"];
+
+type FolderCovers = HashMap<PathBuf, Vec<(usize, PathBuf)>>;
+
+fn cover_file_rank(path: &Path) -> Option<usize> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !ARTWORK_EXTENSIONS.contains(&extension.as_str())
+        && !matches!(extension.as_str(), "jpeg" | "tif")
+    {
+        return None;
+    }
+    let name = path.file_stem()?.to_str()?;
+    ["cover", "folder", "album", "front"]
+        .iter()
+        .position(|stem| name.eq_ignore_ascii_case(stem))
+}
+
+/// Whether a file change can affect the album artwork found on the next scan.
+pub fn is_album_cover_file(path: &Path) -> bool {
+    cover_file_rank(path).is_some()
+}
+
+/// Resolves the content-addressed artwork names exposed in library listings.
+pub fn artwork_cache_path(cache_dir: &Path, name: &str) -> Option<PathBuf> {
+    let (hash, extension) = name.split_once('.')?;
+    (hash.len() == 64
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && ARTWORK_EXTENSIONS.contains(&extension))
+    .then(|| cache_dir.join(name))
+}
+
+fn artwork_name(path: &str) -> Option<String> {
+    Path::new(path).file_name()?.to_str().map(str::to_owned)
+}
+
+fn cache_folder_cover(path: &Path, artwork_dir: &Path) -> Option<String> {
+    // Keep the same size bound as a cover imported through the player.
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(crate::cover::MAX_COVER_BYTES as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > crate::cover::MAX_COVER_BYTES {
+        return None;
+    }
+
+    let extension = match data.as_slice() {
+        [0xff, 0xd8, 0xff, ..] => "jpg",
+        b if b.starts_with(b"\x89PNG\r\n\x1a\n") => "png",
+        b if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") => "gif",
+        b if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") => "webp",
+        b if b.starts_with(b"BM") => "bmp",
+        b if b.starts_with(b"II*\0") || b.starts_with(b"MM\0*") => "tiff",
+        b if matches!(b.get(4..12), Some(b"ftypavif" | b"ftypavis")) => "avif",
+        _ => return None,
+    };
+    artwork_name(&cache_artwork(&data, extension, artwork_dir).ok()??)
+}
+
+fn album_parent(folder: &Path, root: &Path) -> Option<PathBuf> {
+    let name = folder.file_name()?.to_str()?.to_ascii_lowercase();
+    let number = ["disc", "disk", "cd"]
+        .iter()
+        .find_map(|prefix| name.strip_prefix(prefix))?;
+    let number = number.trim_start_matches([' ', '-', '_']);
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let parent = folder.parent()?;
+    parent.starts_with(root).then(|| parent.to_owned())
+}
+
+fn embedded_art(entry: &mut ScannedTrack, artwork_dir: &Path) -> Option<String> {
+    match &entry.embedded_art {
+        Some(EmbeddedArt::Missing) => return None,
+        Some(EmbeddedArt::Cached(name))
+            if artwork_cache_path(artwork_dir, name).is_some_and(|path| path.is_file()) =>
+        {
+            return Some(name.clone());
+        }
+        _ => {}
+    }
+
+    let result =
+        extract_and_cache_artwork(PathBuf::from(&entry.track.uri), artwork_dir.to_owned()).ok()?;
+    let name = result.as_deref().and_then(artwork_name);
+    entry.embedded_art = Some(match &name {
+        Some(name) => EmbeddedArt::Cached(name.clone()),
+        None => EmbeddedArt::Missing,
+    });
+    name
+}
+
+fn assign_album_art(
+    tracks: &mut [ScannedTrack],
+    mut covers: FolderCovers,
+    root: &Path,
+    artwork_dir: &Path,
+) {
+    // Read each directory's best usable image once, even when it contains
+    // several albums. Also consider images beside conventional disc folders.
+    let mut folder_art = HashMap::new();
+    let mut groups = HashMap::<String, Vec<&mut ScannedTrack>>::new();
+
+    for entry in tracks {
+        let folder = Path::new(&entry.track.uri)
+            .parent()
+            .unwrap_or(root)
+            .to_owned();
+        for directory in std::iter::once(folder.clone()).chain(album_parent(&folder, root)) {
+            folder_art.entry(directory.clone()).or_insert_with(|| {
+                let mut candidates = covers.remove(&directory)?;
+                candidates.sort_unstable();
+                candidates
+                    .into_iter()
+                    .find_map(|(_, path)| cache_folder_cover(&path, artwork_dir))
+            });
+        }
+
+        if let Some(album) = &entry.track.album {
+            // Match the grouping used by the album views.
+            groups.entry(album.to_lowercase()).or_default().push(entry);
+        } else {
+            entry.track.album_art = folder_cover(&folder_art, &folder, root).cloned();
+        }
+    }
+
+    groups.into_par_iter().for_each(|(_, mut songs)| {
+        songs.sort_unstable_by(|a, b| {
+            let order = |track: &Track| {
+                (
+                    track.disc_number.unwrap_or(1),
+                    track.track_number.unwrap_or(0),
+                )
+            };
+            order(&a.track)
+                .cmp(&order(&b.track))
+                .then_with(|| a.track.uri.cmp(&b.track.uri))
+        });
+        let art = songs
+            .iter()
+            .find_map(|entry| {
+                let folder = Path::new(&entry.track.uri).parent()?;
+                folder_cover(&folder_art, folder, root)
+            })
+            .cloned()
+            .or_else(|| {
+                songs
+                    .iter_mut()
+                    .find_map(|entry| embedded_art(entry, artwork_dir))
+            });
+        for entry in songs {
+            entry.track.album_art = art.clone();
+        }
+    });
+}
+
+fn folder_cover<'a>(
+    covers: &'a HashMap<PathBuf, Option<String>>,
+    folder: &Path,
+    root: &Path,
+) -> Option<&'a String> {
+    album_parent(folder, root)
+        .and_then(|parent| covers.get(&parent))
+        .and_then(Option::as_ref)
+        .or_else(|| covers.get(folder).and_then(Option::as_ref))
+}
+
 fn artwork_extension(mime: &str) -> &'static str {
     match mime.to_ascii_lowercase().as_str() {
         "image/jpeg" | "image/jpg" => "jpg",
@@ -410,6 +642,7 @@ fn artwork_extension(mime: &str) -> &'static str {
         "image/gif" => "gif",
         "image/bmp" => "bmp",
         "image/tiff" => "tiff",
+        "image/avif" => "avif",
         _ => "jpg",
     }
 }
@@ -423,63 +656,57 @@ pub fn extract_and_cache_artwork(
     }
 
     // Only read metadata when artwork is actually requested.
-    let tagged_file = match Probe::open(&path)
-        .and_then(|probe| probe.read())
-    {
+    let tagged_file = match Probe::open(&path).and_then(|probe| {
+        probe
+            .options(ParseOptions::new().read_properties(false))
+            .read()
+    }) {
         Ok(file) => file,
         Err(_) => return Ok(None),
     };
 
-    let tag = tagged_file.primary_tag()
-        .or_else(|| tagged_file.first_tag());
-
-    let picture = match tag.and_then(|tag| tag.pictures().first()) {
-        Some(picture) => picture,
-        None => return Ok(None),
+    let Some(picture) = tagged_file
+        .primary_tag()
+        .into_iter()
+        .chain(tagged_file.tags())
+        .flat_map(|tag| tag.pictures())
+        .find(|picture| !picture.data().is_empty())
+    else {
+        return Ok(None);
     };
 
     let image_data = picture.data();
-
-    if image_data.is_empty() {
-        return Ok(None);
-    }
-
-    let mime = picture.mime_type()
+    let mime = picture
+        .mime_type()
         .map(|mime| mime.as_str())
         .unwrap_or("image/jpeg");
 
+    cache_artwork(image_data, artwork_extension(mime), &cache_dir)
+}
+
+fn cache_artwork(
+    image_data: &[u8],
+    extension: &str,
+    cache_dir: &Path,
+) -> Result<Option<String>, String> {
     // Content-based hashing means identical artwork shares one file,
     // even when it comes from different music files.
     let hash = blake3::hash(image_data);
     let hash_string = hash.to_hex().to_string();
 
-    let extension = artwork_extension(mime);
+    fs::create_dir_all(cache_dir)
+        .map_err(|error| format!("Failed to create artwork cache: {}", error))?;
 
-    fs::create_dir_all(&cache_dir)
-        .map_err(|error| {
-            format!("Failed to create artwork cache: {}", error)
-        })?;
-
-    let cache_path = cache_dir.join(format!(
-        "{}.{}",
-        hash_string,
-        extension
-    ));
+    let cache_path = cache_dir.join(format!("{}.{}", hash_string, extension));
 
     // Reuse existing artwork without writing it again.
     if !cache_path.exists() {
         // Write to a unique temporary file to avoid exposing
         // partially written images to simultaneous requests.
-        let temp_path = cache_dir.join(format!(
-            ".{}.{}.tmp",
-            hash_string,
-            Uuid::new_v4()
-        ));
+        let temp_path = cache_dir.join(format!(".{}.{}.tmp", hash_string, Uuid::new_v4()));
 
         fs::write(&temp_path, image_data)
-            .map_err(|error| {
-                format!("Failed to write artwork cache: {}", error)
-            })?;
+            .map_err(|error| format!("Failed to write artwork cache: {}", error))?;
 
         if let Err(error) = fs::rename(&temp_path, &cache_path) {
             if cache_path.exists() {
@@ -488,10 +715,7 @@ pub fn extract_and_cache_artwork(
             } else {
                 let _ = fs::remove_file(&temp_path);
 
-                return Err(format!(
-                    "Failed to cache artwork: {}",
-                    error
-                ));
+                return Err(format!("Failed to cache artwork: {}", error));
             }
         }
     }
@@ -567,6 +791,77 @@ mod tests {
     }
 
     #[test]
+    fn prefers_folder_art_and_falls_back_to_another_tracks_embedded_cover() {
+        use lofty::picture::{MimeType, Picture, PictureType};
+
+        let dir = temp_dir();
+        let root = dir.join("Music");
+        let disc = root.join("Album").join("Disc 1");
+        let cache = dir.join("artwork");
+        fs::create_dir_all(&disc).unwrap();
+        let first = disc.join("First.wav");
+        let second = disc.join("Second.wav");
+        let embedded = b"\x89PNG\r\n\x1a\nembedded";
+        for (number, path) in [(1, &first), (2, &second)] {
+            write_wav(path, number as u16);
+            let mut file = lofty::read_from_path(path).unwrap();
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.set_album("Album".into());
+            tag.set_track(number);
+            if number == 2 {
+                tag.push_picture(Picture::new_unchecked(
+                    PictureType::CoverFront,
+                    Some(MimeType::Png),
+                    None,
+                    embedded.to_vec(),
+                ));
+            }
+            file.insert_tag(tag);
+            file.save_to_path(path, WriteOptions::default()).unwrap();
+        }
+
+        // The folder above a disc also works and names match case-insensitively.
+        let sidecar = root.join("Album").join("FRONT.PNG");
+        let external = b"\x89PNG\r\n\x1a\nexternal";
+        fs::write(&sidecar, external).unwrap();
+        fs::write(root.join("Album").join("cover.jpg"), b"not an image").unwrap();
+
+        let check_album = |expected: &[u8], cover_root: Option<&Path>| {
+            let tracks = scan_music_folder_with_covers(
+                root.to_string_lossy().into_owned(),
+                dir.join("library-index.json"),
+                cover_root,
+            ).unwrap();
+            assert_eq!(tracks.len(), 2);
+            for track in tracks {
+                let path = artwork_cache_path(&cache, track.album_art.as_deref().unwrap()).unwrap();
+                assert_eq!(fs::read(path).unwrap(), expected);
+            }
+        };
+        check_album(external, None);
+
+        // A song with embedded art still exposes that art to the track view.
+        let own = extract_and_cache_artwork(second, cache.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(own).unwrap(), embedded);
+        assert_eq!(
+            extract_and_cache_artwork(first, cache.clone()).unwrap(),
+            None
+        );
+
+        fs::remove_file(sidecar).unwrap();
+        check_album(embedded, None);
+        check_album(embedded, None); // The same result comes back from the index.
+
+        let staged = dir.join("staged");
+        fs::create_dir_all(staged.join("Album")).unwrap();
+        fs::write(staged.join("Album").join("folder.png"), external).unwrap();
+        check_album(external, Some(&staged));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn different_audio_gets_a_different_id() {
         let dir = temp_dir();
         write_wav(&dir.join("a.wav"), 7);
@@ -629,6 +924,7 @@ mod tests {
             isrc: None,
             musicbrainz_recording_id: None,
             cover_art: None,
+            album_art: None,
             source_id: "local".into(),
             uri: uri.into(),
         }

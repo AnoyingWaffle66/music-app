@@ -42,7 +42,7 @@ export default function ArtistScreen() {
                                         onPress={() => router.push({ pathname: "/album/[key]", params: { key: item.key } })}
                                         style={({ pressed }) => [{ width: TILE }, pressed && { opacity: 0.6 }]}
                                     >
-                                        <Cover trackId={item.tracks[0]?.id} size={TILE} />
+                                        <Cover albumArt={item.albumArt} trackId={item.tracks[0]?.id} size={TILE} />
                                         <Text style={styles.album} numberOfLines={1}>
                                             {item.name}
                                         </Text>

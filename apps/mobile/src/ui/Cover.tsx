@@ -4,8 +4,13 @@ import { View, type StyleProp, type ViewStyle } from "react-native";
 import { useCover } from "../playback/covers";
 import { colors } from "./theme";
 
-export function Cover({ trackId, size, style }: { trackId: string | null | undefined; size: number; style?: StyleProp<ViewStyle> }) {
-    const uri = useCover(trackId);
+export function Cover({ trackId, albumArt, size, style }: {
+    trackId: string | null | undefined;
+    albumArt?: string;
+    size: number;
+    style?: StyleProp<ViewStyle>;
+}) {
+    const uri = useCover(trackId, albumArt);
     const radius = Math.max(4, size / 16);
 
     return (

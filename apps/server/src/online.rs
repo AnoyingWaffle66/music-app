@@ -212,5 +212,6 @@ pub async fn set_cover(state: &Arc<AppState>, id: &str, source: CoverSource) -> 
     });
 
     state.events.publish("cover", json!({ "trackId": id }));
+    state.library.scan();
     Ok(track)
 }

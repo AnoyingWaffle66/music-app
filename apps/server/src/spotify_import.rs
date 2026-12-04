@@ -724,7 +724,7 @@ mod tests {
         music_core::track::Track {
             id: String::new(), title: "t".into(), artist: None, album: None, genre: None, year: None,
             track_number: None, disc_number: None, duration: None, isrc: None,
-            musicbrainz_recording_id: None, cover_art: None, source_id: "server".into(), uri: "t.m4a".into(),
+            musicbrainz_recording_id: None, cover_art: None, album_art: None, source_id: "server".into(), uri: "t.m4a".into(),
         }
     }
 

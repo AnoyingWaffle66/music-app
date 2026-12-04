@@ -18,6 +18,9 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub musicbrainz_recording_id: Option<String>,
     pub cover_art: Option<String>,
+    /// Content-addressed image shared by the album's tracks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album_art: Option<String>,
 
     pub source_id: String,
     pub uri: String,

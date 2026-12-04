@@ -265,6 +265,14 @@ impl Library {
         track.uri = relative_uri(&root, path);
         track.source_id = "server".into();
 
+        let album = track.album.as_ref().map(|name| name.to_lowercase());
+        track.album_art = snapshot.tracks.iter().find_map(|existing| {
+            let same_album = album.as_ref().is_some_and(|album| {
+                existing.album.as_ref().is_some_and(|name| name.to_lowercase() == *album)
+            });
+            if existing.id == track.id || same_album { existing.album_art.clone() } else { None }
+        });
+
         snapshot.tracks.retain(|existing| existing.id != track.id);
         snapshot.tracks.push(track.clone());
         by_title(&mut snapshot.tracks);
@@ -310,7 +318,7 @@ impl Library {
 
                 if name.starts_with(UPLOAD_TEMP_PREFIX) {
                     false
-                } else if core_library::is_supported_audio_file(path) {
+                } else if core_library::is_supported_audio_file(path) || core_library::is_album_cover_file(path) {
                     content
                 } else {
                     path.extension().is_none() && structural

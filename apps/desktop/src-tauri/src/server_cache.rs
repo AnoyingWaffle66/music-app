@@ -36,7 +36,7 @@ fn automatic_max_bytes(dir: &Path) -> u64 {
     (free / 5).clamp(GB, 10 * GB)
 }
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp"];
+const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp", "tiff", "avif"];
 
 fn safe_part(part: &str, max: usize) -> bool {
     !part.is_empty() && part.len() <= max && part.chars().all(|c| c.is_ascii_alphanumeric())
@@ -294,7 +294,7 @@ impl ServerCache {
 
         let response = match self
             .http
-            .get(format!("{}/api/tracks/{}/artwork", active.url, id))
+            .get(format!("{}/api/tracks/{}/artwork?embedded=true", active.url, id))
             .bearer_auth(&active.token)
             .send()
             .await
@@ -323,6 +323,8 @@ impl ServerCache {
             "image/webp" => "webp",
             "image/gif" => "gif",
             "image/bmp" => "bmp",
+            "image/tiff" => "tiff",
+            "image/avif" => "avif",
             _ => "jpg",
         };
 
@@ -331,6 +333,27 @@ impl ServerCache {
 
         music_core::storage::atomic_write(&path, &bytes)?;
 
+        Ok(Some(path.to_string_lossy().into_owned()))
+    }
+
+    pub async fn album_artwork(&self, name: &str) -> Result<Option<String>, String> {
+        let Some(path) = music_core::library::artwork_cache_path(&self.artwork_dir, name) else {
+            return Ok(None);
+        };
+        if !path.is_file() {
+            let Ok(active) = self.active() else { return Ok(None) };
+            let response = self.http.get(format!("{}/api/library/artwork/{}", active.url, name))
+                .bearer_auth(&active.token)
+                .send().await.map_err(|error| error.to_string())?;
+            if !response.status().is_success() {
+                return Ok(None);
+            }
+            let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+            if !name.starts_with(blake3::hash(&bytes).to_hex().as_str()) {
+                return Err("The server returned a different album cover than requested.".into());
+            }
+            music_core::storage::atomic_write(&path, &bytes)?;
+        }
         Ok(Some(path.to_string_lossy().into_owned()))
     }
 

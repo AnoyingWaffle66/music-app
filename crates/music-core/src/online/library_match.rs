@@ -143,6 +143,7 @@ mod tests {
             isrc: None,
             musicbrainz_recording_id: None,
             cover_art: None,
+            album_art: None,
             source_id: "server".into(),
             uri: format!("{}.m4a", id),
         }

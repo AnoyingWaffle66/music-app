@@ -68,7 +68,7 @@ function AlbumCard({ album }: { album: Album }) {
         <PlaylistCard
             title={album.name}
             subtitle={[album.year, album.artist].filter(Boolean).join(" · ")}
-            cover={<CoverArt trackUri={album.tracks[0]?.uri} width={160} height={160} alt={`${album.name} cover`} />}
+            cover={<CoverArt albumArt={album.albumArt} trackUri={album.tracks[0]?.uri} width={160} height={160} alt={`${album.name} cover`} />}
             page={{ name: "album", albumKey: album.key }}
             showMore
             onPlay={() => actions.library.playTracks(source, album.tracks, 0)}
@@ -201,6 +201,7 @@ export function AlbumPage({ albumKey }: { albumKey: string }) {
             }
             cover={
                 <CoverArt
+                    albumArt={album.albumArt}
                     trackUri={album.tracks[0]?.uri}
                     width={168}
                     height={168}

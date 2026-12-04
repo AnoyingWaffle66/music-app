@@ -34,7 +34,7 @@ export default function AlbumScreen() {
                 source={{ kind: "search", name: `“${album.name}”` }}
                 header={
                     <View style={styles.top}>
-                        <Cover trackId={album.tracks[0]?.id} size={Math.min(width * 0.6, 280)} />
+                        <Cover albumArt={album.albumArt} trackId={album.tracks[0]?.id} size={Math.min(width * 0.6, 280)} />
                         <Text style={styles.name}>{album.name}</Text>
                         <Pressable
                             disabled={!canOpenArtist}

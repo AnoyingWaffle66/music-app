@@ -52,6 +52,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         )
         .route("/api/tracks/{id}/file", get(library::file))
         .route("/api/tracks/{id}/artwork", get(library::artwork))
+        .route("/api/library/artwork/{name}", get(library::album_artwork))
         .route("/api/tracks/{id}", delete(collections::delete_track))
         .route("/api/collections", get(collections::all))
         .route("/api/playlists", get(collections::playlists).post(collections::create))
@@ -362,6 +363,45 @@ mod tests {
         let response = app.clone().oneshot(request).await.unwrap();
         let (status, headers) = (response.status(), response.headers().clone());
         (status, headers, response.into_body().collect().await.unwrap().to_bytes().to_vec())
+    }
+
+    #[tokio::test]
+    async fn serves_album_art_and_uses_it_as_a_track_fallback() {
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Desktop").await;
+        let root = &state.config.library_dir;
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::write(root.join("Folder.PNG"), PNG).unwrap();
+        std::fs::write(root.join("Song.wav"), wav(7)).unwrap();
+        state.start_library();
+
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while state.library.status().scanned_at.is_none() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }).await.unwrap();
+
+        let (_, listing) = call(&app, Method::GET, "/api/library", Some(&token), None).await;
+        let track = &listing["tracks"][0];
+        let id = track["id"].as_str().unwrap();
+        let name = track["albumArt"].as_str().unwrap();
+        let cover_uri = format!("/api/library/artwork/{name}");
+        let auth_request = |uri: String| Request::get(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty()).unwrap();
+
+        let (status, _) = call(&app, Method::GET, &cover_uri, None, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        for uri in [cover_uri, format!("/api/tracks/{id}/artwork")] {
+            let (status, headers, bytes) = raw(&app, auth_request(uri)).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(headers[header::CONTENT_TYPE], "image/png");
+            assert_eq!(bytes, PNG);
+        }
+
+        let (status, _, _) = raw(&app, auth_request(format!("/api/tracks/{id}/artwork?embedded=true"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

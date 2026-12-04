@@ -808,8 +808,13 @@ export class ApiClient {
     }
 
     /** The song's cover image (send {@link authHeaders} with it). */
-    artworkUrl(trackId: string): string {
-        return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/artwork`;
+    artworkUrl(trackId: string, embeddedOnly = false): string {
+        return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/artwork${embeddedOnly ? "?embedded=true" : ""}`;
+    }
+
+    /** The album image referenced by the library listing. */
+    albumArtworkUrl(name: string): string {
+        return `${this.baseUrl}/api/library/artwork/${encodeURIComponent(name)}`;
     }
 
     /**

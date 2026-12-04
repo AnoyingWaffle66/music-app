@@ -2,5 +2,5 @@
 # server.toml instead.
 listen = "127.0.0.1:4600"
 data_dir = "dev-data"
-library_dir = "dev-library"
+library_dir = "/mnt/Music"
 name = "Dev server"

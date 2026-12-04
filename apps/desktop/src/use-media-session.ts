@@ -5,7 +5,8 @@ import type { Track } from "@music/shared-types";
 import { PlaybackState } from "./enums/PlaybackState";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import type { AllPlayerActions } from "./use-player-actions";
-import { artworkVersion, subscribeToArtworkVersions } from "./components/cover-art/CoverArt";
+import { artworkVersion, loadAlbumArtworkPath, subscribeToArtworkVersions } from "./components/cover-art/CoverArt";
+import { useLibraryStore } from "./stores/library-store";
 
 /** Sent by the backend when an OS media key or overlay button is pressed. */
 type MediaControlEvent =
@@ -26,11 +27,10 @@ function playbackStateName(state: PlaybackState): "playing" | "paused" | "stoppe
     }
 }
 
-async function pushMetadata(track: Track, duration: number, isCurrent: () => boolean) {
+async function pushMetadata(track: Track, albumArt: string | undefined, duration: number, isCurrent: () => boolean) {
     // Artwork comes from the same on-disk cache the cover art components use.
-    const coverPath = await invoke<string | null>("get_track_artwork", { path: track.uri }).catch(
-        () => null
-    );
+    const embedded = await invoke<string | null>("get_track_artwork", { path: track.uri }).catch(() => null);
+    const coverPath = embedded ?? (albumArt ? await loadAlbumArtworkPath(albumArt) : null);
 
     if (!isCurrent()) return;
 
@@ -96,15 +96,16 @@ export function useMediaSession(
 
             // Duration can arrive after the track loads, and the cover can be
             // changed while it plays, so both are part of the key.
+            const albumArt = track ? useLibraryStore.getState().byId.get(track.id)?.albumArt : undefined;
             const key = track
-                ? `${track.uri}\n${Math.round(duration)}\n${artworkVersion(track.uri)}`
+                ? `${track.uri}\n${Math.round(duration)}\n${artworkVersion(track.uri)}\n${albumArt ?? ""}`
                 : null;
 
             if (key !== metadataKey) {
                 metadataKey = key;
 
                 if (track) {
-                    void pushMetadata(track, duration, () => metadataKey === key).catch(error =>
+                    void pushMetadata(track, albumArt, duration, () => metadataKey === key).catch(error =>
                         console.error(`Failed to update media metadata: ${error}`)
                     );
                 }
@@ -129,10 +130,12 @@ export function useMediaSession(
         sync();
         const unsubscribeController = controller.subscribe(sync);
         const unsubscribeArtwork = subscribeToArtworkVersions(sync);
+        const unsubscribeLibrary = useLibraryStore.subscribe(sync);
 
         return () => {
             unsubscribeController();
             unsubscribeArtwork();
+            unsubscribeLibrary();
         };
     }, [controller]);
 }
