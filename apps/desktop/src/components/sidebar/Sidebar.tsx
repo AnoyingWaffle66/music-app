@@ -28,6 +28,7 @@ import {
     HeartFilledIcon,
     HistoryIcon,
     LibraryIcon,
+    MicrophoneIcon,
     MusicNoteIcon,
     PlusIcon,
     SettingsIcon,
@@ -203,6 +204,7 @@ export function Sidebar() {
                     <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
                     <NavItem page={{ name: "albums" }} icon={<AlbumIcon />} label="Albums" />
                     <NavItem page={{ name: "artists" }} icon={<ArtistIcon />} label="Artists" />
+                    <NavItem page={{ name: "album-artists" }} icon={<MicrophoneIcon />} label="Album Artists" />
                     <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
                     {fromServer && (
                         <NavItem page={{ name: "history" }} icon={<HistoryIcon />} label="Recently played" />

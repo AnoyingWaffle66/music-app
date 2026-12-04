@@ -21,7 +21,7 @@ export async function recoverServerScanProgress(read: () => Promise<{ progress?:
     if (version === serverProgressVersion) setServerScanProgress(progress ?? null);
 }
 
-export async function scanMusicFolder(path: string): Promise<LibraryData> {
+export async function scanMusicFolder(path: string, rebuildCache = false): Promise<LibraryData> {
     const scan = ++activeScan;
     useLibraryScanProgress.setState({ local: initialScanProgress });
     const progress = new Channel<ScanProgress>();
@@ -29,7 +29,7 @@ export async function scanMusicFolder(path: string): Promise<LibraryData> {
         if (scan === activeScan) useLibraryScanProgress.setState({ local: update });
     };
     try {
-        return await invoke<LibraryData>("scan_music_folder", { path, progress });
+        return await invoke<LibraryData>("scan_music_folder", { path, progress, rebuildCache });
     } finally {
         if (scan === activeScan) {
             activeScan++;

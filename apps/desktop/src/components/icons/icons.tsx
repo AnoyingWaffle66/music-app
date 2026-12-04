@@ -216,6 +216,13 @@ export const ArtistIcon = ({ className }: IconProps) => (
     </svg>
 );
 
+export const MicrophoneIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <rect x="9" y="2" width="6" height="13" rx="3" />
+        <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6" />
+    </svg>
+);
+
 export const SettingsIcon = ({ className }: IconProps) => (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
         <circle cx="12" cy="12" r="3" />

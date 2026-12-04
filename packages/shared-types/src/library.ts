@@ -56,5 +56,7 @@ export interface LibraryData {
     tracks: Track[];
     albums: AlbumEntry[];
     artists: ArtistEntry[];
+    /** Absent in older server responses and saved catalogs. */
+    albumArtists?: ArtistEntry[];
     years: YearEntry[];
 }

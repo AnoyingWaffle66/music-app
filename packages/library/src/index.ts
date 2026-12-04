@@ -11,7 +11,7 @@ export interface Artist extends Omit<ArtistEntry, "artwork"> {
     albums: number;
 }
 
-export const emptyLibrary: LibraryData = { tracks: [], albums: [], artists: [], years: [] };
+export const emptyLibrary: LibraryData = { tracks: [], albums: [], artists: [], albumArtists: [], years: [] };
 
 function union<T>(first: T[], second: T[]): T[] {
     return [...new Set([...first, ...second])];
@@ -28,15 +28,52 @@ function mergeOrdered<T>(first: T[], second: T[], key: (item: T) => string | num
     return merged.concat(first.slice(index));
 }
 
+function mergeArtists(server: ArtistEntry[], local: ArtistEntry[], serverIds: Set<string>, albums: Map<string, AlbumEntry>) {
+    const artists = new Map(server.map(artist => [artist.key, artist]));
+    const addedArtists: ArtistEntry[] = [];
+    for (const artist of local) {
+        const added = artist.trackIds.filter(id => !serverIds.has(id));
+        if (!added.length) continue;
+        const current = artists.get(artist.key);
+        const merged = {
+            ...(current ?? artist),
+            trackIds: union(current?.trackIds ?? [], added),
+            albumKeys: union(current?.albumKeys ?? [], artist.albumKeys.filter(key => albums.has(key))),
+        };
+        artists.set(artist.key, merged);
+        if (!current) addedArtists.push(merged);
+    }
+    return mergeOrdered(server.map(artist => artists.get(artist.key) ?? artist), addedArtists, artist => artist.name);
+}
+
+function albumArtistEntries(catalog: LibraryData): ArtistEntry[] {
+    if (catalog.albumArtists) return catalog.albumArtists;
+
+    // Older catalogs identify the album artist only on single-credit albums.
+    const artists = new Map(catalog.artists.map(artist => [artist.key, artist]));
+    const entries = new Map<string, ArtistEntry>();
+    for (const album of catalog.albums) {
+        const key = album.artistKey;
+        if (!key) continue;
+        let entry = entries.get(key);
+        if (!entry) {
+            const artist = artists.get(key);
+            entry = { key, name: artist?.name ?? album.artist, artwork: artist?.artwork, trackIds: [], albumKeys: [] };
+            entries.set(key, entry);
+        }
+        entry.albumKeys.push(album.key);
+        for (const id of album.trackIds) entry.trackIds.push(id);
+    }
+    return [...entries.values()].sort((a, b) => a.name === b.name ? 0 : a.name < b.name ? -1 : 1);
+}
+
 /** Combines query results from a paired server and the device's local database. */
 export function mergeLibraries(server: LibraryData, local: LibraryData): LibraryData {
     const serverIds = new Set(server.tracks.map(track => track.id));
     const albums = new Map(server.albums.map(album => [album.key, album]));
-    const artists = new Map(server.artists.map(artist => [artist.key, artist]));
     const years = new Map(server.years.map(year => [year.year, year]));
     const localTracks = new Map(local.tracks.map(track => [track.id, track]));
     const addedAlbums: AlbumEntry[] = [];
-    const addedArtists: ArtistEntry[] = [];
     const addedYears: LibraryData["years"] = [];
 
     for (const album of local.albums) {
@@ -54,18 +91,6 @@ export function mergeLibraries(server: LibraryData, local: LibraryData): Library
         albums.set(album.key, merged);
         if (!current) addedAlbums.push(merged);
     }
-    for (const artist of local.artists) {
-        const added = artist.trackIds.filter(id => !serverIds.has(id));
-        if (!added.length) continue;
-        const current = artists.get(artist.key);
-        const merged = {
-            ...(current ?? artist),
-            trackIds: union(current?.trackIds ?? [], added),
-            albumKeys: union(current?.albumKeys ?? [], artist.albumKeys.filter(key => albums.has(key))),
-        };
-        artists.set(artist.key, merged);
-        if (!current) addedArtists.push(merged);
-    }
     for (const year of local.years) {
         const added = year.trackIds.filter(id => !serverIds.has(id));
         if (!added.length) continue;
@@ -77,7 +102,8 @@ export function mergeLibraries(server: LibraryData, local: LibraryData): Library
     return {
         tracks: mergeOrdered(server.tracks, local.tracks.filter(track => !serverIds.has(track.id)), track => track.title.toLowerCase()),
         albums: mergeOrdered(server.albums.map(album => albums.get(album.key) ?? album), addedAlbums, album => album.name),
-        artists: mergeOrdered(server.artists.map(artist => artists.get(artist.key) ?? artist), addedArtists, artist => artist.name),
+        artists: mergeArtists(server.artists, local.artists, serverIds, albums),
+        albumArtists: mergeArtists(albumArtistEntries(server), albumArtistEntries(local), serverIds, albums),
         years: mergeOrdered(server.years.map(year => years.get(year.year) ?? year), addedYears, year => year.year),
     };
 }

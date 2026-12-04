@@ -62,9 +62,11 @@ function PageView() {
         case "album":
             return <AlbumPage key={page.albumKey} albumKey={page.albumKey} />;
         case "artists":
-            return <ArtistsPage />;
+        case "album-artists":
+            return <ArtistsPage key={page.name} kind={page.name === "artists" ? "artist" : "album-artist"} />;
         case "artist":
-            return <ArtistPage key={page.artistKey} artistKey={page.artistKey} />;
+        case "album-artist":
+            return <ArtistPage key={`${page.name}:${page.artistKey}`} artistKey={page.artistKey} kind={page.name} />;
         case "liked":
             return <LikedSongsPage />;
         case "history":
@@ -97,7 +99,7 @@ function PlaybackPersistence({
 
 function App() {
     const [controller] = useState(() => new PlaybackControllerDesktop());
-    const initialized = useRestorePlayback(controller);
+    const playbackRestored = useRestorePlayback(controller);
     const actions = usePlayerActions(controller);
     const playback = useMemo(() => ({ controller, actions }), [controller, actions]);
 
@@ -117,10 +119,10 @@ function App() {
     useEffect(() => handleRemoteCommands(controller, actions.player.togglePlayback), [controller, actions]);
     // Live updates from the server, once the library is loaded.
     useEffect(() => {
-        if (!initialized) return;
+        if (!playbackRestored) return;
         startServerEvents();
         return stopServerEvents;
-    }, [initialized]);
+    }, [playbackRestored]);
     // Other devices change the server's playlists; catch up on return.
     useEffect(() => {
         const onFocus = () => {
@@ -136,29 +138,27 @@ function App() {
 
     return (
         <>
-            <PlaybackPersistence controller={controller} enabled={initialized} />
+            <PlaybackPersistence controller={controller} enabled={playbackRestored} />
 
-            {initialized && (
-                <PlaybackProvider value={playback}>
-                    <div className={idle ? "app-shell app-shell--idle" : "app-shell"}>
-                        {/* Wrappers are display: contents; inert keeps the
-                            off-screen bars out of the tab order. */}
-                        <div className="app-shell__bar" inert={idle}>
-                            <Sidebar />
-                        </div>
-
-                        <main className="app-main">
-                            <MainView />
-                        </main>
-
-                        <div className="app-shell__bar" inert={idle}>
-                            <BottomBar />
-                        </div>
+            <PlaybackProvider value={playback}>
+                <div className={idle ? "app-shell app-shell--idle" : "app-shell"}>
+                    {/* Wrappers are display: contents; inert keeps the
+                        off-screen bars out of the tab order. */}
+                    <div className="app-shell__bar" inert={idle}>
+                        <Sidebar />
                     </div>
 
-                    <DialogHost />
-                </PlaybackProvider>
-            )}
+                    <main className="app-main">
+                        <MainView />
+                    </main>
+
+                    <div className="app-shell__bar" inert={idle}>
+                        <BottomBar />
+                    </div>
+                </div>
+
+                <DialogHost />
+            </PlaybackProvider>
         </>
     );
 }

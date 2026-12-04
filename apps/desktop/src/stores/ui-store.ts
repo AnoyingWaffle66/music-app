@@ -19,6 +19,8 @@ export type Page =
     | { name: "album"; albumKey: string }
     | { name: "artists" }
     | { name: "artist"; artistKey: string }
+    | { name: "album-artists" }
+    | { name: "album-artist"; artistKey: string }
     | { name: "liked" }
     | { name: "history" }
     | { name: "player" }
@@ -32,7 +34,7 @@ export function samePage(a: Page, b: Page): boolean {
     }
 
     if (a.name === "album" && b.name === "album") return a.albumKey === b.albumKey;
-    if (a.name === "artist" && b.name === "artist") return a.artistKey === b.artistKey;
+    if ("artistKey" in a && "artistKey" in b) return a.name === b.name && a.artistKey === b.artistKey;
 
     return a.name === b.name;
 }

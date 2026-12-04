@@ -14,6 +14,7 @@ pub async fn scan_music_folder(
     app: AppHandle,
     path: String,
     progress: Channel<ScanProgress>,
+    rebuild_cache: Option<bool>,
 ) -> Result<LibraryData, String> {
     let cache_dir = app
         .path()
@@ -24,7 +25,11 @@ pub async fn scan_music_folder(
         let reporter = CallbackProgress(|update| {
             let _ = progress.send(update);
         });
-        library::scan_music_folder_with_progress(path, &cache_dir, None, &reporter)
+        if rebuild_cache.unwrap_or(false) {
+            library::rebuild_music_folder(path, &cache_dir, &reporter)
+        } else {
+            library::scan_music_folder_with_progress(path, &cache_dir, None, &reporter)
+        }
     })
     .await
     .map_err(|error| format!("Music scanning task failed: {}", error))?

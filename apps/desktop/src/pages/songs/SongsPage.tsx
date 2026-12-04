@@ -38,6 +38,8 @@ export function SongsPage() {
     const offline = useLibraryStore(state => state.offline);
     const loadError = useLibraryStore(state => state.error);
     const fromServer = source === "server";
+    const scanning = status === "scanning";
+    const loadingSongs = scanning && tracks.length === 0;
     const selectMusicFolder = useLibraryStore(state => state.selectMusicFolder);
     const query = useSearchStore(state => state.query);
     const setQuery = useSearchStore(state => state.setQuery);
@@ -72,8 +74,11 @@ export function SongsPage() {
     );
 
     const filteredDeleted = useMemo(
-        () => (terms.length > 0 ? deletedSongs.filter(song => matches(song, terms)) : deletedSongs),
-        [deletedSongs, terms]
+        () => {
+            if (loadingSongs) return [];
+            return terms.length > 0 ? deletedSongs.filter(song => matches(song, terms)) : deletedSongs;
+        },
+        [deletedSongs, loadingSongs, terms]
     );
 
     // Deleted songs (newest first) follow the library, under their own heading.
@@ -133,11 +138,11 @@ export function SongsPage() {
     let emptyMessage = "No songs match your search.";
 
     if (fromServer) {
-        if (status === "scanning") emptyMessage = "Loading the server's library…";
+        if (scanning) emptyMessage = "Loading the server's library…";
         else if (status === "error") emptyMessage = `Couldn't load the server's library: ${loadError}`;
         else if (tracks.length === 0) emptyMessage = "The server's library is empty. Songs you download, or put in the music folder, appear here.";
     } else if (!musicFolder) emptyMessage = "Choose a music folder to see your songs.";
-    else if (status === "scanning") emptyMessage = "Scanning your music folder…";
+    else if (scanning) emptyMessage = "Scanning your music folder…";
     else if (status === "error") emptyMessage = "Couldn't read your music folder.";
     else if (tracks.length === 0) emptyMessage = "No songs found in your music folder.";
 
@@ -179,6 +184,7 @@ export function SongsPage() {
                     {!fromServer && (
                         <button
                             className="button button--secondary page__icon-button"
+                            disabled={scanning}
                             onClick={() => void selectMusicFolder()}
                             title={musicFolder ?? "Select music folder"}
                         >

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef } from "react";
 import { FolderIcon } from "../../components/icons/icons";
 import { LibraryScanBars } from "../../components/library-scan/LibraryScanBars";
+import { useLibraryScanProgress } from "../../music-library";
 import { useLibraryStore } from "../../stores/library-store";
-import { setActiveSettingsSection, useSettingsNavStore } from "../../stores/ui-store";
+import { notify, setActiveSettingsSection, useSettingsNavStore } from "../../stores/ui-store";
 import { IdleModeSection } from "./IdleModeSection";
 import { SETTINGS_SECTIONS, settingsSectionDomId, type SettingsSectionId } from "./settings-sections";
 import { ServerSection } from "./ServerSection";
@@ -95,7 +96,19 @@ export function SettingsPage() {
     const musicFolder = useLibraryStore(state => state.musicFolder);
     const selectMusicFolder = useLibraryStore(state => state.selectMusicFolder);
     const fromServer = useLibraryStore(state => state.source === "server");
+    const loadingLibrary = useLibraryStore(state => state.status === "scanning");
+    const scanningFolder = useLibraryScanProgress(state => state.local !== null);
+    const scanning = loadingLibrary || scanningFolder;
     const { containerRef, onScroll } = useSectionScrollSpy();
+
+    const rescanMusicFolder = async () => {
+        try {
+            await useLibraryStore.getState().refresh(true);
+            notify("Music folder rescanned");
+        } catch (error) {
+            notify(`Couldn't rescan the music folder: ${error}`);
+        }
+    };
 
     return (
         <div className="page page--scroll" ref={containerRef} onScroll={onScroll}>
@@ -110,7 +123,7 @@ export function SettingsPage() {
                 </p>
                 {fromServer && (
                     <p className="settings-card__text settings-card__text--muted">
-                        Not in use right now: music plays from the server (see Server below).
+                        Your library also includes songs from your server.
                     </p>
                 )}
                 <div className="settings-row">
@@ -119,10 +132,18 @@ export function SettingsPage() {
                     </code>
                     <button
                         className="button button--secondary page__icon-button"
+                        disabled={scanning}
                         onClick={() => void selectMusicFolder()}
                     >
                         <FolderIcon />
                         {musicFolder ? "Change folder" : "Select folder"}
+                    </button>
+                    <button
+                        className="button button--secondary"
+                        disabled={!musicFolder || scanning}
+                        onClick={() => void rescanMusicFolder()}
+                    >
+                        Re-scan
                     </button>
                 </div>
                 <LibraryScanBars />

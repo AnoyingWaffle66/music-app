@@ -20,18 +20,20 @@ interface LibraryState {
     status: ScanStatus;
     error: string | null;
     source: LibrarySource;
+    /** Changes when the artwork files are rebuilt, even if their paths stay the same. */
+    artworkRevision: number;
     /** Server mode, but the server couldn't be reached: the list is the
      *  copy saved last time, and only cached songs play. */
     offline: boolean;
 
     /** Scans `folder` and replaces the library. Does not touch the queue. */
-    scan: (folder: string) => Promise<Track[]>;
+    scan: (folder: string, rebuildCache?: boolean) => Promise<Track[]>;
     /**
      * Reloads the library from where the settings say it comes from: the
      * server in server mode, else the music folder. Resolves with the tracks
      * (empty when there's no library yet).
      */
-    refresh: () => Promise<Track[]>;
+    refresh: (rebuildCache?: boolean) => Promise<Track[]>;
     /** Server mode: reloads the server's songs without a loading state
      *  (another device changed them). Does nothing in local mode. */
     refreshQuietly: () => Promise<void>;
@@ -132,11 +134,11 @@ async function fetchServerTracks(): Promise<{ catalog: LibraryData; offline: boo
  * music-folder songs the server doesn't have yet (sync uploads them).
  * Songs on both play from the local file (the native side is told which).
  */
-async function loadServerTracks(): Promise<{ catalog: LibraryData; offline: boolean }> {
-    const folder = loadSettings().musicFolder;
+async function loadServerTracks(folder: string | null, rebuildCache = false) {
+    const localScan = folder ? scanMusicFolder(folder, rebuildCache) : Promise.resolve(emptyLibrary);
     const [server, local] = await Promise.all([
         fetchServerTracks(),
-        folder ? scanMusicFolder(folder).catch(() => emptyLibrary) : Promise.resolve(emptyLibrary),
+        rebuildCache ? localScan : localScan.catch(() => emptyLibrary),
     ]);
 
     const onServer = new Set(server.catalog.tracks.map(track => track.id));
@@ -146,28 +148,29 @@ async function loadServerTracks(): Promise<{ catalog: LibraryData; offline: bool
         if (onServer.has(track.id)) localFiles[track.id] = track.uri;
     }
 
-    void invoke("server_set_local_files", { files: localFiles }).catch(() => {});
-
-    return { catalog: mergeLibraries(server.catalog, local), offline: server.offline };
+    return { catalog: mergeLibraries(server.catalog, local), offline: server.offline, localFiles };
 }
+
+const startupSettings = loadSettings();
 
 export const useLibraryStore = create<LibraryState>((set, get) => ({
     tracks: [],
     catalog: emptyLibrary,
     byId: new Map(),
-    musicFolder: null,
-    status: "idle",
+    musicFolder: startupSettings.musicFolder,
+    status: startupSettings.musicFolder || startupSettings.server ? "scanning" : "idle",
     error: null,
-    source: "local",
+    source: startupSettings.server ? "server" : "local",
+    artworkRevision: 0,
     offline: false,
 
-    scan: async folder => {
+    scan: async (folder, rebuildCache = false) => {
         set({ status: "scanning", error: null, musicFolder: folder });
         addedDuringScan = [];
         removedDuringScan = new Set();
 
         try {
-            const catalog = await scanMusicFolder(folder);
+            const catalog = await scanMusicFolder(folder, rebuildCache);
             const found = catalog.tracks;
             const scanned =
                 removedDuringScan.size > 0
@@ -191,6 +194,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
                 byId: new Map(tracks.map(track => [track.id, track])),
                 status: "ready",
                 source: "local",
+                artworkRevision: get().artworkRevision + Number(rebuildCache),
                 offline: false,
             });
 
@@ -201,22 +205,25 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         }
     },
 
-    refresh: async () => {
+    refresh: async (rebuildCache = false) => {
         const settings = loadSettings();
+        const musicFolder = rebuildCache ? get().musicFolder : settings.musicFolder;
 
         if (settings.server) {
-            set({ status: "scanning", error: null, musicFolder: settings.musicFolder });
+            set({ status: "scanning", error: null, musicFolder });
 
             try {
-                const { catalog, offline } = await loadServerTracks();
+                const { catalog, offline, localFiles } = await loadServerTracks(musicFolder, rebuildCache);
                 const { tracks } = catalog;
 
+                void invoke("server_set_local_files", { files: localFiles }).catch(() => {});
                 set({
                     tracks,
                     catalog,
                     byId: new Map(tracks.map(track => [track.id, track])),
                     status: "ready",
                     source: "server",
+                    artworkRevision: get().artworkRevision + Number(rebuildCache),
                     offline,
                 });
 
@@ -228,25 +235,30 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
             }
         }
 
-        const folder = settings.musicFolder ?? get().musicFolder;
+        const folder = musicFolder ?? get().musicFolder;
 
         if (!folder) {
             set({ tracks: [], catalog: emptyLibrary, byId: new Map(), status: "idle", source: "local", offline: false });
             return [];
         }
 
-        return get().scan(folder);
+        return get().scan(folder, rebuildCache);
     },
 
     refreshQuietly: async () => {
-        if (get().source !== "server" || get().status === "scanning") return;
+        const { source, status, artworkRevision } = get();
+        if (source !== "server" || status === "scanning") return;
 
         try {
-            const { catalog, offline } = await loadServerTracks();
+            const { catalog, offline, localFiles } = await loadServerTracks(loadSettings().musicFolder);
             const { tracks } = catalog;
+            const current = get();
 
-            if (get().source !== "server") return;
+            if (current.source !== "server" || current.status === "scanning" || current.artworkRevision !== artworkRevision) {
+                return;
+            }
 
+            void invoke("server_set_local_files", { files: localFiles }).catch(() => {});
             set({ tracks, catalog, byId: new Map(tracks.map(track => [track.id, track])), offline, error: null });
         } catch (error) {
             console.warn(`Couldn't refresh the server's songs: ${error}`);

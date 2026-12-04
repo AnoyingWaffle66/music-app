@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PlaybackSource, Track } from "@music/shared-types";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
@@ -184,9 +184,23 @@ export function useRestorePlayback(
     controller: PlaybackControllerDesktop
 ): boolean {
     const [initialized, setInitialized] = useState(false);
+    const restoration = useRef<Promise<void> | null>(null);
 
     useEffect(() => {
-        restorePlayback(controller).then(() => setInitialized(true));
+        // Strict Mode re-runs effects on mount in development. Share the scan.
+        restoration.current ??= restorePlayback(controller);
+        let active = true;
+        void restoration.current.then(
+            () => {
+                if (active) setInitialized(true);
+            },
+            error => {
+                if (active) console.error(`Failed to restore playback: ${error}`);
+            }
+        );
+        return () => {
+            active = false;
+        };
     }, [controller]);
 
     return initialized;

@@ -6,7 +6,7 @@ import { SearchIcon } from "../../components/icons/icons";
 import type { TrackListRow } from "../../components/track-list/TrackList";
 import { pluralize } from "../../format";
 import { usePlayback } from "../../playback-context";
-import { useAlbum, useAlbums, useArtist, useArtists } from "../../stores/browse";
+import { useAlbum, useAlbums, useArtist, useArtists, type ArtistKind } from "../../stores/browse";
 import { useLibraryStore } from "../../stores/library-store";
 import { navigate } from "../../stores/ui-store";
 import { CollectionView } from "../playlist/CollectionPage";
@@ -82,7 +82,7 @@ function AlbumCard({ album }: { album: Album }) {
     );
 }
 
-function ArtistCard({ artist }: { artist: Artist }) {
+function ArtistCard({ artist, kind }: { artist: Artist; kind: ArtistKind }) {
     const { actions } = usePlayback();
 
     return (
@@ -94,7 +94,7 @@ function ArtistCard({ artist }: { artist: Artist }) {
                     : pluralize(artist.tracks.length, "song")
             }
             cover={<CoverArt albumArt={artist.artwork} trackUri={artist.tracks[0]?.uri} width={160} height={160} alt={artist.name} />}
-            page={{ name: "artist", artistKey: artist.key }}
+            page={{ name: kind, artistKey: artist.key }}
             round
             showMore
             onPlay={() => actions.library.playTracks(namedSource(artist.name), artist.tracks, 0)}
@@ -131,28 +131,29 @@ export function AlbumsPage() {
     );
 }
 
-/** Everyone credited in the library, including featured artists. */
-export function ArtistsPage() {
-    const artists = useArtists();
+/** Browse all artist credits or only album artist credits. */
+export function ArtistsPage({ kind }: { kind: ArtistKind }) {
+    const artists = useArtists(kind);
     const { filter, setFilter, shown } = useFilter(artists, artistText);
-    const emptyMessage = useEmptyMessage("artists");
+    const label = kind === "album-artist" ? "album artist" : "artist";
+    const emptyMessage = useEmptyMessage(`${label}s`);
 
     return (
         <div className="page">
             <header className="page__header">
                 <div>
-                    <h1 className="page__title">Artists</h1>
-                    <p className="page__subtitle">{pluralize(artists.length, "artist")}</p>
+                    <h1 className="page__title">{kind === "album-artist" ? "Album Artists" : "Artists"}</h1>
+                    <p className="page__subtitle">{pluralize(artists.length, label)}</p>
                 </div>
                 <div className="page__header-actions">
-                    <FilterBox value={filter} onChange={setFilter} label="Filter artists" />
+                    <FilterBox value={filter} onChange={setFilter} label={`Filter ${label}s`} />
                 </div>
             </header>
 
             <CardGrid
                 items={shown}
                 getKey={artist => artist.key}
-                renderCard={artist => <ArtistCard artist={artist} />}
+                renderCard={artist => <ArtistCard artist={artist} kind={kind} />}
                 emptyMessage={emptyMessage}
             />
         </div>
@@ -225,8 +226,8 @@ export function AlbumPage({ albumKey }: { albumKey: string }) {
 }
 
 /** One artist: their albums, then all their songs. */
-export function ArtistPage({ artistKey: key }: { artistKey: string }) {
-    const { artist, albums, songs } = useArtist(key);
+export function ArtistPage({ artistKey, kind }: { artistKey: string; kind: ArtistKind }) {
+    const { artist, albums, songs } = useArtist(artistKey, kind);
     const { actions } = usePlayback();
     const rows = useMemo(() => toRows(songs), [songs]);
 
@@ -234,7 +235,7 @@ export function ArtistPage({ artistKey: key }: { artistKey: string }) {
 
     return (
         <CollectionView
-            kind="Artist"
+            kind={kind === "album-artist" ? "Album Artist" : "Artist"}
             title={artist.name}
             byline={albums.length > 0 ? `${pluralize(albums.length, "album")} · ` : undefined}
             cover={

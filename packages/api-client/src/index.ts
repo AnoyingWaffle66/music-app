@@ -120,6 +120,11 @@ export const libraryStatusSchema = z.object({
 });
 export type LibraryStatus = z.infer<typeof libraryStatusSchema>;
 
+const artistEntrySchema = z.object({
+    key: z.string(), name: z.string(), artwork: z.string().nullish(),
+    trackIds: z.array(z.string()), albumKeys: z.array(z.string()),
+});
+
 export const libraryListingSchema = z.object({
     status: libraryStatusSchema,
     tracks: z.array(trackSchema),
@@ -127,10 +132,8 @@ export const libraryListingSchema = z.object({
         key: z.string(), name: z.string(), artist: z.string(), artistKey: z.string().nullish(),
         year: z.number().nullish(), duration: z.number().nullish(), albumArt: z.string().nullish(), trackIds: z.array(z.string()),
     })).default([]),
-    artists: z.array(z.object({
-        key: z.string(), name: z.string(), artwork: z.string().nullish(),
-        trackIds: z.array(z.string()), albumKeys: z.array(z.string()),
-    })).default([]),
+    artists: z.array(artistEntrySchema).default([]),
+    albumArtists: z.array(artistEntrySchema).optional(),
     years: z.array(z.object({ year: z.number(), trackIds: z.array(z.string()) })).default([]),
 });
 export type LibraryListing = z.infer<typeof libraryListingSchema>;

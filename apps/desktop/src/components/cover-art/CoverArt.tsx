@@ -72,6 +72,12 @@ export function useArtworkVersion(trackUri?: string): number {
     );
 }
 
+function artworkSrc(path: string): string {
+    const revision = useLibraryStore.getState().artworkRevision;
+    const src = convertFileSrc(path);
+    return revision ? `${src}?revision=${revision}` : src;
+}
+
 function fetchArtwork(trackUri: string): Promise<string | null> {
     let pending = pendingArtwork.get(trackUri);
 
@@ -87,7 +93,7 @@ function fetchArtwork(trackUri: string): Promise<string | null> {
             : invoke<string | null>("get_track_artwork", { path: trackUri });
         pending = cachedPath
             .then(cachedPath => {
-                const src = cachedPath ? convertFileSrc(cachedPath) : null;
+                const src = cachedPath ? artworkSrc(cachedPath) : null;
 
                 if (artworkVersion(trackUri) !== version || useLibraryStore.getState().catalog !== library.catalog) {
                     const cached = resolvedArtwork.get(trackUri);
@@ -140,7 +146,7 @@ function useAlbumArtwork(name?: string): string | null | undefined {
         if (!name) return;
         let current = true;
         void loadAlbumArtworkPath(name).then(path => {
-            if (current) setLoaded({ name, src: path ? convertFileSrc(path) : null });
+            if (current) setLoaded({ name, src: path ? artworkSrc(path) : null });
         });
         return () => { current = false; };
     }, [name, catalog]);
@@ -155,7 +161,7 @@ export async function loadTrackArtwork(trackUri: string): Promise<string | null>
     if (src) return src;
     const name = useLibraryStore.getState().tracks.find(track => track.uri === trackUri)?.albumArt;
     const path = name ? await loadAlbumArtworkPath(name) : null;
-    return path ? convertFileSrc(path) : null;
+    return path ? artworkSrc(path) : null;
 }
 
 // Rows that flash past during a fast scroll unmount before this elapses and
