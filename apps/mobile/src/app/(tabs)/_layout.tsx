@@ -6,6 +6,7 @@ import { useActiveDownloadCount } from "../../online/download-store";
 import { ConnectionBanner } from "../../ui/ConnectionBanner";
 import { useSettings } from "../../settings";
 import { MiniPlayer } from "../../ui/MiniPlayer";
+import { showLibraryTop } from "../../ui/search-query";
 import { colors } from "../../ui/theme";
 
 type IconName = keyof typeof MaterialIcons.glyphMap;
@@ -77,6 +78,12 @@ export default function TabsLayout() {
         >
             <Tabs.Screen
                 name="index"
+                listeners={({ navigation }) => ({
+                    // Tapping Songs while on it: back to the top, search cleared.
+                    tabPress: () => {
+                        if (navigation.isFocused()) showLibraryTop();
+                    },
+                })}
                 options={{
                     title: "Songs",
                     headerRight: () => <DownloadsButton />,

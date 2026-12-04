@@ -6,6 +6,8 @@ export type SearchScope = "library" | "online";
 interface SearchQueryState {
     query: string;
     scope: SearchScope;
+    /** Counts requests to scroll the Songs list to the top. */
+    toTop: number;
     setQuery: (query: string) => void;
     setScope: (scope: SearchScope) => void;
 }
@@ -13,6 +15,7 @@ interface SearchQueryState {
 export const useSearchQuery = create<SearchQueryState>(set => ({
     query: "",
     scope: "library",
+    toTop: 0,
     setQuery: query => set({ query }),
     setScope: scope => set({ scope }),
 }));
@@ -20,4 +23,9 @@ export const useSearchQuery = create<SearchQueryState>(set => ({
 /** Shows the Songs tab searching for `query`. */
 export function searchFor(query: string, scope: SearchScope = "library"): void {
     useSearchQuery.setState({ query, scope });
+}
+
+/** Back to the top of the whole library, with the search cleared (tapping Songs again). */
+export function showLibraryTop(): void {
+    useSearchQuery.setState(state => ({ query: "", scope: "library", toTop: state.toTop + 1 }));
 }

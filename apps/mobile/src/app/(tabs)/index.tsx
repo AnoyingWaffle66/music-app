@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Keyboard, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 import type { OnlineTrack, Track } from "@music/shared-types";
 import { refreshLibrary, rescanFolder, useLibrary } from "../../library/library-store";
 import { useOffline } from "../../offline/downloads";
@@ -35,6 +35,13 @@ export default function SongsScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const list = useRef<FlatList<Track>>(null);
     const fastScroll = useFastScroll(list);
+
+    const toTop = useSearchQuery(state => state.toTop);
+    useEffect(() => {
+        if (toTop === 0) return;
+        Keyboard.dismiss();
+        list.current?.scrollToOffset({ offset: 0, animated: true });
+    }, [toTop]);
 
     const searchingOnline = scope === "online" && query.trim().length > 0;
     const search = useOnlineSearch(query, searchingOnline && online);
