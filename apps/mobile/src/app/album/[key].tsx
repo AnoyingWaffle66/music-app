@@ -36,7 +36,10 @@ export default function AlbumScreen() {
                         <Text style={styles.name}>{album.name}</Text>
                         <Pressable
                             disabled={!artistKey}
-                            onPress={() => artistKey && router.push({ pathname: "/artist/[key]", params: { key: artistKey } })}
+                            onPress={() => artistKey && router.push({
+                                pathname: "/artist/[key]",
+                                params: { key: artistKey, kind: "album-artist" },
+                            })}
                             hitSlop={8}
                         >
                             <Text style={[styles.artist, artistKey && { color: colors.text }]}>{album.artist}</Text>

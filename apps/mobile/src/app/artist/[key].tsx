@@ -9,8 +9,8 @@ const TILE = 132;
 
 /** One artist: their albums, then all their songs. */
 export default function ArtistScreen() {
-    const { key } = useLocalSearchParams<{ key: string }>();
-    const { artist, albums, songs } = useArtist(key);
+    const { key, kind } = useLocalSearchParams<{ key: string; kind?: string }>();
+    const { artist, albums, songs } = useArtist(key, kind === "album-artist" ? kind : "artist");
 
     if (!artist) {
         return (

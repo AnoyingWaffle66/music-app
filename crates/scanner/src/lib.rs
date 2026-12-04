@@ -10,7 +10,6 @@ use std::{
 use fjall::{
     CompressionType, Database, Keyspace, KeyspaceCreateOptions, Readable, config::CompressionPolicy,
 };
-use itertools::Itertools;
 use rayon::prelude::*;
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -79,7 +78,6 @@ const INDEX_KEYSPACES: &[&str] = &[
     "release_tracks",
     "artist_tracks",
     "album_artist_tracks",
-    "browse_artist_tracks",
     "year_tracks",
     "artist_names",
 ];
@@ -96,7 +94,6 @@ pub struct SongsDb {
     release_tracks: Keyspace,
     artist_tracks: Keyspace,
     album_artist_tracks: Keyspace,
-    browse_artist_tracks: Keyspace,
     year_tracks: Keyspace,
     artist_names: Keyspace,
 }
@@ -190,7 +187,6 @@ impl SongsDb {
             release_tracks: open("release_tracks")?,
             artist_tracks: open("artist_tracks")?,
             album_artist_tracks: open("album_artist_tracks")?,
-            browse_artist_tracks: open("browse_artist_tracks")?,
             year_tracks: open("year_tracks")?,
             artist_names: open("artist_names")?,
             db,
@@ -340,7 +336,6 @@ impl SongsDb {
             &self.release_tracks,
             &self.artist_tracks,
             &self.album_artist_tracks,
-            &self.browse_artist_tracks,
             &self.year_tracks,
         ] {
             for entry in index.iter() {
@@ -444,8 +439,7 @@ impl SongsDb {
                         track.duration,
                     );
                     let key = [id.as_bytes().as_slice(), &grouped_order].concat();
-                    batch.insert(&self.artist_tracks, key.clone(), path.clone());
-                    batch.insert(&self.browse_artist_tracks, key, path.clone());
+                    batch.insert(&self.artist_tracks, key, path.clone());
                 }
             }
             let mut seen_album_artists = HashSet::new();
@@ -480,8 +474,7 @@ impl SongsDb {
                     track.duration,
                 );
                 let key = [id.as_bytes().as_slice(), &grouped_order].concat();
-                batch.insert(&self.album_artist_tracks, key.clone(), path.clone());
-                batch.insert(&self.browse_artist_tracks, key, path.clone());
+                batch.insert(&self.album_artist_tracks, key, path.clone());
             }
             progress.advance(1);
         }
@@ -570,33 +563,22 @@ impl SongsDb {
         self.aggregates(DbKey::album_artist_entry_prefix())
     }
 
+    /// Lists artists with a track credit in the library.
     pub fn browse_artists(&self) -> Result<Vec<(Uuid, String)>, fjall::Error> {
-        let decode = |entry: Result<DbKeyWithAggregate, fjall::Error>| {
-            let entry = entry?;
-            match entry.db_key() {
-                DbKey::ArtistEntry { name, mbid } | DbKey::AlbumArtistEntry { name, mbid } => {
-                    Ok((*mbid, name.to_string()))
-                }
+        self.artists()?
+            .map(|entry| match entry?.db_key() {
+                DbKey::ArtistEntry { name, mbid } => Ok((*mbid, name.to_string())),
                 _ => Err(invalid_query("artist")),
-            }
-        };
-        let artists = self.artists()?.map(decode).collect::<Result<Vec<_>, _>>()?;
-        let album_artists = self
-            .album_artists()?
-            .map(decode)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(artists
-            .into_iter()
-            .merge_by(album_artists, |a, b| a.1 <= b.1)
-            .unique_by(|entry| entry.0)
-            .collect())
+            })
+            .collect()
     }
 
+    /// Returns tracks for the Artists view based on each track's artist credits.
     pub fn artist_releases_and_tracks(
         &self,
         id: Uuid,
     ) -> Result<impl Iterator<Item = Result<TrackYoke, fjall::Error>> + use<>, fjall::Error> {
-        Ok(self.track_entries(&self.browse_artist_tracks, id.as_bytes()))
+        self.get_artist_by_mbid(id)
     }
 
     pub fn years(

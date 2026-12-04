@@ -99,10 +99,24 @@ export function mergeLibraries(server: LibraryData, local: LibraryData): Library
         years.set(year.year, merged);
         if (!current) addedYears.push(merged);
     }
+    const tracks = mergeOrdered(server.tracks, local.tracks.filter(track => !serverIds.has(track.id)), track => track.title.toLowerCase());
+    const tracksById = new Map(tracks.map(track => [track.id, track]));
+    // Older catalogs included tracks based on either kind of credit.
+    const artists = mergeArtists(server.artists, local.artists, serverIds, albums).flatMap(artist => {
+        const trackIds: string[] = [];
+        const albumKeys = new Set<string>();
+        for (const id of artist.trackIds) {
+            const track = tracksById.get(id);
+            if (!track?.artistKeys?.includes(artist.key)) continue;
+            trackIds.push(id);
+            if (track.albumKey) albumKeys.add(track.albumKey);
+        }
+        return trackIds.length ? [{ ...artist, trackIds, albumKeys: artist.albumKeys.filter(key => albumKeys.has(key)) }] : [];
+    });
     return {
-        tracks: mergeOrdered(server.tracks, local.tracks.filter(track => !serverIds.has(track.id)), track => track.title.toLowerCase()),
+        tracks,
         albums: mergeOrdered(server.albums.map(album => albums.get(album.key) ?? album), addedAlbums, album => album.name),
-        artists: mergeArtists(server.artists, local.artists, serverIds, albums),
+        artists,
         albumArtists: mergeArtists(albumArtistEntries(server), albumArtistEntries(local), serverIds, albums),
         years: mergeOrdered(server.years.map(year => years.get(year.year) ?? year), addedYears, year => year.year),
     };

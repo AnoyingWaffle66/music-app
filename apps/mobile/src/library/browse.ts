@@ -18,10 +18,14 @@ export function useAlbum(key: string) {
     return useAlbums().find(album => album.key === key) ?? null;
 }
 
-export function useArtist(key: string) {
-    const artists = useArtists();
+export function useArtist(key: string, kind: "artist" | "album-artist") {
+    const entry = useLibrary(state => {
+        const artists = kind === "album-artist" ? state.catalog.albumArtists : state.catalog.artists;
+        return artists?.find(artist => artist.key === key);
+    });
+    const tracks = useLibrary(state => state.byId);
     const albums = useAlbums();
-    return useMemo(() => resolveArtist(key, artists, albums), [artists, albums, key]);
+    return useMemo(() => resolveArtist(key, entry ? resolveArtists([entry], tracks) : [], albums), [key, entry, tracks, albums]);
 }
 
 export type { Album, Artist } from "@music/library";

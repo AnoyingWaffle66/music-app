@@ -340,7 +340,7 @@ mod tests {
     const WAVE: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
 
     #[test]
-    fn album_artists_include_only_album_credits_and_their_tracks() {
+    fn artist_catalog_requires_track_credits_for_artists() {
         use lofty::{
             config::WriteOptions,
             tag::{Accessor, ItemKey, Tag, TagExt, TagType},
@@ -351,9 +351,10 @@ mod tests {
         fs::create_dir_all(&music).unwrap();
 
         for (index, (performer, album, album_artist)) in [
-            ("Various Artists", "Single", "Solo Act"),
+            ("Guest Singer", "Single", "Solo Act"),
             ("Guest Singer", "Compilation", "Various Artists"),
             ("Other Singer", "Compilation", "Various Artists"),
+            ("Other Singer", "Guest Release", "Guest Singer"),
         ]
         .into_iter()
         .enumerate()
@@ -373,30 +374,49 @@ mod tests {
         let catalog = scan_music_folder(&music, &temp.join("cache")).unwrap();
         fs::remove_dir_all(temp).unwrap();
 
-        assert!(catalog
+        let names: Vec<_> = catalog
             .artists
             .iter()
-            .any(|artist| artist.name == "Guest Singer"));
-        let artist = catalog
-            .artists
+            .map(|artist| artist.name.as_str())
+            .collect();
+        assert_eq!(names, ["Guest Singer", "Other Singer"]);
+        let guest = &catalog.artists[0];
+        let guest_tracks: HashSet<_> = catalog
+            .tracks
             .iter()
-            .find(|artist| artist.name == "Various Artists")
+            .filter(|track| track.artist_keys.contains(&guest.key))
+            .map(|track| &track.id)
+            .collect();
+        assert_eq!(guest.track_ids.len(), 2);
+        assert_eq!(guest.track_ids.iter().collect::<HashSet<_>>(), guest_tracks);
+        let guest_release = catalog
+            .albums
+            .iter()
+            .find(|album| album.name == "Guest Release")
             .unwrap();
-        assert_eq!(artist.track_ids.len(), 3);
+        assert_eq!(guest.album_keys.len(), 2);
+        assert!(!guest.album_keys.contains(&guest_release.key));
         let names: Vec<_> = catalog
             .album_artists
             .iter()
             .map(|artist| artist.name.as_str())
             .collect();
-        assert_eq!(names, ["Solo Act", "Various Artists"]);
+        assert_eq!(names, ["Guest Singer", "Solo Act", "Various Artists"]);
+        let guest_album_artist = &catalog.album_artists[0];
+        assert_eq!(guest_album_artist.key, guest.key);
+        assert_eq!(guest_album_artist.track_ids, guest_release.track_ids);
+        assert_eq!(guest_album_artist.album_keys, [guest_release.key.clone()]);
 
         let compilation = catalog
             .albums
             .iter()
             .find(|album| album.name == "Compilation")
             .unwrap();
-        let album_artist = &catalog.album_artists[1];
-        assert_eq!(album_artist.key, artist.key);
+        let album_artist = &catalog.album_artists[2];
+        assert_eq!(
+            compilation.artist_key.as_deref(),
+            Some(album_artist.key.as_str())
+        );
         assert_eq!(album_artist.album_keys, [compilation.key.clone()]);
         assert_eq!(album_artist.track_ids, compilation.track_ids);
         assert_eq!(album_artist.track_ids.len(), 2);
