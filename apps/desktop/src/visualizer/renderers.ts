@@ -123,42 +123,57 @@ function drawMirrored({ ctx, width, height, bands, color }: DrawInput) {
     ctx.fill();
 }
 
+/**
+ * The waveform's glow: wider, fainter strokes under the line. Much cheaper
+ * than `shadowBlur`, which blurs the whole stroke on every frame.
+ */
+const WAVE_GLOW = [
+    { width: 14, alpha: 0.06 },
+    { width: 9, alpha: 0.1 },
+    { width: 5.5, alpha: 0.2 },
+];
+const WAVE_LINE_WIDTH = 2.5;
+
 function drawWave({ ctx, width, height, wave, gain, color }: DrawInput) {
     const middle = height / 2;
     const count = wave.length;
-
-    ctx.lineWidth = 2.5;
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    ctx.strokeStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
+    const path = new Path2D();
 
     if (count < 2) {
-        ctx.moveTo(0, middle);
-        ctx.lineTo(width, middle);
+        path.moveTo(0, middle);
+        path.lineTo(width, middle);
     } else {
-        const point = (i: number) => ({
-            x: (i / (count - 1)) * width,
-            y: middle - Math.max(-1, Math.min(1, wave[i] * gain)) * middle * 0.9,
-        });
+        const x = (i: number) => (i / (count - 1)) * width;
+        const y = (i: number) => middle - Math.max(-1, Math.min(1, wave[i] * gain)) * middle * 0.9;
 
         // A smooth curve through the midpoints between points.
-        let previous = point(0);
-        ctx.moveTo(previous.x, previous.y);
+        let previousX = x(0);
+        let previousY = y(0);
+        path.moveTo(previousX, previousY);
 
         for (let i = 1; i < count; i++) {
-            const current = point(i);
-            ctx.quadraticCurveTo(previous.x, previous.y, (previous.x + current.x) / 2, (previous.y + current.y) / 2);
-            previous = current;
+            const currentX = x(i);
+            const currentY = y(i);
+            path.quadraticCurveTo(previousX, previousY, (previousX + currentX) / 2, (previousY + currentY) / 2);
+            previousX = currentX;
+            previousY = currentY;
         }
 
-        ctx.lineTo(previous.x, previous.y);
+        path.lineTo(previousX, previousY);
     }
 
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    for (const glow of WAVE_GLOW) {
+        ctx.lineWidth = glow.width;
+        ctx.strokeStyle = withAlpha(color, glow.alpha);
+        ctx.stroke(path);
+    }
+
+    ctx.lineWidth = WAVE_LINE_WIDTH;
+    ctx.strokeStyle = color;
+    ctx.stroke(path);
 }
 
 function drawRadial({ ctx, width, height, bands, color }: DrawInput) {

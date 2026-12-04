@@ -103,9 +103,13 @@ async fn get_playback_status(
 
 /// The latest audio samples for the visualizer, as raw little-endian `f32`s
 /// (sample rate first). Binary so it stays cheap at 60 requests a second.
+/// Async so it runs on the runtime's workers instead of the main thread; it
+/// only copies the tap under a briefly held lock, so it needs no blocking task.
 #[tauri::command]
-fn get_visualizer_samples(player: State<'_, AudioPlayer>) -> tauri::ipc::Response {
-    tauri::ipc::Response::new(player.visualizer_frame())
+async fn get_visualizer_samples(
+    player: State<'_, AudioPlayer>,
+) -> Result<tauri::ipc::Response, String> {
+    Ok(tauri::ipc::Response::new(player.visualizer_frame()))
 }
 
 /// The app replaces the WebView's right-click menu (which has "Inspect
@@ -194,7 +198,6 @@ pub fn run() {
             ssh::commands::ssh_forget,
             ssh::commands::ssh_can_install,
             ssh::commands::ssh_set_library_dir,
-            ssh::commands::ssh_update_server,
             load_file,
             play_file,
             pause_file,

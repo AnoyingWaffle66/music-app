@@ -15,6 +15,10 @@ export interface AudioFrame {
     playing: boolean;
 }
 
+/**
+ * Called with each frame. Sources reuse the frame's buffers, so a listener
+ * must finish with it before returning rather than keep a reference.
+ */
 export type FrameListener = (frame: AudioFrame) => void;
 
 /** A stream of frames: subscribe, get an unsubscribe function back. */
@@ -30,6 +34,27 @@ const LEVEL_CURVE = 1.6;
 /** Silent frames are sent this long after pausing so visualizers can fall to zero, then nothing. */
 const SILENT_TAIL_MS = 1500;
 
+/**
+ * Frames are drawn at most this often. requestAnimationFrame follows the
+ * display, so on a high-refresh monitor it would otherwise poll, analyse and
+ * redraw 144-240 times a second for no visible gain.
+ */
+const MAX_FPS = 60;
+const FRAME_MS = 1000 / MAX_FPS;
+/** Leeway so a frame landing a hair early isn't skipped (which would halve the rate). */
+const FRAME_SLACK_MS = 2;
+
+/** Returns true when enough time has passed since the last accepted frame. */
+function frameLimiter(): (now: number) => boolean {
+    let last = -Infinity;
+
+    return now => {
+        if (now - last < FRAME_MS - FRAME_SLACK_MS) return false;
+        last = now;
+        return true;
+    };
+}
+
 const SILENT: AudioFrame = {
     waveform: new Float32Array(FFT_SIZE),
     spectrum: new Float32Array(FFT_SIZE / 2),
@@ -37,26 +62,38 @@ const SILENT: AudioFrame = {
     playing: false,
 };
 
+// Reused for every live frame; listeners must not keep a frame after their
+// callback returns.
+const fftRe = new Float32Array(FFT_SIZE);
+const fftIm = new Float32Array(FFT_SIZE);
+const liveFrame: AudioFrame = {
+    waveform: new Float32Array(FFT_SIZE),
+    spectrum: new Float32Array(FFT_SIZE / 2),
+    sampleRate: 44100,
+    playing: true,
+};
+
 function analyse(buffer: ArrayBuffer): AudioFrame {
     const view = new Float32Array(buffer);
+    const { waveform, spectrum } = liveFrame;
     const sampleRate = view[0] || 44100;
-    const waveform = view.slice(1, 1 + FFT_SIZE);
 
-    const re = new Float32Array(FFT_SIZE);
-    const im = new Float32Array(FFT_SIZE);
+    waveform.fill(0);
+    waveform.set(view.subarray(1, 1 + FFT_SIZE));
+
     const window = hannWindow(FFT_SIZE);
 
-    for (let i = 0; i < FFT_SIZE; i++) re[i] = (waveform[i] ?? 0) * window[i];
+    for (let i = 0; i < FFT_SIZE; i++) fftRe[i] = waveform[i] * window[i];
+    fftIm.fill(0);
 
-    fft(re, im);
+    fft(fftRe, fftIm);
 
     const bins = FFT_SIZE / 2;
-    const spectrum = new Float32Array(bins);
     // Hann window halves the amplitude; scale so a full-scale sine is ~0 dB.
     const scale = 4 / FFT_SIZE;
 
     for (let i = 1; i < bins; i++) {
-        const magnitude = Math.hypot(re[i], im[i]) * scale;
+        const magnitude = Math.hypot(fftRe[i], fftIm[i]) * scale;
         const freq = (i * sampleRate) / FFT_SIZE;
         const db = 20 * Math.log10(magnitude + 1e-12) + TILT_DB_PER_OCTAVE * Math.log2(freq / 1000);
 
@@ -64,7 +101,8 @@ function analyse(buffer: ArrayBuffer): AudioFrame {
         spectrum[i] = Math.pow(linear, LEVEL_CURVE);
     }
 
-    return { waveform, spectrum, sampleRate, playing: true };
+    liveFrame.sampleRate = sampleRate;
+    return liveFrame;
 }
 
 /* ---------- Shared live loop ---------- */
@@ -74,6 +112,7 @@ let controller: PlaybackControllerDesktop | null = null;
 let rafId: number | null = null;
 let inFlight = false;
 let pausedSince: number | null = null;
+let liveLimiter = frameLimiter();
 
 function emit(frame: AudioFrame) {
     listeners.forEach(listener => listener(frame));
@@ -81,6 +120,8 @@ function emit(frame: AudioFrame) {
 
 function tick(now: number) {
     rafId = requestAnimationFrame(tick);
+
+    if (!liveLimiter(now)) return;
 
     const playing = controller?.getSnapshot().state === PlaybackState.PLAYING;
 
@@ -116,6 +157,7 @@ export function liveFrameSource(playback: PlaybackControllerDesktop): FrameSourc
 
         if (rafId === null) {
             pausedSince = null;
+            liveLimiter = frameLimiter();
             rafId = requestAnimationFrame(tick);
         }
 
@@ -134,13 +176,21 @@ export function liveFrameSource(playback: PlaybackControllerDesktop): FrameSourc
 
 /** Made-up music-like frames, for previews that shouldn't depend on playback. */
 export const syntheticFrameSource: FrameSource = listener => {
+    const limiter = frameLimiter();
+    const bins = FFT_SIZE / 2;
+    const frame: AudioFrame = {
+        waveform: new Float32Array(FFT_SIZE),
+        spectrum: new Float32Array(bins),
+        sampleRate: 44100,
+        playing: true,
+    };
+    const { spectrum, waveform } = frame;
+
     let id = requestAnimationFrame(function loop(now) {
         id = requestAnimationFrame(loop);
+        if (!limiter(now)) return;
 
         const t = now / 1000;
-        const bins = FFT_SIZE / 2;
-        const spectrum = new Float32Array(bins);
-        const waveform = new Float32Array(FFT_SIZE);
         const beat = Math.pow(Math.max(0, Math.sin(t * Math.PI * 2)), 6);
 
         for (let i = 1; i < bins; i++) {
@@ -162,7 +212,7 @@ export const syntheticFrameSource: FrameSource = listener => {
                 0.2 * beat * Math.sin(x * 12);
         }
 
-        listener({ waveform, spectrum, sampleRate: 44100, playing: true });
+        listener(frame);
     });
 
     return () => cancelAnimationFrame(id);

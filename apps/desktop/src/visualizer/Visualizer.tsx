@@ -18,6 +18,20 @@ interface VisualizerProps {
 /** Share of a rise kept from the previous level; keeps bars from snapping up. */
 const ATTACK_KEEP = 0.6;
 
+/**
+ * The frame interval the keep factors (ATTACK_KEEP and the smoothing setting)
+ * were tuned at: one frame of a 240 Hz display. Smoothing is scaled by the
+ * real time between frames, so it looks the same at any frame rate.
+ */
+const REFERENCE_FRAME_MS = 1000 / 240;
+/** Longest gap smoothed over, so a stall doesn't make the bars jump. */
+const MAX_FRAME_GAP_MS = 100;
+
+/** `keep` per reference frame, as the keep for `steps` reference frames. */
+function keepFor(keep: number, steps: number): number {
+    return Math.pow(keep, steps);
+}
+
 /** Samples drawn by the waveform style (about 23 ms at 44.1 kHz). */
 const WAVE_SAMPLES = 1024;
 /** Horizontal pixels per waveform point. */
@@ -59,6 +73,10 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
     const sizeRef = useRef({ width: 0, height: 0 });
     const levels = useRef(new Float32Array(settings.barCount));
     const wave = useRef(new Float32Array(0));
+    // Scratch buffers reused every frame, so drawing doesn't churn the GC.
+    const bands = useRef(new Float32Array(0));
+    const points = useRef(new Float32Array(0));
+    const lastFrameAt = useRef<number | null>(null);
     const props = useRef({ style, settings, color });
     props.current = { style, settings, color };
 
@@ -80,24 +98,34 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
         if (wave.current.length !== pointCount) wave.current = new Float32Array(pointCount);
 
         if (frame) {
-            const bands = new Float32Array(smoothed.length);
-            computeBands(frame.spectrum, frame.sampleRate, bands);
+            const now = performance.now();
+            const gap = lastFrameAt.current === null ? REFERENCE_FRAME_MS : now - lastFrameAt.current;
+            lastFrameAt.current = now;
+            const steps = Math.min(gap, MAX_FRAME_GAP_MS) / REFERENCE_FRAME_MS;
 
-            for (let i = 0; i < bands.length; i++) {
-                const target = Math.min(1, bands[i] * settings.sensitivity);
-                const keep = target > smoothed[i] ? ATTACK_KEEP : settings.smoothing;
+            const attackKeep = keepFor(ATTACK_KEEP, steps);
+            const releaseKeep = keepFor(settings.smoothing, steps);
+
+            if (bands.current.length !== smoothed.length) bands.current = new Float32Array(smoothed.length);
+            const raw = bands.current;
+            computeBands(frame.spectrum, frame.sampleRate, raw);
+
+            for (let i = 0; i < raw.length; i++) {
+                const target = Math.min(1, raw[i] * settings.sensitivity);
+                const keep = target > smoothed[i] ? attackKeep : releaseKeep;
                 smoothed[i] = smoothed[i] * keep + target * (1 - keep);
             }
 
             if (style === "wave") {
-                const points = new Float32Array(pointCount);
-                waveformPoints(frame.waveform, points);
+                if (points.current.length !== pointCount) points.current = new Float32Array(pointCount);
+                const fresh = points.current;
+                waveformPoints(frame.waveform, fresh);
 
                 // Blend toward the new shape so it flows rather than flickers.
-                const keep = settings.smoothing * 0.85;
+                const keep = keepFor(settings.smoothing * 0.85, steps);
                 const current = wave.current;
                 for (let i = 0; i < pointCount; i++) {
-                    current[i] = current[i] * keep + points[i] * (1 - keep);
+                    current[i] = current[i] * keep + fresh[i] * (1 - keep);
                 }
             }
         }
@@ -139,6 +167,8 @@ export function Visualizer({ frames, style, settings, color, active = true, clas
     useEffect(() => {
         if (!active) return;
 
+        // Don't smooth across the time spent unsubscribed.
+        lastFrameAt.current = null;
         return frames(frame => draw.current(frame));
     }, [frames, active]);
 
