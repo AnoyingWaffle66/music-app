@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
-import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
+import { notify, promptDialog } from "../stores/ui-store";
 
 /**
  * The connection to the user's server: their account on a Linux machine,
@@ -47,8 +47,6 @@ interface ServerSessionState {
     cacheUsage: { bytes: number; files: number; pinnedBytes: number; pinnedFiles: number } | null;
     /** The last failed action, shown in the Server settings. */
     error: string | null;
-    /** The server runs a different server program than this app carries. */
-    outdated: boolean;
 }
 
 /** Module-level so the state survives leaving Settings. */
@@ -62,7 +60,6 @@ export const useServerSession = create<ServerSessionState>(() => ({
     library: null,
     cacheUsage: null,
     error: null,
-    outdated: false,
 }));
 
 const set = useServerSession.setState;
@@ -76,7 +73,6 @@ const STEP_LABELS: Record<string, string> = {
     pairing: "Pairing this device…",
     choosingLibrary: "Choosing the music folder…",
     movingLibrary: "Moving the music folder…",
-    updating: "Updating the server…",
 };
 
 export function stepLabel(step: string): string {
@@ -150,8 +146,8 @@ interface ConnectResult {
     url: string;
     hostKey: string;
     installed: boolean;
-    /** The server runs a different program than this app carries. */
-    outdated: boolean;
+    /** Set when the server was just updated to the program this app carries. */
+    updated: { from: string | null; to: string | null } | null;
     pairingCode: string | null;
 }
 
@@ -190,9 +186,9 @@ function scheduleReconnect(): void {
 }
 
 /**
- * Connects to the configured server: over SSH, making sure the server runs
- * there (an out-of-date one is reported, not replaced: see `updateServer`),
- * then through the tunnel, pairing this device if it isn't yet.
+ * Connects to the configured server: over SSH, making sure the app's server
+ * program runs there (updating it if it runs another, and saying so), then
+ * through the tunnel, pairing this device if it isn't yet.
  * Retries by itself while the server can't be reached. Resolves with
  * whether it's connected.
  */
@@ -238,9 +234,9 @@ async function connect(): Promise<boolean> {
             return reconnectAfterRevoke();
         }
 
-        set({ url: result.url, status: { kind: "online" }, error: null, outdated: result.outdated });
+        set({ url: result.url, status: { kind: "online" }, error: null });
         retryDelay = RETRY_MIN_MS;
-        warnIfOutdated(result.outdated);
+        announceUpdate(result.updated);
         await afterConnected();
         return true;
     } catch (error) {
@@ -255,18 +251,18 @@ async function connect(): Promise<boolean> {
     }
 }
 
-/** Whether this run of the app has said the server is out of date. */
-let warnedOutdated = false;
+const UPDATE_TOAST_MS = 8000;
 
-/** Says once per run of the app (not on every reconnect) that the server is out of date. */
-function warnIfOutdated(outdated: boolean): void {
-    if (!outdated || warnedOutdated) return;
-
-    warnedOutdated = true;
-    notify("Your server is out of date. Update it in Settings › Server.", OUTDATED_TOAST_MS);
+/** The toast after the server was updated to the program this app carries. */
+function updateMessage({ from, to }: NonNullable<ConnectResult["updated"]>): string {
+    if (from && to && from !== to) return `Server was updated from v${from} → v${to}`;
+    if (to) return from === to ? `Server was updated (v${to})` : `Server was updated to v${to}`;
+    return "Server was updated";
 }
 
-const OUTDATED_TOAST_MS = 8000;
+function announceUpdate(updated: ConnectResult["updated"]): void {
+    if (updated) notify(updateMessage(updated), UPDATE_TOAST_MS);
+}
 
 let revokeRetries = 0;
 
@@ -402,9 +398,10 @@ export async function setUpServer(host: string, user: string, password: string, 
             status: { kind: "online" },
             setup: { phase: "idle" },
             error: null,
-            outdated: result.outdated,
         });
 
+        if (result.updated) announceUpdate(result.updated);
+        else notify("Server set up");
         await switchLibrary();
         await afterConnected();
         return true;
@@ -451,7 +448,6 @@ export async function forgetServer(): Promise<void> {
         devices: null,
         library: null,
         error: null,
-        outdated: false,
     });
 
     if (connection) {
@@ -594,43 +590,6 @@ export async function changeServerLibraryDir(): Promise<boolean> {
         const connected = await invoke<boolean>("ssh_connected").catch(() => false);
         if (connected) {
             set({ status: { kind: "online" }, error: `Couldn't change the music folder: ${describeServerError(error)}` });
-            restartEvents();
-        } else {
-            set({ status: { kind: "online" } });
-            connectionLost(describeServerError(error));
-        }
-        return false;
-    }
-}
-
-/**
- * Replaces the server program with the one this app carries, after asking.
- * The server restarts, so every device loses it for a moment.
- */
-export async function updateServer(): Promise<boolean> {
-    const confirmed = await confirmDialog({
-        title: "Update the server?",
-        message:
-            "The server will run the version that comes with this app. It restarts, so music playing from it " +
-            "on any device may stop for a moment. Other devices with an older app may need updating too.",
-        confirmLabel: "Update server",
-    });
-    if (!confirmed) return false;
-
-    set({ status: { kind: "connecting", step: "updating" } });
-
-    try {
-        await invoke("ssh_update_server");
-        set({ status: { kind: "online" }, error: null, outdated: false });
-        restartEvents();
-        await refreshServer();
-        await reloadLibrary();
-        notify("Server updated");
-        return true;
-    } catch (error) {
-        const connected = await invoke<boolean>("ssh_connected").catch(() => false);
-        if (connected) {
-            set({ status: { kind: "online" }, error: `Couldn't update the server: ${describeServerError(error)}` });
             restartEvents();
         } else {
             set({ status: { kind: "online" } });

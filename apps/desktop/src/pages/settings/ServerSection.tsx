@@ -12,7 +12,6 @@ import {
     renameThisDevice,
     setUpServer,
     stepLabel,
-    updateServer,
     useServerSession,
 } from "../../server/server-session";
 import { confirmDialog, notify } from "../../stores/ui-store";
@@ -61,10 +60,7 @@ function SetupForm() {
         host.trim() !== "" && user.trim() !== "" && Number.isInteger(portNumber) && portNumber > 0 && portNumber < 65536;
 
     const submit = async () => {
-        if (await setUpServer(host, user, password, portNumber)) {
-            setPassword("");
-            notify("Server set up");
-        }
+        if (await setUpServer(host, user, password, portNumber)) setPassword("");
     };
 
     return (
@@ -259,8 +255,6 @@ function ConnectedServer() {
 
             {error && <p className="page__error">{error}</p>}
 
-            {status.kind === "online" && <UpdateServer />}
-
             <SyncStatus />
 
             {status.kind === "online" && <DeviceList />}
@@ -269,27 +263,6 @@ function ConnectedServer() {
 
             <RemoveServerButton />
         </>
-    );
-}
-
-/** Offers to update a server that runs a different version than this app carries. */
-function UpdateServer() {
-    const outdated = useServerSession(state => state.outdated);
-
-    if (!outdated) return null;
-
-    return (
-        <div className="settings-callout server-update">
-            <p className="settings-card__text">
-                Your server runs a different version than the one that comes with this app. Some
-                features may not work until it's updated.
-            </p>
-            <div className="settings-row">
-                <button className="button button--primary" onClick={() => void updateServer()}>
-                    Update server
-                </button>
-            </div>
-        </div>
     );
 }
 

@@ -886,13 +886,3 @@
     flex-wrap: wrap;
     max-width: 100%;
 }
-
-.server-update {
-    display: grid;
-    gap: 8px;
-    margin: 8px 0 4px;
-}
-
-.server-update .settings-card__text {
-    margin: 0;
-}

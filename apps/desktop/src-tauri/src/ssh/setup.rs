@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{Session, SshError, SshResult, KEY_COMMENT_PREFIX};
 
@@ -229,11 +229,9 @@ impl Session {
         self.run(&format!("{} service {} --config {}", PROGRAM, action, CONFIG), None).await
     }
 
-    /// Installs the server, or starts the one already there. An installed
-    /// server is never replaced here: `outdated` tells whether it runs a
-    /// different program than this app carries, and the user decides
-    /// whether to update it (see [`Session::update_program`]). Returns the
-    /// port it listens on and what it found.
+    /// Installs, updates or just starts the server, so it runs the
+    /// program this app carries. Returns the port it listens on and what
+    /// happened.
     ///
     /// A new install puts the music in `library_dir`. Without one, `ask`
     /// makes it stop (before changing anything) with
@@ -268,27 +266,31 @@ impl Session {
                 self.upload_program(bytes, hash).await?;
                 self.service("install").await?;
 
-                Ok(Ready { port, installed: true, outdated: false })
+                Ok(Ready { port, installed: true, updated: None })
             }
             Some(installed) => {
-                let outdated = program.is_some_and(|(_, hash)| installed.hash.as_deref() != Some(hash));
+                let outdated = program.filter(|(_, hash)| installed.hash.as_deref() != Some(*hash));
 
-                self.service("start").await?;
-                Ok(Ready { port: installed.port, installed: false, outdated })
+                if let Some((bytes, hash)) = outdated {
+                    let from = self.program_version().await;
+                    self.upload_program(bytes, hash).await?;
+                    // install restarts it, and refreshes the unit's paths.
+                    self.service("install").await?;
+                    let to = self.program_version().await;
+
+                    Ok(Ready { port: installed.port, installed: false, updated: Some(Update { from, to }) })
+                } else {
+                    self.service("start").await?;
+                    Ok(Ready { port: installed.port, installed: false, updated: None })
+                }
             }
         }
     }
 
-    /// Replaces the installed server program with `program` and restarts it.
-    pub async fn update_program(&self, program: &[u8], hash: &str) -> SshResult<()> {
-        if self.installed().await?.is_none() {
-            return Err(SshError::other("The server isn't installed."));
-        }
-
-        self.upload_program(program, hash).await?;
-        // install restarts it, and refreshes the unit's paths.
-        self.service("install").await?;
-        Ok(())
+    /// The installed program's version, from `music-server --version`.
+    async fn program_version(&self) -> Option<String> {
+        let output = self.exec(&format!("{} --version", PROGRAM), None).await.ok()?;
+        output.ok().then(|| version_from_output(&output.text())).flatten()
     }
 
     /// The folder offered for the music: `~/Music`, spelled out.
@@ -427,12 +429,25 @@ impl Session {
 pub const MISSING_PROGRAM: &str =
     "This build of the app doesn't include the server program, so it can't set up a server. (Developers: run `pnpm build:server-linux`.)";
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Ready {
     pub port: u16,
     pub installed: bool,
-    /// The installed server runs a different program than this app carries.
-    pub outdated: bool,
+    /// The installed server was replaced with the program this app carries.
+    pub updated: Option<Update>,
+}
+
+/// The versions before and after an update, where the program told them.
+#[derive(Debug, Clone, Serialize)]
+pub struct Update {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// The version in `music-server --version`'s answer ("music-server 0.8.1").
+fn version_from_output(output: &str) -> Option<String> {
+    let version = output.trim().rsplit(' ').next()?;
+    version.starts_with(|c: char| c.is_ascii_digit()).then(|| version.to_string())
 }
 
 #[cfg(test)]
@@ -475,6 +490,14 @@ mod tests {
         assert!(!overlaps("/home/u/.music-server/library", data));
         assert!(!overlaps("/home/u/.music-server/data2", data));
         assert!(!overlaps("/mnt/music", data));
+    }
+
+    #[test]
+    fn reads_the_version() {
+        assert_eq!(version_from_output("music-server 0.8.1
+").as_deref(), Some("0.8.1"));
+        assert_eq!(version_from_output("bash: music-server: not found"), None);
+        assert_eq!(version_from_output(""), None);
     }
 
     #[test]
