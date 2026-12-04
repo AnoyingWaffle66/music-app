@@ -212,6 +212,7 @@ function ConnectedServer() {
     const connection = useServerSession(state => state.connection)!;
     const status = useServerSession(state => state.status);
     const error = useServerSession(state => state.error);
+    const version = useServerSession(state => state.info?.version);
 
     useEffect(() => {
         void refreshServer();
@@ -228,7 +229,10 @@ function ConnectedServer() {
                         <>
                             <StatusDot online />
                             Connected to <strong>{connection.serverName}</strong>
-                            <span className="server-status__meta">{where}</span>
+                            <span className="server-status__meta">
+                                {where}
+                                {version && ` · v${version}`}
+                            </span>
                         </>
                     ) : status.kind === "connecting" ? (
                         <>

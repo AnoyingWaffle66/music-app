@@ -32,6 +32,7 @@ export default function SettingsScreen() {
     const deleted = useDeletedSongs(state => state.songs.length);
     const deletedLoaded = useDeletedSongs(state => state.loaded);
     const [scanning, setScanning] = useState(false);
+    const [serverVersion, setServerVersion] = useState<string | null>(null);
     const uploading = useUploads(state => state.progress);
     const lastUpload = useUploads(state => state.last);
     const cacheLimitMb = useSettings(state => state.cacheLimitMb);
@@ -80,7 +81,13 @@ export default function SettingsScreen() {
             void ensureFolderPermission(false);
             if (!settings().server) return;
             void serverClient()
-                .then(client => client.devices())
+                .then(client => {
+                    void client
+                        .info()
+                        .then(info => setServerVersion(info.version))
+                        .catch(() => {});
+                    return client.devices();
+                })
                 .then(devices => {
                     const me = devices.find(device => device.current);
                     if (me) setName(me.name);
@@ -172,6 +179,7 @@ export default function SettingsScreen() {
                     <>
                         <Line label="Name" value={server.serverName} />
                         <Line label="Address" value={`${server.user}@${server.host}`} />
+                        {serverVersion && <Line label="Version" value={`v${serverVersion}`} />}
                         <Line label="Status" value={statusText} />
                         {sync.running && (
                             <Line
