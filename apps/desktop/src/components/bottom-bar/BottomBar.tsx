@@ -11,9 +11,9 @@ import {
     NextIcon,
     PreviousIcon,
     QueueIcon,
-    RepeatIcon,
     ShuffleIcon,
 } from "../icons/icons";
+import { RepeatButton } from "../player-controls/RepeatButton";
 import { LikeButton } from "../like-button/LikeButton";
 import { PlaybackButton } from "../playback-button/PlaybackButton";
 import { LivePlaybackProgress } from "../playback-progress/LivePlaybackProgress";
@@ -25,6 +25,7 @@ const selectBarState = (snapshot: PlaybackSnapshot) => ({
     state: snapshot.state,
     volume: snapshot.volume,
     looping: snapshot.looping,
+    repeatOne: snapshot.repeatOne,
     shuffle: snapshot.shuffle,
     queueVersion: snapshot.queueVersion,
 });
@@ -91,14 +92,11 @@ export function BottomBar() {
 
             <div className="bottom-bar__center">
                 <div className="bottom-bar__controls">
-                    <IconButton
-                        label="Toggle repeat"
-                        className="repeat-button"
-                        active={playback.looping}
-                        onClick={actions.player.toggleLooping}
-                    >
-                        <RepeatIcon />
-                    </IconButton>
+                    <RepeatButton
+                        looping={playback.looping}
+                        repeatOne={playback.repeatOne}
+                        onClick={actions.player.cycleRepeat}
+                    />
 
                     <IconButton
                         label="Previous track"

@@ -1,0 +1,32 @@
+.card-grid {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-bottom: 28px;
+    /* Always leave room for the scrollbar. Otherwise, with just enough cards
+       to fill the view, it appearing narrows the cards, which shortens the
+       rows so it disappears, which widens them again: the grid shakes. */
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+    scrollbar-color: #2a2a2a transparent;
+}
+
+.card-grid__viewport {
+    position: relative;
+    width: 100%;
+}
+
+.card-grid__row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    display: grid;
+}
+
+.card-grid__empty {
+    color: #888;
+    font-size: 14px;
+    padding: 12px 0;
+}

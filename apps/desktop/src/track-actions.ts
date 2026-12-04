@@ -1,7 +1,10 @@
 import type { Track } from "@music/shared-types";
 import type { ContextMenuItem } from "./components/context-menu/ContextMenu";
 import { setLiked, useCollectionsStore } from "./stores/collections-store";
-import { openAddToPlaylist } from "./stores/ui-store";
+import { albumKey, artistKey, primaryArtist } from "@music/library";
+import { navigate, notify, openAddToPlaylist } from "./stores/ui-store";
+import { isServerTrack, useLibraryStore } from "./stores/library-store";
+import { inDownloadedPlaylist, toggleKeepSong, useOfflineStore } from "./server/offline-playlists";
 import { coverMenuItems } from "./track-edit-actions";
 import type { LibraryActions } from "./use-player-actions";
 
@@ -9,14 +12,15 @@ export function addToPlaylist(track: Track): void {
     openAddToPlaylist([track.id]);
 }
 
-// TODO: wire these up once artist and album pages exist.
-
+/** Opens the page of the song's (first credited) artist. */
 export function goToArtist(track: Track): void {
-    console.info(`[stub] goToArtist: ${track.artist ?? "unknown artist"}`);
+    const name = primaryArtist(track.artist);
+    if (name) navigate({ name: "artist", artistKey: artistKey(name) });
 }
 
+/** Opens the page of the song's album. */
 export function goToAlbum(track: Track): void {
-    console.info(`[stub] goToAlbum: ${track.album ?? "unknown album"}`);
+    if (track.album?.trim()) navigate({ name: "album", albumKey: albumKey(track.album) });
 }
 
 export function addToPlaylistItem(track: Track): ContextMenuItem {
@@ -38,12 +42,42 @@ export function goToItems(track: Track): ContextMenuItem[] {
         {
             label: "Go to artist",
             onSelect: () => goToArtist(track),
-            disabled: !track.artist,
+            disabled: !primaryArtist(track.artist),
         },
         {
             label: "Go to album",
             onSelect: () => goToAlbum(track),
-            disabled: !track.album,
+            disabled: !track.album?.trim(),
+        },
+    ];
+}
+
+/**
+ * "Keep on this device" for a server song: it's saved here to play without
+ * a connection, like the songs of a downloaded playlist.
+ */
+export function keepItems(track: Track): ContextMenuItem[] {
+    if (useLibraryStore.getState().source !== "server" || !isServerTrack(track)) return [];
+
+    if (useOfflineStore.getState().kept.has(track.id)) {
+        return [
+            {
+                label: "Stop keeping on this device",
+                onSelect: () => {
+                    toggleKeepSong(track.id);
+                    if (inDownloadedPlaylist(track.id)) notify("It stays on this device: a downloaded playlist has it.");
+                },
+            },
+        ];
+    }
+
+    return [
+        {
+            label: "Keep on this device",
+            onSelect: () => {
+                toggleKeepSong(track.id);
+                notify(`“${track.title}” will play without a connection`);
+            },
         },
     ];
 }
@@ -58,6 +92,7 @@ export function getTrackMenuItems(
         { label: "Add to queue", onSelect: () => actions.addToQueue(track) },
         addToPlaylistItem(track),
         likeItem(track),
+        ...keepItems(track),
         ...goToItems(track),
         ...coverMenuItems(track),
     ];

@@ -22,6 +22,8 @@ export interface LibraryActions {
     addToQueue: (track: Track) => void;
     /** Queues `track` to play right after the current one. */
     playNext: (track: Track) => void;
+    /** Turns shuffle on and plays `tracks` from a random one. */
+    playShuffled: (source: PlaybackSource, tracks: Track[]) => void;
 }
 
 export type AllPlayerActions = ReturnType<typeof usePlayerActions>;
@@ -62,8 +64,7 @@ export function usePlayerActions(controller: PlaybackControllerDesktop) {
             togglePlayback: () => void togglePlayback(),
             previous: () => void controller.previous(),
             next: () => void controller.next(),
-            toggleLooping: () =>
-                controller.setLooping(!controller.getSnapshot().looping),
+            cycleRepeat: () => mergeSettings(controller.cycleRepeat()),
             toggleShuffle: () => {
                 const shuffle = !controller.getSnapshot().shuffle;
 
@@ -88,6 +89,11 @@ export function usePlayerActions(controller: PlaybackControllerDesktop) {
             togglePlayback: player.togglePlayback,
             addToQueue: track => controller.addToQueue(track),
             removeFromQueue: entryId => controller.removeFromQueue(entryId),
+            clearQueued: () => controller.clearQueued(),
+            moveQueued: (entryId, toIndex) => controller.moveQueued(entryId, toIndex),
+            moveUpcoming: (from, to) => controller.moveUpcoming(from, to),
+            queueUpcoming: (index, position) => controller.queueUpcoming(index, position),
+            removeUpcoming: index => controller.removeUpcoming(index),
         };
 
         const library: LibraryActions = {
@@ -97,6 +103,14 @@ export function usePlayerActions(controller: PlaybackControllerDesktop) {
             },
             addToQueue: queue.addToQueue,
             playNext: track => controller.playNext(track),
+            playShuffled: async (source, tracks) => {
+                if (tracks.length === 0) return;
+
+                controller.setShuffle(true);
+                mergeSettings({ shuffle: true });
+                await controller.playSource(source, tracks, Math.floor(Math.random() * tracks.length));
+                saveTrackStart(controller);
+            },
         };
 
         return { player, queue, library };

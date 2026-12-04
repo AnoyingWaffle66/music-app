@@ -11,7 +11,7 @@ import { isConnected } from "./server-session";
  * Downloaded playlists: the songs of playlists (and Liked Songs) the user
  * marks for download are kept on this device, so they play without a
  * connection. They're saved in the background, and kept current as the
- * playlists change.
+ * playlists change. Single songs can be kept the same way.
  */
 
 /** Stands for Liked Songs among downloaded playlist ids. */
@@ -22,6 +22,8 @@ const RESYNC_DELAY_MS = 3000;
 
 interface OfflineState {
     downloaded: Set<string>;
+    /** Single songs kept on this device (track ids). */
+    kept: Set<string>;
     /** Saving songs: how far along. */
     progress: { done: number; total: number } | null;
     /** Offline: the songs that can play (null while connected: all can). */
@@ -30,6 +32,7 @@ interface OfflineState {
 
 export const useOfflineStore = create<OfflineState>(() => ({
     downloaded: new Set(loadSettings().downloadedPlaylists),
+    kept: new Set(loadSettings().keptSongs),
     progress: null,
     available: null,
 }));
@@ -52,12 +55,40 @@ export function toggleDownload(id: string): void {
     void syncDownloads();
 }
 
-/** The server songs that downloaded playlists contain. */
-function downloadedSongs(): Track[] {
+export function useIsKept(trackId: string): boolean {
+    return useOfflineStore(state => state.kept.has(trackId));
+}
+
+/** Keeps one song on this device, or lets it go (unless a downloaded playlist has it). */
+export function toggleKeepSong(trackId: string): void {
+    const kept = new Set(get().kept);
+
+    if (kept.has(trackId)) kept.delete(trackId);
+    else kept.add(trackId);
+
+    set({ kept });
+    mergeSettings({ keptSongs: [...kept] });
+    void syncDownloads();
+}
+
+/** Whether a downloaded playlist (or Liked Songs) has the song. */
+export function inDownloadedPlaylist(trackId: string): boolean {
     const { downloaded } = get();
     const { playlists, likedTracks } = useCollectionsStore.getState();
+
+    if (downloaded.has(LIKED_DOWNLOAD_ID) && likedTracks.some(like => like.trackId === trackId)) return true;
+
+    return playlists.some(
+        playlist => downloaded.has(playlist.id) && playlist.entries.some(entry => entry.trackId === trackId)
+    );
+}
+
+/** The server songs that downloaded playlists contain, and the songs kept on their own. */
+function downloadedSongs(): Track[] {
+    const { downloaded, kept } = get();
+    const { playlists, likedTracks } = useCollectionsStore.getState();
     const { byId } = useLibraryStore.getState();
-    const ids = new Set<string>();
+    const ids = new Set<string>(kept);
 
     for (const playlist of playlists) {
         if (downloaded.has(playlist.id)) playlist.entries.forEach(entry => ids.add(entry.trackId));

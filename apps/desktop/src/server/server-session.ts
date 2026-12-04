@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
-import { promptDialog } from "../stores/ui-store";
+import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
 
 /**
  * The connection to the user's server: their account on a Linux machine,
@@ -47,6 +47,8 @@ interface ServerSessionState {
     cacheUsage: { bytes: number; files: number; pinnedBytes: number; pinnedFiles: number } | null;
     /** The last failed action, shown in the Server settings. */
     error: string | null;
+    /** The server runs a different server program than this app carries. */
+    outdated: boolean;
 }
 
 /** Module-level so the state survives leaving Settings. */
@@ -60,6 +62,7 @@ export const useServerSession = create<ServerSessionState>(() => ({
     library: null,
     cacheUsage: null,
     error: null,
+    outdated: false,
 }));
 
 const set = useServerSession.setState;
@@ -73,6 +76,7 @@ const STEP_LABELS: Record<string, string> = {
     pairing: "Pairing this device…",
     choosingLibrary: "Choosing the music folder…",
     movingLibrary: "Moving the music folder…",
+    updating: "Updating the server…",
 };
 
 export function stepLabel(step: string): string {
@@ -146,7 +150,8 @@ interface ConnectResult {
     url: string;
     hostKey: string;
     installed: boolean;
-    upgraded: boolean;
+    /** The server runs a different program than this app carries. */
+    outdated: boolean;
     pairingCode: string | null;
 }
 
@@ -185,9 +190,9 @@ function scheduleReconnect(): void {
 }
 
 /**
- * Connects to the configured server: over SSH, making sure the app's server
- * program runs there (installing an upgrade if this app carries a newer
- * one), then through the tunnel, pairing this device if it isn't yet.
+ * Connects to the configured server: over SSH, making sure the server runs
+ * there (an out-of-date one is reported, not replaced: see `updateServer`),
+ * then through the tunnel, pairing this device if it isn't yet.
  * Retries by itself while the server can't be reached. Resolves with
  * whether it's connected.
  */
@@ -233,8 +238,9 @@ async function connect(): Promise<boolean> {
             return reconnectAfterRevoke();
         }
 
-        set({ url: result.url, status: { kind: "online" }, error: null });
+        set({ url: result.url, status: { kind: "online" }, error: null, outdated: result.outdated });
         retryDelay = RETRY_MIN_MS;
+        warnIfOutdated(result.outdated);
         await afterConnected();
         return true;
     } catch (error) {
@@ -248,6 +254,19 @@ async function connect(): Promise<boolean> {
         return false;
     }
 }
+
+/** Whether this run of the app has said the server is out of date. */
+let warnedOutdated = false;
+
+/** Says once per run of the app (not on every reconnect) that the server is out of date. */
+function warnIfOutdated(outdated: boolean): void {
+    if (!outdated || warnedOutdated) return;
+
+    warnedOutdated = true;
+    notify("Your server is out of date. Update it in Settings › Server.", OUTDATED_TOAST_MS);
+}
+
+const OUTDATED_TOAST_MS = 8000;
 
 let revokeRetries = 0;
 
@@ -377,7 +396,14 @@ export async function setUpServer(host: string, user: string, password: string, 
         };
 
         mergeSettings({ server: connection });
-        set({ connection, url: result.url, status: { kind: "online" }, setup: { phase: "idle" }, error: null });
+        set({
+            connection,
+            url: result.url,
+            status: { kind: "online" },
+            setup: { phase: "idle" },
+            error: null,
+            outdated: result.outdated,
+        });
 
         await switchLibrary();
         await afterConnected();
@@ -425,6 +451,7 @@ export async function forgetServer(): Promise<void> {
         devices: null,
         library: null,
         error: null,
+        outdated: false,
     });
 
     if (connection) {
@@ -576,7 +603,72 @@ export async function changeServerLibraryDir(): Promise<boolean> {
     }
 }
 
+/**
+ * Replaces the server program with the one this app carries, after asking.
+ * The server restarts, so every device loses it for a moment.
+ */
+export async function updateServer(): Promise<boolean> {
+    const confirmed = await confirmDialog({
+        title: "Update the server?",
+        message:
+            "The server will run the version that comes with this app. It restarts, so music playing from it " +
+            "on any device may stop for a moment. Other devices with an older app may need updating too.",
+        confirmLabel: "Update server",
+    });
+    if (!confirmed) return false;
+
+    set({ status: { kind: "connecting", step: "updating" } });
+
+    try {
+        await invoke("ssh_update_server");
+        set({ status: { kind: "online" }, error: null, outdated: false });
+        restartEvents();
+        await refreshServer();
+        await reloadLibrary();
+        notify("Server updated");
+        return true;
+    } catch (error) {
+        const connected = await invoke<boolean>("ssh_connected").catch(() => false);
+        if (connected) {
+            set({ status: { kind: "online" }, error: `Couldn't update the server: ${describeServerError(error)}` });
+            restartEvents();
+        } else {
+            set({ status: { kind: "online" } });
+            connectionLost(describeServerError(error));
+        }
+        return false;
+    }
+}
+
 // ---------- Songs saved on this device ----------
+
+/** Applies the saved limit on the cache of played songs (null: automatic). */
+export async function applyCacheLimit(): Promise<void> {
+    const mb = loadSettings().cacheLimitMb;
+
+    try {
+        await invoke("server_cache_configure", { maxBytes: mb === null ? null : mb * 1024 * 1024 });
+    } catch (error) {
+        console.error(`Failed to set the song cache size: ${error}`);
+    }
+}
+
+/** Sets the limit on the cache of played songs, trimming it to fit. */
+export async function setCacheLimit(mb: number | null): Promise<void> {
+    mergeSettings({ cacheLimitMb: mb });
+    await applyCacheLimit();
+    // Trimming runs in the background; give it a moment before re-measuring.
+    setTimeout(() => void loadCacheUsage(), 500);
+}
+
+/** Deletes the songs saved from playing (not kept songs or downloaded playlists). */
+export async function clearSongCache(): Promise<void> {
+    try {
+        await invoke("server_cache_clear");
+    } finally {
+        await loadCacheUsage();
+    }
+}
 
 export async function loadCacheUsage(): Promise<void> {
     try {

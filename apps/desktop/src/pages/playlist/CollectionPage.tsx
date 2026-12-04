@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlaybackSource, Track } from "@music/shared-types";
 import {
     ContextMenu,
@@ -8,6 +8,7 @@ import {
 import { LikedSongsCover, PlaylistCover } from "../../components/playlist-cover/PlaylistCover";
 import { MoreIcon, PlayFilledIcon } from "../../components/icons/icons";
 import { TrackList, type TrackListRow } from "../../components/track-list/TrackList";
+import { ShufflePlayButton } from "../../components/shuffle-play/ShufflePlayButton";
 import { formatTotalDuration, pluralize } from "../../format";
 import { usePlayback } from "../../playback-context";
 import { HISTORY_SOURCE, LIKED_SONGS_SOURCE, playlistSource } from "../../playback-sources";
@@ -95,6 +96,16 @@ function deletedSongMenuItems(song: DeletedSong): ContextMenuItem[] {
 interface CollectionViewProps {
     kind: string;
     title: string;
+    /** Under the title, before the song count (e.g. an album's artist and year). */
+    byline?: React.ReactNode;
+    /**
+     * Between the header and the songs (e.g. an artist's albums). It scrolls
+     * away under the header together with the songs, and `listHeading`
+     * then sticks under the header.
+     */
+    children?: React.ReactNode;
+    /** A heading right above the songs, with `children`. */
+    listHeading?: string;
     cover: React.ReactNode;
     rows: TrackListRow[];
     source: PlaybackSource;
@@ -205,9 +216,12 @@ function EditableTitle({
     );
 }
 
-function CollectionView({
+export function CollectionView({
     kind,
     title,
+    byline,
+    children,
+    listHeading,
     cover,
     rows,
     source,
@@ -222,6 +236,7 @@ function CollectionView({
     const { actions } = usePlayback();
     const menu = useMenuAnchor();
     const [editingTitle, setEditingTitle] = useState(false);
+    const scrollRef = useRef<HTMLDivElement>(null);
 
     const menuItems = [
         ...(onRename ? [{ label: "Rename", onSelect: () => setEditingTitle(true) }] : []),
@@ -243,6 +258,7 @@ function CollectionView({
     );
 
     const playFirst = () => play(rows.findIndex(row => row.track !== null));
+    const playableTracks = useMemo(() => rows.flatMap(row => row.track ?? []), [rows]);
 
     const getMenuItems = useCallback(
         (row: TrackListRow) => [
@@ -268,6 +284,7 @@ function CollectionView({
                         onRename={onRename}
                     />
                     <span className="page__subtitle">
+                        {byline}
                         {pluralize(songCount, "song")}
                         {totalSeconds > 0 && ` · ${formatTotalDuration(totalSeconds)}`}
                         {deletedCount > 0 && ` · ${deletedCount} deleted`}
@@ -284,6 +301,8 @@ function CollectionView({
                         >
                             <PlayFilledIcon />
                         </button>
+
+                        <ShufflePlayButton source={source} tracks={playableTracks} title={title} />
 
                         {downloadId && <DownloadToggle id={downloadId} title={title} />}
 
@@ -303,14 +322,33 @@ function CollectionView({
                 </div>
             </header>
 
-            <TrackList
-                rows={rows}
-                emptyMessage={emptyMessage}
-                onPlay={play}
-                getMenuItems={getMenuItems}
-                onReorder={onReorder}
-                reorderableCount={mainCount}
-            />
+            {children ? (
+                // One scroll area for both, so a scroll gesture flows from
+                // one into the other; the heading and the list's column
+                // headings stick under the page header.
+                <div ref={scrollRef} className="collection-scroll">
+                    <div className="collection-scroll__above">{children}</div>
+                    {listHeading && <h2 className="collection-scroll__heading">{listHeading}</h2>}
+                    <TrackList
+                        rows={rows}
+                        emptyMessage={emptyMessage}
+                        onPlay={play}
+                        getMenuItems={getMenuItems}
+                        onReorder={onReorder}
+                        reorderableCount={mainCount}
+                        scrollParentRef={scrollRef}
+                    />
+                </div>
+            ) : (
+                <TrackList
+                    rows={rows}
+                    emptyMessage={emptyMessage}
+                    onPlay={play}
+                    getMenuItems={getMenuItems}
+                    onReorder={onReorder}
+                    reorderableCount={mainCount}
+                />
+            )}
 
             {menu.anchor && (
                 <ContextMenu

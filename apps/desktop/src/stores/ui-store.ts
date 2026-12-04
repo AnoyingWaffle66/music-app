@@ -15,6 +15,10 @@ export type Page =
     | { name: "songs" }
     | { name: "playlists" }
     | { name: "playlist"; playlistId: string }
+    | { name: "albums" }
+    | { name: "album"; albumKey: string }
+    | { name: "artists" }
+    | { name: "artist"; artistKey: string }
     | { name: "liked" }
     | { name: "history" }
     | { name: "player" }
@@ -26,6 +30,9 @@ export function samePage(a: Page, b: Page): boolean {
     if (a.name === "playlist" && b.name === "playlist") {
         return a.playlistId === b.playlistId;
     }
+
+    if (a.name === "album" && b.name === "album") return a.albumKey === b.albumKey;
+    if (a.name === "artist" && b.name === "artist") return a.artistKey === b.artistKey;
 
     return a.name === b.name;
 }
@@ -251,11 +258,11 @@ export const useToastStore = create<ToastState>(set => ({
  * Shows a short, self-dismissing message at the bottom of the window. A new
  * message replaces the previous one rather than stacking.
  */
-export function notify(message: string): void {
+export function notify(message: string, durationMs = TOAST_DURATION_MS): void {
     const id = ++nextToastId;
 
     useToastStore.setState({ toasts: [{ id, message }] });
-    setTimeout(() => useToastStore.getState().dismiss(id), TOAST_DURATION_MS);
+    setTimeout(() => useToastStore.getState().dismiss(id), durationMs);
 }
 
 /* ---------- Dialogs ---------- */

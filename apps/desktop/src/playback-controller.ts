@@ -16,6 +16,8 @@ export interface PlaybackSnapshot {
     volume: number;
     status: string;
     looping: boolean;
+    /** The current song plays over and over (Next still moves on). */
+    repeatOne: boolean;
     shuffle: boolean;
     // Mirrors PlaybackQueue.getVersion() so React re-renders on queue changes
     // that don't otherwise touch playback state (e.g. "Add to queue").
@@ -47,6 +49,7 @@ export class PlaybackControllerDesktop implements PlaybackController {
         volume: 0.05,
         status: "Fine",
         looping: true,
+        repeatOne: false,
         shuffle: false,
         queueVersion: 0
     };
@@ -290,7 +293,9 @@ export class PlaybackControllerDesktop implements PlaybackController {
             if (this.changingPosition || this.replacingFile) return;
 
             if (finished) {
-                await this.next();
+                // Repeat one: the song starts over instead of moving on.
+                if (this.snapshot.repeatOne && this.queue.getCurrentTrack()) await this.play();
+                else await this.next();
                 return;
             }
 
@@ -494,6 +499,28 @@ export class PlaybackControllerDesktop implements PlaybackController {
         });
     }
 
+    setRepeatOne(repeatOne: boolean): void {
+        this.updateSnapshot({
+            repeatOne
+        });
+    }
+
+    /** The repeat button: off → the whole queue → this song → off. */
+    cycleRepeat(): { looping: boolean; repeatOne: boolean } {
+        const { looping, repeatOne } = this.snapshot;
+
+        if (repeatOne) {
+            this.setRepeatOne(false);
+            this.setLooping(false);
+        } else if (looping) {
+            this.setRepeatOne(true);
+        } else {
+            this.setLooping(true);
+        }
+
+        return { looping: this.snapshot.looping, repeatOne: this.snapshot.repeatOne };
+    }
+
     /** Shuffles or unshuffles the main queue; the priority queue is untouched. */
     setShuffle(shuffle: boolean): void {
         this.queue.setShuffle(shuffle);
@@ -517,6 +544,44 @@ export class PlaybackControllerDesktop implements PlaybackController {
         if (this.queue.removeFromPriority(entryId)) {
             this.updateSnapshot({});
         }
+    }
+
+    /** Empties the queued ("Add to queue") songs. */
+    clearQueued(): void {
+        const entries = this.queue.getPriorityEntries();
+
+        if (entries.length === 0) return;
+
+        entries.forEach(entry => this.queue.removeFromPriority(entry.entryId));
+        this.updateSnapshot({});
+    }
+
+    /** Moves a queued entry to `toIndex` among the queued entries. */
+    moveQueued(entryId: string, toIndex: number): void {
+        if (this.queue.movePriority(entryId, toIndex)) this.updateSnapshot({});
+    }
+
+    /** Moves an upcoming song of the source (positions among the upcoming songs). */
+    moveUpcoming(from: number, to: number): void {
+        if (this.queue.moveUpcoming(from, to)) this.updateSnapshot({});
+    }
+
+    /**
+     * Takes an upcoming song of the source (an index into the playing order)
+     * into the queued songs at `position`.
+     */
+    queueUpcoming(index: number, position: number): void {
+        const track = this.queue.getTracks()[index];
+
+        if (!track || !this.queue.removeUpcoming(index)) return;
+
+        this.queue.insertPriority(track, position);
+        this.updateSnapshot({});
+    }
+
+    /** Takes an upcoming song of the source (an index into the playing order) out of the queue. */
+    removeUpcoming(index: number): void {
+        if (this.queue.removeUpcoming(index)) this.updateSnapshot({});
     }
 
     async playPriorityEntry(entryId: string): Promise<void> {

@@ -14,6 +14,11 @@ interface QueueRowProps {
     actions: QueueActions;
     /** Toggles the menu for a button anchor; opens it for a point. */
     onShowMenu: (row: QueueRowData, anchor: MenuAnchor) => void;
+    /** The row's index in the list, for dragging. */
+    index: number;
+    isDragging: boolean;
+    /** Set for rows that can be dragged to another place in the queue. */
+    onDragStart?: (index: number, event: React.PointerEvent) => void;
 }
 
 export const QueueRow = memo(function QueueRow({
@@ -23,6 +28,9 @@ export const QueueRow = memo(function QueueRow({
     isMenuOpen,
     actions,
     onShowMenu,
+    index,
+    isDragging,
+    onDragStart,
 }: QueueRowProps) {
     const { track } = row;
     const isCurrent = row.kind === "current";
@@ -51,8 +59,11 @@ export const QueueRow = memo(function QueueRow({
                 "queue__item",
                 isCurrent ? "queue__item--active" : "",
                 isMenuOpen ? "queue__item--menu-open" : "",
+                onDragStart ? "queue__item--draggable" : "",
+                isDragging ? "queue__item--dragging" : "",
             ].join(" ")}
             aria-current={isCurrent ? "true" : undefined}
+            onPointerDown={onDragStart ? event => onDragStart(index, event) : undefined}
             onContextMenu={event => {
                 event.preventDefault();
                 onShowMenu(row, pointFromEvent(event));

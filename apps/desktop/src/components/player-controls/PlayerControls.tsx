@@ -6,10 +6,10 @@ import {
     NextIcon,
     PreviousIcon,
     QueueIcon,
-    RepeatIcon,
     ShuffleIcon,
 } from "../icons/icons";
 import { LikeButton } from "../like-button/LikeButton";
+import { RepeatButton } from "./RepeatButton";
 import { VolumeControl } from "./VolumeControl";
 
 /**
@@ -20,7 +20,8 @@ export interface PlayerActions {
     togglePlayback: () => void;
     previous: () => void;
     next: () => void;
-    toggleLooping: () => void;
+    /** Off → repeat the queue → repeat this song. */
+    cycleRepeat: () => void;
     toggleShuffle: () => void;
     setVolume: (volume: number) => void;
 }
@@ -29,6 +30,7 @@ interface PlayerControlsProps {
     state: PlaybackState;
     volume: number;
     looping: boolean;
+    repeatOne: boolean;
     shuffle: boolean;
     hasTracks: boolean;
     currentTrackId: string | undefined;
@@ -41,6 +43,7 @@ export const PlayerControls = memo(function PlayerControls({
     state,
     volume,
     looping,
+    repeatOne,
     shuffle,
     hasTracks,
     currentTrackId,
@@ -55,14 +58,7 @@ export const PlayerControls = memo(function PlayerControls({
             </div>
 
             <div className="player-controls__center">
-                <IconButton
-                    label="Toggle repeat"
-                    className="repeat-button"
-                    active={looping}
-                    onClick={actions.toggleLooping}
-                >
-                    <RepeatIcon />
-                </IconButton>
+                <RepeatButton looping={looping} repeatOne={repeatOne} onClick={actions.cycleRepeat} />
 
                 <IconButton
                     label="Previous track"

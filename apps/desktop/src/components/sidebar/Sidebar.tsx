@@ -19,6 +19,8 @@ import {
 } from "../../playlist-actions";
 import { ContextMenu, useMenuAnchor, type ContextMenuItem } from "../context-menu/ContextMenu";
 import {
+    AlbumIcon,
+    ArtistIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
     DiscIcon,
@@ -199,6 +201,8 @@ export function Sidebar() {
                 <div className="sidebar__section">
                     <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
                     <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
+                    <NavItem page={{ name: "albums" }} icon={<AlbumIcon />} label="Albums" />
+                    <NavItem page={{ name: "artists" }} icon={<ArtistIcon />} label="Artists" />
                     <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
                     {fromServer && (
                         <NavItem page={{ name: "history" }} icon={<HistoryIcon />} label="Recently played" />

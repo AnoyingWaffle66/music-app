@@ -382,3 +382,108 @@
     border-color: #2fbf71;
     color: #2fbf71;
 }
+
+/* ---------- Albums and artists ---------- */
+
+.playlist-card__cover--round > .cover-art {
+    border-radius: 50% !important;
+}
+
+.collection-header__cover--round {
+    border-radius: 50%;
+    overflow: hidden;
+}
+
+.collection-header__link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.collection-header__link:hover {
+    text-decoration: underline;
+}
+
+.collection-header__link:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: 2px;
+}
+
+.artist-albums__heading {
+    margin: 0 0 4px;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.artist-albums__strip {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: #2a2a2a transparent;
+}
+
+/* Fixed width: a long title would otherwise widen its card (and its cover). */
+.artist-albums__strip > .playlist-card {
+    flex: 0 0 148px;
+    width: 148px;
+    min-width: 0;
+}
+
+/* ---------- Content that scrolls away above a song list ---------- */
+
+.collection-scroll {
+    --collection-heading-height: 32px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: #2a2a2a transparent;
+}
+
+.collection-scroll__above {
+    padding-bottom: 16px;
+}
+
+.collection-scroll__heading {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    height: var(--collection-heading-height);
+    margin: 0;
+    background: #000;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: var(--collection-heading-height);
+}
+
+/* The list grows to its full height and scrolls with the page. */
+.track-list--in-page {
+    flex: none;
+}
+
+.track-list--in-page .track-list__scroll {
+    flex: none;
+    overflow: visible;
+}
+
+.track-list--in-page .track-list__header {
+    position: sticky;
+    top: var(--collection-heading-height);
+    z-index: 3;
+    margin-bottom: 0;
+    padding-top: 2px;
+    background: #000;
+}
+
+/* Without a heading above it, the column headings stick at the very top. */
+.collection-scroll__above + .track-list--in-page .track-list__header {
+    top: 0;
+}

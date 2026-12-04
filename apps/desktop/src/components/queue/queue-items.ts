@@ -42,11 +42,13 @@ export function buildRows(
         };
     }
 
-    const priority: QueueRowData[] = priorityEntries.map(entry => ({
+    const priority: QueueRowData[] = priorityEntries.map((entry, position) => ({
         kind: "priority",
         key: entry.entryId,
         track: entry.track,
         entryId: entry.entryId,
+        position,
+        count: priorityEntries.length,
     }));
 
     const mainIndices: number[] = [];
@@ -71,11 +73,17 @@ export function buildRows(
         }
     }
 
-    const main: QueueRowData[] = mainIndices.map(index => ({
+    // Every main row is an upcoming song, in the same order, except the
+    // current main song coming round again after a queued song interrupted it.
+    const upcomingCount = mainIndices.filter(index => index !== currentIndex).length;
+
+    const main: QueueRowData[] = mainIndices.map((index, offset) => ({
         kind: "main",
         key: mainKey(index),
         track: tracks[index],
         index,
+        position: index === currentIndex ? null : offset,
+        count: upcomingCount,
     }));
 
     return { current, priority, main };
@@ -109,7 +117,7 @@ export function buildListItems(
     if (current) pushRow(current);
 
     if (showSections) {
-        items.push({ type: "section", key: "section:priority", label: "Next in queue" });
+        items.push({ type: "section", key: "section:priority", label: "Next in queue", clear: true });
     }
     priority.forEach(pushRow);
 
@@ -133,11 +141,27 @@ export function getQueueMenuItems(
         ...coverMenuItems(row.track),
     ];
 
+    // Menu equivalents of drag-to-reorder, so the queue can also be edited
+    // from the keyboard.
     if (row.kind === "priority") {
-        items.push({
-            label: "Remove from queue",
-            onSelect: () => actions.removeFromQueue(row.entryId),
-        });
+        const { entryId, position, count } = row;
+
+        items.push(
+            { label: "Move up", onSelect: () => actions.moveQueued(entryId, position - 1), disabled: position <= 0 },
+            { label: "Move down", onSelect: () => actions.moveQueued(entryId, position + 1), disabled: position >= count - 1 },
+            { label: "Remove from queue", onSelect: () => actions.removeFromQueue(entryId) }
+        );
+    }
+
+    if (row.kind === "main" && row.position !== null) {
+        const { index, position, count } = row;
+
+        items.push(
+            { label: "Play next", onSelect: () => actions.queueUpcoming(index, 0) },
+            { label: "Move up", onSelect: () => actions.moveUpcoming(position, position - 1), disabled: position <= 0 },
+            { label: "Move down", onSelect: () => actions.moveUpcoming(position, position + 1), disabled: position >= count - 1 },
+            { label: "Remove from queue", onSelect: () => actions.removeUpcoming(index) }
+        );
     }
 
     return items;

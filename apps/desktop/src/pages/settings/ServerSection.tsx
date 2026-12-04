@@ -4,15 +4,20 @@ import type { ServerDevice } from "@music/api-client";
 import { pluralize } from "../../format";
 import {
     changeServerLibraryDir,
+    clearSongCache,
     connectServer,
     loadCacheUsage,
+    setCacheLimit,
     refreshServer,
     renameThisDevice,
     setUpServer,
     stepLabel,
+    updateServer,
     useServerSession,
 } from "../../server/server-session";
-import { notify } from "../../stores/ui-store";
+import { confirmDialog, notify } from "../../stores/ui-store";
+import { CACHE_LIMITS_MB, loadSettings } from "../../settings";
+import { Segmented } from "./Segmented";
 import { RemoveServerButton } from "./RemoveServer";
 import { SyncStatus } from "./SyncStatus";
 import { settingsSectionDomId } from "./settings-sections";
@@ -254,6 +259,8 @@ function ConnectedServer() {
 
             {error && <p className="page__error">{error}</p>}
 
+            {status.kind === "online" && <UpdateServer />}
+
             <SyncStatus />
 
             {status.kind === "online" && <DeviceList />}
@@ -262,6 +269,27 @@ function ConnectedServer() {
 
             <RemoveServerButton />
         </>
+    );
+}
+
+/** Offers to update a server that runs a different version than this app carries. */
+function UpdateServer() {
+    const outdated = useServerSession(state => state.outdated);
+
+    if (!outdated) return null;
+
+    return (
+        <div className="settings-callout server-update">
+            <p className="settings-card__text">
+                Your server runs a different version than the one that comes with this app. Some
+                features may not work until it's updated.
+            </p>
+            <div className="settings-row">
+                <button className="button button--primary" onClick={() => void updateServer()}>
+                    Update server
+                </button>
+            </div>
+        </div>
     );
 }
 
@@ -391,16 +419,82 @@ function Storage() {
                     {cache === null
                         ? "…"
                         : cache.pinnedFiles === 0
-                          ? "None yet. Use Download on a playlist to play it without a connection."
+                          ? "None yet. Use Download on a playlist, or Keep on this device on a song, to play it without a connection."
                           : `${pluralize(cache.pinnedFiles, "song")} · ${formatBytes(cache.pinnedBytes)}`}
                 </dd>
                 <dt>Saved from playing</dt>
+                <dd className="server-info__folder">
+                    <span>
+                        {cache === null
+                            ? "…"
+                            : `${pluralize(cache.files, "song")} · ${formatBytes(cache.bytes)} (oldest cleared as needed)`}
+                    </span>
+                    {cache !== null && cache.files > 0 && (
+                        <button className="button button--secondary" onClick={() => void clearCache()}>
+                            Clear…
+                        </button>
+                    )}
+                </dd>
+                <dt>Keep at most</dt>
                 <dd>
-                    {cache === null
-                        ? "…"
-                        : `${pluralize(cache.files, "song")} · ${formatBytes(cache.bytes)} (cleared as needed)`}
+                    <CacheLimit />
                 </dd>
             </dl>
+        </div>
+    );
+}
+
+async function clearCache(): Promise<void> {
+    const ok = await confirmDialog({
+        title: "Clear songs saved from playing?",
+        message:
+            "They're downloaded again when played. Downloaded playlists and songs kept on this device stay.",
+        confirmLabel: "Clear",
+    });
+
+    if (!ok) return;
+
+    try {
+        await clearSongCache();
+        notify("Cleared songs saved from playing");
+    } catch (error) {
+        notify(`Couldn't clear them: ${error}`);
+    }
+}
+
+const AUTOMATIC = "auto";
+
+function formatLimit(mb: number): string {
+    return mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`;
+}
+
+const CACHE_LIMIT_OPTIONS = [
+    { value: AUTOMATIC, label: "Automatic" },
+    ...CACHE_LIMITS_MB.map(mb => ({ value: String(mb), label: formatLimit(mb) })),
+];
+
+/** How much the songs saved from playing may take. */
+function CacheLimit() {
+    const [limit, setLimit] = useState(() => loadSettings().cacheLimitMb);
+
+    return (
+        <div className="server-cache-limit">
+            <Segmented
+                label="Most the songs saved from playing may take"
+                options={CACHE_LIMIT_OPTIONS}
+                value={limit === null ? AUTOMATIC : String(limit)}
+                onChange={value => {
+                    const mb = value === AUTOMATIC ? null : Number(value);
+
+                    setLimit(mb);
+                    void setCacheLimit(mb);
+                }}
+            />
+            <span className="server-field__hint">
+                {limit === null
+                    ? "A fifth of the free disk space, between 1 and 10 GB."
+                    : "The least recently played are cleared first."}
+            </span>
         </div>
     );
 }

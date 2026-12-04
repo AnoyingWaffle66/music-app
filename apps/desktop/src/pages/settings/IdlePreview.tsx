@@ -29,7 +29,7 @@ const PREVIEW_ACTIONS: PlayerActions = {
     togglePlayback: noop,
     previous: noop,
     next: noop,
-    toggleLooping: noop,
+    cycleRepeat: noop,
     toggleShuffle: noop,
     setVolume: noop,
 };
@@ -227,6 +227,7 @@ export function IdlePreview() {
                                                 state={PlaybackState.PLAYING}
                                                 volume={0.6}
                                                 looping={false}
+                                                repeatOne={false}
                                                 shuffle={false}
                                                 hasTracks
                                                 currentTrackId={

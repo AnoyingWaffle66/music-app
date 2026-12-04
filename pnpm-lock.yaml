@@ -38,6 +38,9 @@ importers:
       '@music/api-client':
         specifier: workspace:^
         version: link:../../packages/api-client
+      '@music/library':
+        specifier: workspace:^
+        version: link:../../packages/library
       '@music/queue':
         specifier: workspace:^
         version: link:../../packages/queue
@@ -102,6 +105,9 @@ importers:
       '@music/api-client':
         specifier: workspace:^
         version: link:../../packages/api-client
+      '@music/library':
+        specifier: workspace:^
+        version: link:../../packages/library
       '@music/queue':
         specifier: workspace:^
         version: link:../../packages/queue

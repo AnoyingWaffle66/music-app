@@ -194,6 +194,7 @@ pub fn run() {
             ssh::commands::ssh_forget,
             ssh::commands::ssh_can_install,
             ssh::commands::ssh_set_library_dir,
+            ssh::commands::ssh_update_server,
             load_file,
             play_file,
             pause_file,

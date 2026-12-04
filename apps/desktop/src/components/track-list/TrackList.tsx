@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Track } from "@music/shared-types";
 import { PlaybackState } from "../../enums/PlaybackState";
@@ -54,6 +54,41 @@ interface TrackListProps {
      * put). Defaults to every row.
      */
     reorderableCount?: number;
+    /**
+     * Scroll with this element (the page around the list) instead of on its
+     * own, for content above the list that scrolls away with it.
+     */
+    scrollParentRef?: RefObject<HTMLElement | null>;
+}
+
+/**
+ * How far the list starts below the top of `parentRef`'s content (0 without
+ * one), kept current as things above it change size.
+ */
+function useOffsetInParent(
+    listRef: RefObject<HTMLElement | null>,
+    parentRef: RefObject<HTMLElement | null> | undefined,
+    /** Whether the list is shown (an empty list renders only a message). */
+    shown: boolean
+): number {
+    const [offset, setOffset] = useState(0);
+
+    useLayoutEffect(() => {
+        const parent = parentRef?.current;
+        const list = listRef.current;
+        if (!parent || !list) return;
+
+        const measure = () =>
+            setOffset(list.getBoundingClientRect().top - parent.getBoundingClientRect().top + parent.scrollTop);
+
+        const observer = new ResizeObserver(measure);
+        observer.observe(parent);
+        for (const child of parent.children) observer.observe(child);
+        measure();
+        return () => observer.disconnect();
+    }, [listRef, parentRef, shown]);
+
+    return offset;
 }
 
 const ROW_HEIGHT = 56;
@@ -82,6 +117,7 @@ export function TrackList({
     getMenuItems,
     onReorder,
     reorderableCount,
+    scrollParentRef,
 }: TrackListProps) {
     const { controller, actions } = usePlayback();
     const { state } = usePlaybackSelector(controller, selectNowPlaying);
@@ -91,9 +127,12 @@ export function TrackList({
     const listRef = useRef<HTMLDivElement>(null);
     const [openMenu, setOpenMenu] = useState<OpenMenu | null>(null);
 
+    const scrollMargin = useOffsetInParent(listRef, scrollParentRef, rows.length > 0);
+
     const virtualizer = useVirtualizer({
         count: rows.length,
-        getScrollElement: () => listRef.current,
+        getScrollElement: () => scrollParentRef?.current ?? listRef.current,
+        scrollMargin,
         estimateSize: () => ROW_HEIGHT,
         getItemKey: index => rows[index].key,
         overscan: OVERSCAN,
@@ -102,6 +141,16 @@ export function TrackList({
     // Rows shift when the list changes (search, removal), which would leave
     // the menu pointing at the wrong row.
     useEffect(() => setOpenMenu(null), [rows]);
+
+    // Scrolling the page moves the rows away from an open menu.
+    useEffect(() => {
+        const parent = scrollParentRef?.current;
+        if (!parent || !openMenu) return;
+
+        const close = () => setOpenMenu(null);
+        parent.addEventListener("scroll", close, { passive: true });
+        return () => parent.removeEventListener("scroll", close);
+    }, [scrollParentRef, openMenu]);
 
     const closeMenu = useCallback(() => setOpenMenu(null), []);
 
@@ -153,7 +202,7 @@ export function TrackList({
     }
 
     return (
-        <div className="track-list">
+        <div className={scrollParentRef ? "track-list track-list--in-page" : "track-list"}>
             <div className="track-list__header track-list__grid">
                 <span className="track-list__number">#</span>
                 <span>Title</span>
@@ -182,7 +231,7 @@ export function TrackList({
                                 <div
                                     key={item.key}
                                     className="track-list__heading"
-                                    style={{ transform: `translateY(${item.start}px)` }}
+                                    style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
                                     role="heading"
                                     aria-level={2}
                                 >
@@ -200,7 +249,7 @@ export function TrackList({
                                 key={item.key}
                                 row={row}
                                 index={item.index}
-                                top={item.start}
+                                top={item.start - scrollMargin}
                                 isCurrent={isCurrent}
                                 isPlaying={isCurrent && isPlaying}
                                 isMenuOpen={openMenu?.key === row.key}

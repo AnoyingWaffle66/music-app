@@ -86,7 +86,9 @@ pub struct ConnectResult {
     url: String,
     host_key: String,
     installed: bool,
-    upgraded: bool,
+    /// The server runs a different program than this app carries; updating
+    /// it is the user's choice (`ssh_update_server`).
+    outdated: bool,
     pairing_code: Option<String>,
     sign_in: SignIn,
 }
@@ -107,7 +109,7 @@ fn progress(app: &AppHandle, step: &str) {
 }
 
 /// Connects to the server (setting it up first if needed), makes sure the
-/// app's server program runs there, and opens the tunnel to it.
+/// server runs there, and opens the tunnel to it.
 #[tauri::command]
 pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'_, Arc<SshState>>) -> Result<ConnectResult, SshError> {
     let target = Target {
@@ -198,7 +200,7 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
         url,
         host_key: live.session.host_key.clone(),
         installed: ready.installed,
-        upgraded: ready.upgraded,
+        outdated: ready.outdated,
         pairing_code,
         sign_in: live.session.sign_in,
     };
@@ -251,6 +253,20 @@ pub async fn ssh_set_library_dir(path: String, state: State<'_, Arc<SshState>>) 
     wait_until_up(&live.url()).await?;
 
     Ok(library.path)
+}
+
+/// Replaces the server program with the one this app carries and restarts
+/// the server, over the current connection. Its port stays, so the tunnel
+/// keeps working.
+#[tauri::command]
+pub async fn ssh_update_server(app: AppHandle, state: State<'_, Arc<SshState>>) -> Result<(), SshError> {
+    let (bytes, hash) = program(&app).ok_or_else(|| SshError::other(super::setup::MISSING_PROGRAM))?;
+    let current = state.current.lock().await;
+    let live = current.as_ref().ok_or_else(|| SshError::other("Not connected to the server."))?;
+
+    live.session.check_platform().await?;
+    live.session.update_program(&bytes, &hash).await?;
+    wait_until_up(&live.url()).await
 }
 
 /// Whether the connection (and so the tunnel) is up.

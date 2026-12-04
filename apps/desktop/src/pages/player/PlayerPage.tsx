@@ -28,6 +28,7 @@ const selectPlayerState = (snapshot: PlaybackSnapshot) => ({
     volume: snapshot.volume,
     status: snapshot.status,
     looping: snapshot.looping,
+    repeatOne: snapshot.repeatOne,
     shuffle: snapshot.shuffle,
     queueVersion: snapshot.queueVersion,
 });
@@ -132,6 +133,7 @@ export function PlayerPage() {
                                 state={playback.state}
                                 volume={playback.volume}
                                 looping={playback.looping}
+                                repeatOne={playback.repeatOne}
                                 shuffle={playback.shuffle}
                                 hasTracks={tracks.length > 0}
                                 currentTrackId={currentTrack?.id}

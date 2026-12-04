@@ -407,11 +407,14 @@ pub fn server_set_active(url: Option<String>, server_id: Option<String>, cache: 
     Ok(())
 }
 
+/// Sets how much the cache of played songs may hold, trimming it to fit;
+/// none chooses from the free disk space.
 #[tauri::command]
-pub fn server_cache_configure(max_bytes: u64, cache: Cache<'_>) {
-    cache.max_bytes.store(max_bytes.max(1), Ordering::Relaxed);
+pub fn server_cache_configure(max_bytes: Option<u64>, cache: Cache<'_>) {
+    let max = max_bytes.map_or_else(|| automatic_max_bytes(&cache.tracks_dir), |bytes| bytes.max(1));
+    cache.max_bytes.store(max, Ordering::Relaxed);
 
-    let (dir, max) = (cache.tracks_dir.clone(), max_bytes);
+    let dir = cache.tracks_dir.clone();
     std::thread::spawn(move || trim_cache(&dir, max, Path::new("")));
 }
 

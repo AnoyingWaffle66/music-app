@@ -5,6 +5,7 @@
     "dependencies": {
         "@expo/vector-icons": "^15.0.2",
         "@music/api-client": "workspace:^",
+        "@music/library": "workspace:^",
         "@music/queue": "workspace:^",
         "@music/shared-types": "workspace:^",
         "@music/sync": "workspace:^",

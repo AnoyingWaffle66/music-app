@@ -10,6 +10,7 @@ import { ALL_SONGS_SOURCE, SEARCH_SOURCE } from "../../playback-sources";
 import { pluralize } from "../../format";
 import { useOnlineSearch } from "../../online/use-online-search";
 import { OnlineResults } from "./OnlineResults";
+import { ShufflePlayButton } from "../../components/shuffle-play/ShufflePlayButton";
 import { RedownloadList } from "./RedownloadList";
 import { deleteMenuItem, redownloadMenuItem } from "../../track-edit-actions";
 import { forgetMenuItem, restoreMenuItem, searchOnlineMenuItem } from "../../deleted-song-actions";
@@ -154,6 +155,14 @@ export function SongsPage() {
                 </div>
 
                 <div className="page__header-actions">
+                    {!showOnline && (
+                        <ShufflePlayButton
+                            source={isSearching ? SEARCH_SOURCE : ALL_SONGS_SOURCE}
+                            tracks={filtered}
+                            title={isSearching ? "the results" : "all songs"}
+                        />
+                    )}
+
                     <label className="search-box">
                         <SearchIcon />
                         <input

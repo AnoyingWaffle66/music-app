@@ -260,3 +260,53 @@
     fill: currentColor;
     stroke: none;
 }
+
+/* ---------- Editing ---------- */
+
+.queue__section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.queue__clear {
+    padding: 2px 10px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: #aaa;
+    font: inherit;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+}
+
+.queue__clear:hover {
+    background: #2a2a2a;
+    color: #fff;
+}
+
+.queue__clear:focus-visible {
+    outline: 2px solid #960000;
+    outline-offset: 1px;
+}
+
+.queue__item--draggable {
+    cursor: grab;
+}
+
+.queue__item--dragging {
+    opacity: 0.45;
+}
+
+.queue__drop-indicator {
+    position: absolute;
+    top: -1px;
+    left: 0;
+    right: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: #ff3232;
+    pointer-events: none;
+}

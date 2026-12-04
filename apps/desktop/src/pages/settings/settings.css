@@ -872,3 +872,27 @@
     font-size: 12.5px;
     line-height: 1.5;
 }
+
+/* ---------- Song cache size ---------- */
+
+.server-cache-limit {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.server-cache-limit .settings-segmented {
+    flex-wrap: wrap;
+    max-width: 100%;
+}
+
+.server-update {
+    display: grid;
+    gap: 8px;
+    margin: 8px 0 4px;
+}
+
+.server-update .settings-card__text {
+    margin: 0;
+}

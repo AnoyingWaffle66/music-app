@@ -12,6 +12,17 @@ interface RowDragOptions {
     rowHeight: number;
     /** `to` is the row's index after the move. Only called when it moves. */
     onDrop: (from: number, to: number) => void;
+    /**
+     * For lists whose rows differ in height or that have sections: the slot
+     * at `y` (from the top of the list's content) for a drag of row `from`.
+     * Replaces the fixed-height computation.
+     */
+    slotAt?: (y: number, from: number) => number;
+    /**
+     * With `slotAt`: called on every drop with the slot itself (even where
+     * it was), instead of `onDrop`.
+     */
+    onDropSlot?: (from: number, slot: number) => void;
 }
 
 // Movement before a press becomes a drag, so clicks and double-clicks still work.
@@ -27,13 +38,13 @@ const AUTOSCROLL_MAX_SPEED_PX = 14;
  *
  * Escape cancels a drag; holding the pointer near the list's edges scrolls.
  */
-export function useRowDrag({ listRef, rowCount, rowHeight, onDrop }: RowDragOptions) {
+export function useRowDrag({ listRef, rowCount, rowHeight, onDrop, slotAt, onDropSlot }: RowDragOptions) {
     const [drag, setDrag] = useState<RowDrag | null>(null);
     const cleanupRef = useRef<(() => void) | null>(null);
 
     // Read inside window listeners, which outlive the render that added them.
-    const latest = useRef({ rowCount, rowHeight, onDrop });
-    latest.current = { rowCount, rowHeight, onDrop };
+    const latest = useRef({ rowCount, rowHeight, onDrop, slotAt, onDropSlot });
+    latest.current = { rowCount, rowHeight, onDrop, slotAt, onDropSlot };
 
     useEffect(() => () => cleanupRef.current?.(), []);
 
@@ -57,7 +68,9 @@ export function useRowDrag({ listRef, rowCount, rowHeight, onDrop }: RowDragOpti
 
                 const rect = list.getBoundingClientRect();
                 const y = pointerY - rect.top + list.scrollTop;
-                const { rowCount, rowHeight } = latest.current;
+                const { rowCount, rowHeight, slotAt } = latest.current;
+
+                if (slotAt) return slotAt(y, from);
 
                 return Math.min(Math.max(Math.round(y / rowHeight), 0), rowCount);
             };
@@ -119,6 +132,13 @@ export function useRowDrag({ listRef, rowCount, rowHeight, onDrop }: RowDragOpti
                 if (!active) return;
 
                 setDrag(null);
+
+                const { onDropSlot } = latest.current;
+
+                if (onDropSlot) {
+                    if (commit) onDropSlot(from, slot);
+                    return;
+                }
 
                 const to = slot > from ? slot - 1 : slot;
 

@@ -107,17 +107,23 @@ interface PlaylistCardProps {
     page: Page;
     /** Set for user playlists, enabling the "More options" button. */
     playlist?: Playlist;
+    /** Shows the "More options" button without a playlist (albums, artists). */
+    showMore?: boolean;
+    /** Round cover (artists). */
+    round?: boolean;
     onPlay?: () => void;
     /** Shared by the right-click menu and the "More options" button. */
     getContextMenuItems: () => ContextMenuItem[];
 }
 
-function PlaylistCard({
+export function PlaylistCard({
     title,
     subtitle,
     cover,
     page,
     playlist,
+    showMore,
+    round,
     onPlay,
     getContextMenuItems,
 }: PlaylistCardProps) {
@@ -136,7 +142,7 @@ function PlaylistCard({
                 aria-label={`Open ${title}`}
             />
 
-            <div className="playlist-card__cover">
+            <div className={`playlist-card__cover ${round ? "playlist-card__cover--round" : ""}`}>
                 {cover}
 
                 {onPlay && (
@@ -154,7 +160,7 @@ function PlaylistCard({
             <span className="playlist-card__title">{title}</span>
             <span className="playlist-card__subtitle">{subtitle}</span>
 
-            {playlist && (
+            {(playlist || showMore) && (
                 <button
                     className="track-list__more-button playlist-card__more"
                     onClick={event => menu.toggleFrom(event.currentTarget)}

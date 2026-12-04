@@ -5,6 +5,7 @@ import { DialogHost } from "./components/dialogs/DialogHost";
 import { ErrorBoundary } from "./components/error-boundary/ErrorBoundary";
 import { Sidebar } from "./components/sidebar/Sidebar";
 import { DownloadsPage } from "./pages/downloads/DownloadsPage";
+import { AlbumPage, AlbumsPage, ArtistPage, ArtistsPage } from "./pages/browse/BrowsePages";
 import { PlayerPage } from "./pages/player/PlayerPage";
 import { HistoryPage, LikedSongsPage, PlaylistPage } from "./pages/playlist/CollectionPage";
 import { PlaylistsPage } from "./pages/playlists/PlaylistsPage";
@@ -56,6 +57,14 @@ function PageView() {
         case "playlist":
             // Keyed so per-playlist state (open menus, scroll) resets.
             return <PlaylistPage key={page.playlistId} playlistId={page.playlistId} />;
+        case "albums":
+            return <AlbumsPage />;
+        case "album":
+            return <AlbumPage key={page.albumKey} albumKey={page.albumKey} />;
+        case "artists":
+            return <ArtistsPage />;
+        case "artist":
+            return <ArtistPage key={page.artistKey} artistKey={page.artistKey} />;
         case "liked":
             return <LikedSongsPage />;
         case "history":

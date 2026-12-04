@@ -227,7 +227,19 @@ export interface UserSettings {
     // Playlists (and "liked" for Liked Songs) whose songs are kept on this
     // device, to play without a connection.
     downloadedPlaylists: string[];
+    // Single songs kept on this device, to play without a connection.
+    keptSongs: string[];
+    // The most the cache of played server songs may hold, in MB; null lets
+    // the app choose from the free disk space.
+    cacheLimitMb: number | null;
+    // Start over at the end of the queue.
+    looping: boolean;
+    // Play the current song over and over.
+    repeatOne: boolean;
 }
+
+/** The cache sizes offered in Settings, in MB (besides automatic). */
+export const CACHE_LIMITS_MB = [256, 512, 1024, 2048, 5120, 10240] as const;
 
 export const IDLE_HIDE_MIN_SECONDS = 1;
 export const IDLE_HIDE_MAX_SECONDS = 3600;
@@ -251,6 +263,10 @@ const DEFAULTS: UserSettings = {
     showVisualizerPage: true,
     server: null,
     downloadedPlaylists: [],
+    keptSongs: [],
+    cacheLimitMb: null,
+    looping: true,
+    repeatOne: false,
 };
 
 function isUserSettings(value: unknown): value is UserSettings {
@@ -291,7 +307,15 @@ function isUserSettings(value: unknown): value is UserSettings {
         typeof settings.showVisualizerPage === 'boolean' &&
         (settings.server === null || isServerConnection(settings.server)) &&
         Array.isArray(settings.downloadedPlaylists) &&
-        settings.downloadedPlaylists.every(id => typeof id === 'string')
+        settings.downloadedPlaylists.every(id => typeof id === 'string') &&
+        Array.isArray(settings.keptSongs) &&
+        settings.keptSongs.every(id => typeof id === 'string') &&
+        (settings.cacheLimitMb === null ||
+            (typeof settings.cacheLimitMb === 'number' &&
+                Number.isFinite(settings.cacheLimitMb) &&
+                settings.cacheLimitMb > 0)) &&
+        typeof settings.looping === 'boolean' &&
+        typeof settings.repeatOne === 'boolean'
     );
 }
 
@@ -349,6 +373,7 @@ export function loadSettings(): UserSettings {
         visualizer: { ...settings.visualizer },
         server: settings.server ? { ...settings.server } : null,
         downloadedPlaylists: [...settings.downloadedPlaylists],
+        keptSongs: [...settings.keptSongs],
     };
 }
 
