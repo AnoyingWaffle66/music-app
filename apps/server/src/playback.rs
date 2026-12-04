@@ -206,7 +206,8 @@ pub fn record_play(state: &AppState, device_id: &str, track_id: &str) -> ApiResu
     Ok(())
 }
 
-/// The most recent plays first.
+/// The most recent plays first, each song once: playing it again moves it
+/// to the top rather than listing it twice.
 pub fn history(state: &AppState, limit: i64) -> ApiResult<Vec<Play>> {
     let limit = limit.clamp(1, MAX_HISTORY_PAGE);
 
@@ -214,6 +215,7 @@ pub fn history(state: &AppState, limit: i64) -> ApiResult<Vec<Play>> {
         db.prepare(
             "SELECT h.track_id, h.played_at, d.name FROM listening_history h
              LEFT JOIN devices d ON d.id = h.device_id
+             WHERE h.id IN (SELECT MAX(id) FROM listening_history GROUP BY track_id)
              ORDER BY h.id DESC LIMIT ?1",
         )?
         .query_map(params![limit], |row| {

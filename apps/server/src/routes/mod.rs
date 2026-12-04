@@ -672,15 +672,16 @@ mod tests {
         assert_eq!(find(&b_id)["online"], false);
         assert_eq!(find(&b_id)["state"], playing);
 
-        // Listening history, newest first, with the device's name.
-        for track in ["t1", "t2"] {
+        // Listening history, newest first, with the device's name. A song
+        // played again moves to the top instead of appearing twice.
+        for track in ["t1", "t2", "t1", "t3", "t2"] {
             let (status, _) = call(&app, Method::POST, "/api/history", Some(&b_token), Some(json!({ "trackId": track }))).await;
             assert_eq!(status, StatusCode::NO_CONTENT);
         }
         next_of(&mut socket, "history").await;
         let (_, history) = call(&app, Method::GET, "/api/history?limit=10", Some(&a_token), None).await;
         let plays: Vec<_> = history.as_array().unwrap().iter().map(|p| p["trackId"].clone()).collect();
-        assert_eq!(plays, [json!("t2"), json!("t1")]);
+        assert_eq!(plays, [json!("t2"), json!("t3"), json!("t1")]);
         assert_eq!(history[0]["deviceName"], "Laptop");
 
         // Leaving makes A offline again, for everyone.
