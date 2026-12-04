@@ -23,6 +23,10 @@ use crate::{
 
 /// Finished jobs stay listed this long for devices that connect late.
 const FINISHED_JOB_TTL_MS: i64 = 10 * 60 * 1000;
+/// Jobs that stopped for the user (no sure match, or failed) stay listed
+/// until they're dismissed or started again, up to this long, so a device
+/// that missed the event (a phone in the background) still offers them.
+const STOPPED_JOB_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 impl From<OnlineError> for ApiError {
     fn from(error: OnlineError) -> Self {
@@ -61,19 +65,24 @@ fn publish_download(state: &AppState, mut update: DownloadUpdate, online: &Onlin
         let mut jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let now = now_ms();
 
-        jobs.retain(|_, (job, at)| !is_finished(job) || now - *at < FINISHED_JOB_TTL_MS);
+        // A new job for the same song replaces the old one's row.
+        jobs.retain(|id, (job, at)| {
+            is_listed(job, *at, now) && (id == &update.job_id || job["recordingId"].as_str() != Some(update.recording_id.as_str()))
+        });
         jobs.insert(update.job_id.clone(), (value.clone(), now));
     }
 
     state.events.publish("download", value);
 }
 
-fn is_finished(job: &Value) -> bool {
+/// Whether a job last updated at `at` is still listed for devices.
+fn is_listed(job: &Value, at: i64, now: i64) -> bool {
     // `DownloadUpdate` flattens its state: `{ jobId, recordingId, state, … }`.
-    matches!(
-        job["state"].as_str(),
-        Some("done" | "failed" | "cancelled" | "needsChoice")
-    )
+    match job["state"].as_str() {
+        Some("done" | "cancelled") => now - at < FINISHED_JOB_TTL_MS,
+        Some("failed" | "needsChoice") => now - at < STOPPED_JOB_TTL_MS,
+        _ => true,
+    }
 }
 
 /// Starts downloading `track` into the library. Returns the job id.
@@ -118,15 +127,14 @@ pub fn cancel_download(state: &AppState, job_id: &str) -> bool {
     true
 }
 
-/// The latest state of recent download jobs.
+/// The latest state of recent download jobs, oldest update first.
 pub fn downloads(state: &AppState) -> Vec<Value> {
     let jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = now_ms();
 
-    jobs.values()
-        .filter(|(job, at)| !is_finished(job) || now - *at < FINISHED_JOB_TTL_MS)
-        .map(|(job, _)| job.clone())
-        .collect()
+    let mut listed: Vec<_> = jobs.values().filter(|(job, at)| is_listed(job, *at, now)).collect();
+    listed.sort_by_key(|(_, at)| *at);
+    listed.into_iter().map(|(job, _)| job.clone()).collect()
 }
 
 /// Replaces song `id`'s audio from a YouTube link, keeping its tags, in the

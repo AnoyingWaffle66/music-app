@@ -46,10 +46,24 @@ function downloadFolder(): string {
     return settings().musicFolder ?? chooseDefaultMusicFolder();
 }
 
+/** Ids of downloads running on the phone, which the server doesn't list. */
+const localJobs = new Set<string>();
+
+export function isLocalJob(jobId: string): boolean {
+    return localJobs.has(jobId);
+}
+
 /** Starts a download and returns its job id; progress arrives as updates. */
 export async function startOnlineDownload(track: OnlineTrack, sourceUrl: string | null): Promise<string> {
     if (usingServer()) return (await serverClient()).startDownload(track, sourceUrl);
-    return Core.call<string>("startDownload", { track, musicFolder: downloadFolder(), sourceUrl });
+    const jobId = await Core.call<string>("startDownload", { track, musicFolder: downloadFolder(), sourceUrl });
+    localJobs.add(jobId);
+    return jobId;
+}
+
+/** The server's recent download jobs, to catch up on events missed while away. */
+export async function serverDownloads(): Promise<(DownloadUpdate & { onlineTrack?: OnlineTrack })[]> {
+    return (await serverClient()).downloads();
 }
 
 /** Whether the job was still there to cancel. */
@@ -125,6 +139,7 @@ export function startOnline(): void {
     started = true;
 
     Core.onDownload<DownloadUpdate>(update => {
+        localJobs.add(update.jobId);
         downloadListeners.forEach(listener => listener(update));
         if (update.state === "done") {
             // Into Android's media index, and the library.

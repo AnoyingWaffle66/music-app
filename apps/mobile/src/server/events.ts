@@ -7,7 +7,7 @@ import { loadDeletedSongs, useDeletedSongs } from "../library/deleted-songs";
 import { refreshLibrary } from "../library/library-store";
 import { syncDownloads } from "../offline/downloads";
 import { applyImportEvent, loadImports, useImports } from "../spotify/import-store";
-import { applyDownloadUpdate, applyRedownloadDone, applyRedownloadUpdate } from "../online/download-store";
+import { applyDownloadUpdate, applyRedownloadDone, applyRedownloadUpdate, syncServerDownloads } from "../online/download-store";
 import { forgetCover } from "../playback/covers";
 import { player } from "../playback/controller";
 import { notify } from "../ui/toast-store";
@@ -34,6 +34,7 @@ function catchUp(): void {
     reloadLibrarySoon();
     void loadCollections().then(() => syncDownloads());
     void loadDevices();
+    void syncServerDownloads();
     refreshHistory();
     if (useDeletedSongs.getState().loaded) void loadDeletedSongs();
     if (useImports.getState().loaded) void loadImports();

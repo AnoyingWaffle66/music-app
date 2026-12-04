@@ -4,10 +4,13 @@ import { notify } from "../ui/toast-store";
 import {
     cancelOnlineDownload,
     cancelSongRedownload,
+    isLocalJob,
     onLocalDownload,
     onLocalRedownload,
     redownloadSong,
+    serverDownloads,
     startOnlineDownload,
+    usingServer,
 } from "./local-online";
 import { describeOnlineError } from "./online-search";
 
@@ -177,6 +180,39 @@ export function applyDownloadUpdate(update: DownloadUpdate & { onlineTrack?: Onl
             return;
         default:
             setJob(recordingId, { ...base, state: update.state });
+    }
+}
+
+/**
+ * Brings the list in line with the server's after (re)connecting: events
+ * sent while the phone was away (in the background, offline) are missed,
+ * which left songs showing "Queued" after the server had stopped to ask
+ * for a source. Rows the server no longer has go; the phone's own stay.
+ */
+export async function syncServerDownloads(): Promise<void> {
+    if (!usingServer()) return;
+    let listed: Awaited<ReturnType<typeof serverDownloads>>;
+    try {
+        listed = await serverDownloads();
+    } catch {
+        return;
+    }
+
+    const known = new Set(listed.map(update => update.jobId));
+    useDownloads.setState(state => ({
+        jobs: Object.fromEntries(
+            Object.entries(state.jobs).filter(([, job]) => job.jobId === null || isLocalJob(job.jobId) || known.has(job.jobId)),
+        ),
+    }));
+
+    // Oldest first, so the latest job for a song wins.
+    for (const update of listed) {
+        const existing = useDownloads.getState().jobs[update.recordingId];
+        // Being started here, or running on the phone: newer than this.
+        if (existing && (existing.jobId === null || isLocalJob(existing.jobId))) continue;
+        // A finished job only matters to the row that was waiting for it.
+        if ((update.state === "done" || update.state === "cancelled") && existing?.jobId !== update.jobId) continue;
+        applyDownloadUpdate(update);
     }
 }
 

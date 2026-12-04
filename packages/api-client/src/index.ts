@@ -6,6 +6,7 @@
  */
 import type {
     DownloaderStatus,
+    DownloadUpdate,
     LikedTrack,
     OnlineError,
     OnlineTrack,
@@ -688,6 +689,18 @@ export class ApiClient {
             sourceUrl,
         });
         return result.jobId;
+    }
+
+    /**
+     * The latest update of each recent download job, oldest first, shaped
+     * like `download` events: to catch up on ones missed while away.
+     */
+    downloads(): Promise<(DownloadUpdate & { onlineTrack?: OnlineTrack })[]> {
+        return this.request(
+            "GET",
+            "/api/downloads",
+            z.array(z.looseObject({}).transform(job => job as unknown as DownloadUpdate & { onlineTrack?: OnlineTrack }))
+        );
     }
 
     async cancelDownload(jobId: string): Promise<boolean> {
