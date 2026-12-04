@@ -97,6 +97,9 @@ export function cancelDownload(recordingId: string): void {
     if (!job) return;
     if (isRestartable(job) || !job.jobId) {
         setJob(recordingId, null);
+        // A stopped job is still dismissed on the server, which drops the
+        // Spotify import songs waiting for it instead of retrying them later.
+        if (job.jobId) dismissStopped(job.jobId);
         return;
     }
     const jobId = job.jobId;
@@ -108,8 +111,16 @@ export function cancelDownload(recordingId: string): void {
         .catch(error => notify(`Couldn't cancel: ${describeOnlineError(error)}`));
 }
 
-/** Clears finished-with-an-error rows. */
+function dismissStopped(jobId: string): void {
+    void cancelOnlineDownload(jobId).catch(() => {});
+}
+
+/** Clears finished-with-an-error rows, dismissing them on the server too. */
 export function clearFailed(): void {
+    for (const job of Object.values(useDownloads.getState().jobs)) {
+        if (isRestartable(job) && job.jobId) dismissStopped(job.jobId);
+    }
+
     useDownloads.setState(state => ({
         jobs: Object.fromEntries(Object.entries(state.jobs).filter(([, job]) => !isRestartable(job))),
     }));

@@ -87,6 +87,37 @@ pub fn start_download(state: &Arc<AppState>, track: OnlineTrack, source_url: Opt
         .start_download(track, root, source_url, move |update| publish_download(&events_state, update, &online))?)
 }
 
+/// Cancels a running download, or dismisses one that stopped to ask for a
+/// source or failed: its row goes away on every device, and Spotify import
+/// songs waiting for it are dropped, so a restart doesn't start them again.
+/// False if there's no such job.
+pub fn cancel_download(state: &AppState, job_id: &str) -> bool {
+    if state.online.cancel_download(job_id) {
+        return true;
+    }
+
+    let job = {
+        let mut jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stopped = jobs
+            .get(job_id)
+            .is_some_and(|(job, _)| matches!(job["state"].as_str(), Some("failed" | "needsChoice")));
+        if !stopped {
+            return false;
+        }
+        jobs.remove(job_id).map(|(job, _)| job)
+    };
+    let Some(job) = job else { return false };
+    let recording_id = job["recordingId"].as_str().unwrap_or_default().to_string();
+
+    crate::spotify_import::drop_waiting(state, &recording_id);
+
+    let update = DownloadUpdate { job_id: job_id.to_string(), recording_id, state: DownloadState::Cancelled };
+    let mut value = serde_json::to_value(&update).unwrap_or_default();
+    value["onlineTrack"] = job["onlineTrack"].clone();
+    state.events.publish("download", value);
+    true
+}
+
 /// The latest state of recent download jobs.
 pub fn downloads(state: &AppState) -> Vec<Value> {
     let jobs = state.downloads.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

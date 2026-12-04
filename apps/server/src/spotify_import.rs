@@ -542,6 +542,24 @@ pub fn on_download(state: &AppState, update: &DownloadUpdate) {
     }
 }
 
+/// The user dismissed the download of `recording_id` after it stopped (no
+/// confident source, or failed): the songs waiting for it are dropped.
+pub fn drop_waiting(state: &AppState, recording_id: &str) {
+    let Ok(all) = items(state) else { return };
+
+    let waiting: Vec<String> = all
+        .into_iter()
+        .filter(|item| {
+            item.status == Status::Downloading && item.online.as_ref().is_some_and(|o| o.recording_id == recording_id)
+        })
+        .map(|item| item.spotify.spotify_id)
+        .collect();
+
+    if let Err(error) = remove(state, &waiting) {
+        eprintln!("Couldn't drop the import songs waiting for {}: {:?}", recording_id, error);
+    }
+}
+
 /// After a restart: matching and downloads that were running start again.
 pub fn resume(state: &Arc<AppState>) {
     if let Ok(all) = items(state) {
@@ -690,6 +708,16 @@ mod tests {
         assert_eq!(left, ["e"]);
         cancel_all(&state).unwrap();
         assert!(items(&state).unwrap().is_empty());
+
+        // Dismissing a download that stopped drops the songs waiting for it
+        // (only those), so a restart doesn't start them again.
+        let f = ImportItem { spotify: spotify("f"), status: Status::Downloading, online: Some(online_track("rf")), error: None, targets: vec![target(5)] };
+        let g = ImportItem { spotify: spotify("g"), status: Status::Downloading, online: Some(online_track("rg")), error: None, targets: vec![target(6)] };
+        save(&state, &f).unwrap();
+        save(&state, &g).unwrap();
+        drop_waiting(&state, "rf");
+        let left: Vec<_> = items(&state).unwrap().into_iter().map(|i| i.spotify.spotify_id).collect();
+        assert_eq!(left, ["g"]);
     }
 
     fn track_stub() -> music_core::track::Track {

@@ -107,8 +107,11 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         if (!job) return;
 
         if (isRestartable(job) || !job.jobId) {
-            // Nothing running in the backend; just clear the row.
+            // Nothing running in the backend: clear the row. A stopped job is
+            // still dismissed there, so the server drops Spotify import songs
+            // waiting for it instead of starting them again after a restart.
             set(state => ({ jobs: withJob(state.jobs, recordingId, null) }));
+            if (job.jobId) void cancelDownload(job.jobId).catch(() => {});
             return;
         }
 

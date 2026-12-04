@@ -98,7 +98,7 @@ pub async fn downloads(_d: CurrentDevice, State(state): AppStateRef) -> Json<Vec
 }
 
 pub async fn cancel_download(_d: CurrentDevice, State(state): AppStateRef, Path(job_id): Path<String>) -> StatusCode {
-    if state.online.cancel_download(&job_id) {
+    if online::cancel_download(&state, &job_id) {
         StatusCode::NO_CONTENT
     } else {
         StatusCode::NOT_FOUND
