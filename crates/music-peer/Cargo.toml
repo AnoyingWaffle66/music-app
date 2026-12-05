@@ -9,6 +9,34 @@ publish = false
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "sync", "time", "macros", "fs", "io-util"] }
+blake3 = "1"
+base64 = "0.22"
+getrandom = "0.3"
+
+# Mutual TLS between paired devices: each has a self-signed Ed25519
+# certificate, and its device id is the certificate's hash. aws-lc-rs is the
+# provider reqwest already uses (and builds for Android).
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+reqwest = { workspace = true, features = ["stream"] }
+# Pairing: a short code, made safe against guessing by a PAKE.
+spake2 = "0.4"
+
+# Serving peers.
+axum = { version = "0.8", default-features = false, features = ["json", "query", "tokio", "http1"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "service"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
+futures-util = { version = "0.3", default-features = false }
+bytes = "1"
+
+# Finding peers on the network.
+mdns-sd = { version = "0.13", features = ["async"] }
+if-addrs = "0.13"
 
 [dev-dependencies]
 tempfile = "3"
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

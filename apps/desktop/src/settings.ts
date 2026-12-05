@@ -226,6 +226,9 @@ export interface UserSettings {
     // The user's server, or null when this device has none. With one, the
     // library is the server's (and this device's songs sync to it).
     server: ServerConnection | null;
+    // Syncing with this person's other devices on the same network, with
+    // no server (Settings > Sync devices). Never on together with a server.
+    peer: boolean;
     // Playlists (and "liked" for Liked Songs) whose songs are kept on this
     // device, to play without a connection.
     downloadedPlaylists: string[];
@@ -265,6 +268,7 @@ const DEFAULTS: UserSettings = {
     showVisualizerPage: true,
     downloadsPaused: false,
     server: null,
+    peer: false,
     downloadedPlaylists: [],
     keptSongs: [],
     cacheLimitMb: null,
@@ -310,6 +314,7 @@ function isUserSettings(value: unknown): value is UserSettings {
         typeof settings.showVisualizerPage === 'boolean' &&
         typeof settings.downloadsPaused === 'boolean' &&
         (settings.server === null || isServerConnection(settings.server)) &&
+        typeof settings.peer === 'boolean' &&
         Array.isArray(settings.downloadedPlaylists) &&
         settings.downloadedPlaylists.every(id => typeof id === 'string') &&
         Array.isArray(settings.keptSongs) &&

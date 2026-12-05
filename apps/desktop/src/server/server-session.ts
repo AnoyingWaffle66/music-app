@@ -360,6 +360,16 @@ function askLibraryDir(suggested: string): Promise<string | null> {
  * joins the existing server without asking.
  */
 export async function setUpServer(host: string, user: string, password: string, port = 22): Promise<boolean> {
+    if (loadSettings().peer) {
+        set({
+            setup: {
+                phase: "error",
+                message: "This device syncs with your other devices directly. Use Move to a server under Sync devices instead.",
+            },
+        });
+        return false;
+    }
+
     set({ setup: { phase: "working", step: "connecting" } });
 
     try {

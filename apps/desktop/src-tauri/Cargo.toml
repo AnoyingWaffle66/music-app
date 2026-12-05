@@ -31,6 +31,8 @@ rodio = { version = "0.23", default-features = false, features = [
 # crates/music-core, shared with the server; this crate wraps them in
 # Tauri commands and adds playback and OS integration.
 music-core.workspace = true
+# Syncing with this person's other devices on the same network, no server.
+music-peer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

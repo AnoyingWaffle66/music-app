@@ -2,6 +2,7 @@ mod audio;
 mod commands;
 mod media_controls;
 mod online;
+mod peer;
 mod server_cache;
 mod server_credentials;
 mod spotify;
@@ -138,6 +139,7 @@ pub fn run() {
             app.manage(spotify::create_client(app.handle())?);
             app.manage(Arc::new(server_cache::ServerCache::new(app.handle())?));
             app.manage(Arc::new(ssh::SshState::default()));
+            app.manage(peer::PeerState::default());
             media_controls::init(app.handle());
             Ok(())
         })
@@ -199,6 +201,22 @@ pub fn run() {
             ssh::commands::ssh_forget,
             ssh::commands::ssh_can_install,
             ssh::commands::ssh_set_library_dir,
+            peer::peer_start,
+            peer::peer_status,
+            peer::peer_create,
+            peer::peer_open_pairing,
+            peer::peer_close_pairing,
+            peer::peer_pairable,
+            peer::peer_join,
+            peer::peer_run,
+            peer::peer_document,
+            peer::peer_sync_now,
+            peer::peer_add_address,
+            peer::peer_remove_address,
+            peer::peer_remove_device,
+            peer::peer_rename,
+            peer::peer_leave,
+            peer::peer_record_moved,
             load_file,
             play_file,
             pause_file,

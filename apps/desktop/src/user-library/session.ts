@@ -2,7 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UserLibraryStore } from "@music/shared-types";
 import { serverClient } from "../server/server-session";
 import { loadSettings } from "../settings";
-import { LocalJsonUserLibraryStore, ServerUserLibraryStore, type UserLibraryFile } from "@music/sync";
+import {
+    LocalJsonUserLibraryStore,
+    PeerUserLibraryStore,
+    ServerUserLibraryStore,
+    type UserLibraryFile,
+} from "@music/sync";
+import { desktopPeerLibrary } from "../peer/peer-library";
 
 /**
  * There are no accounts: on its own, a device's playlists belong to a
@@ -17,12 +23,16 @@ export const userLibraryFile: UserLibraryFile = {
     write: (userId, contents) => invoke("write_user_library", { userId, contents }),
 };
 
-/** The store for where the library comes from now (see Settings > Server). */
+/** The store for where the library comes from now (see Settings > Server and Sync devices). */
 export function createUserLibraryStore(): UserLibraryStore {
     const settings = loadSettings();
 
     if (settings.server) {
         return new ServerUserLibraryStore(settings.server.serverId, serverClient);
+    }
+
+    if (settings.peer) {
+        return new PeerUserLibraryStore(desktopPeerLibrary);
     }
 
     return createLocalUserLibraryStore();

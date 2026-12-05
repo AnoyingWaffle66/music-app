@@ -33,6 +33,7 @@ import { startServerEvents, stopServerEvents } from "./server/server-events";
 import { handleRemoteCommands, useServerPlaybackSync } from "./server/playback-sync";
 import { setUpTrackEditing } from "./track-edit-actions";
 import { setUpDeletedSongs } from "./deleted-song-actions";
+import { resumePeerSync, syncPeersNow } from "./peer/peer-session";
 
 import "./App.css";
 
@@ -106,6 +107,8 @@ function App() {
     useEffect(() => listenForDownloads(), []);
     useEffect(() => setUpDeletedSongs(), []);
     useEffect(() => applySavedDownloadPause(), []);
+    // Syncing with the person's other devices, if it's on.
+    useEffect(() => resumePeerSync(), []);
     // Picks up a Spotify import that was interrupted by closing the app.
     useEffect(() => resumeSpotifyImport(), []);
     // Cover changes and re-downloads swap files under the player.
@@ -126,6 +129,7 @@ function App() {
     // Other devices change the server's playlists; catch up on return.
     useEffect(() => {
         const onFocus = () => {
+            syncPeersNow();
             if (!hasServer()) return;
             void refreshCollectionsQuietly();
             void refreshDeletedSongs();

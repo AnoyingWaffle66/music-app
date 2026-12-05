@@ -1,9 +1,10 @@
-import { DiscIcon, DownloadIcon, FolderIcon, ServerIcon, VisualizerIcon } from "../../components/icons/icons";
+import { DevicesIcon, DiscIcon, DownloadIcon, FolderIcon, ServerIcon, VisualizerIcon } from "../../components/icons/icons";
 
 /** The Settings page's sections, in page order, as listed in the settings sidebar. */
 export const SETTINGS_SECTIONS = [
     { id: "music-folder", label: "Music folder", icon: FolderIcon },
     { id: "server", label: "Server", icon: ServerIcon },
+    { id: "devices", label: "Sync devices", icon: DevicesIcon },
     { id: "player", label: "Player", icon: DiscIcon },
     { id: "visualizer", label: "Visualizer", icon: VisualizerIcon },
     { id: "spotify", label: "Import from Spotify", icon: DownloadIcon },

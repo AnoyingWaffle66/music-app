@@ -886,3 +886,13 @@
     flex-wrap: wrap;
     max-width: 100%;
 }
+
+/* Sync devices: the pairing code, big enough to read across the room. */
+.peer-code {
+    margin: 8px 0;
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    user-select: all;
+}

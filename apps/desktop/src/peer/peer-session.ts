@@ -1,0 +1,329 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { create } from "zustand";
+import { loadSettings, mergeSettings } from "../settings";
+import { refreshCollectionsQuietly, switchCollectionsToCurrentMode } from "../stores/collections-store";
+import { notify } from "../stores/ui-store";
+import { LOCAL_USER_ID, userLibraryFile } from "../user-library/session";
+
+/**
+ * Peer sync: this device and the person's other devices on the same
+ * network keep one library (playlists, likes, deleted songs and the songs
+ * themselves) with no server. The native side (src-tauri/src/peer.rs) runs
+ * the node; this keeps its status for Settings and reacts to its events.
+ *
+ * Peer sync and a server are never on together: moving to a server is a
+ * one-way step (see move-to-server.ts).
+ */
+
+/** As `music_peer::node::Status`. */
+export interface PeerStatus {
+    deviceId: string;
+    deviceName: string;
+    port: number;
+    addresses: string[];
+    enabled: boolean;
+    devices: PeerDevice[];
+    pairingCode: string | null;
+    pairingExpiresInSecs: number | null;
+    manualAddresses: string[];
+    movedToServer: { serverId: string; host: string; at: string } | null;
+}
+
+export interface PeerDevice {
+    id: string;
+    name: string;
+    thisDevice: boolean;
+    online: boolean;
+    lastSyncAt: string | null;
+    error: string | null;
+}
+
+/** A device nearby showing a pairing code. */
+export interface PairableDevice {
+    deviceId: string;
+    name: string;
+    address: string;
+}
+
+interface PeerSessionState {
+    status: PeerStatus | null;
+    pairable: PairableDevice[];
+    busy: boolean;
+    error: string | null;
+}
+
+export const usePeerSession = create<PeerSessionState>(() => ({
+    status: null,
+    pairable: [],
+    busy: false,
+    error: null,
+}));
+
+const set = usePeerSession.setState;
+
+export function isPeerMode(): boolean {
+    return loadSettings().peer;
+}
+
+let starting: Promise<PeerStatus> | null = null;
+let listening = false;
+
+/** Starts this device's node (once) and listens to it. */
+export function startPeerNode(): Promise<PeerStatus> {
+    starting ??= (async () => {
+        listenToNode();
+        const name = await invoke<string>("default_device_name").catch(() => "Desktop");
+        const status = await invoke<PeerStatus>("peer_start", { deviceName: name });
+        set({ status });
+        return status;
+    })().catch(error => {
+        starting = null;
+        throw error;
+    });
+
+    return starting;
+}
+
+function listenToNode(): void {
+    if (listening) return;
+    listening = true;
+
+    void listen("peer:status", () => void refreshPeerStatus());
+    void listen("peer:changed", () => void onLibraryChanged());
+    void listen("peer:removed", () => void onRemoved());
+    void listen("peer:paired", () => notify("A device joined this library"));
+    void listen("peer:moved", () => void onMoved());
+}
+
+const changedListeners = new Set<() => void>();
+
+/** Runs `listener` whenever another device changed the library. */
+export function onPeerLibraryChanged(listener: () => void): () => void {
+    changedListeners.add(listener);
+    return () => changedListeners.delete(listener);
+}
+
+async function onLibraryChanged(): Promise<void> {
+    if (!isPeerMode()) return;
+    await refreshCollectionsQuietly();
+    for (const listener of changedListeners) listener();
+}
+
+async function onRemoved(): Promise<void> {
+    if (!isPeerMode()) return;
+    await leavePeerSync();
+    notify("Another device removed this one from the library. It keeps its playlists and songs.");
+}
+
+const movedListeners = new Set<() => void>();
+
+/** Runs `listener` when another device moved the library to a server. */
+export function onPeerLibraryMoved(listener: () => void): () => void {
+    movedListeners.add(listener);
+    return () => movedListeners.delete(listener);
+}
+
+async function onMoved(): Promise<void> {
+    await refreshPeerStatus();
+    for (const listener of movedListeners) listener();
+}
+
+export async function refreshPeerStatus(): Promise<void> {
+    try {
+        set({ status: await invoke<PeerStatus>("peer_status") });
+    } catch {
+        // Not started yet.
+    }
+}
+
+/** At launch: picks peer sync up where it was. */
+export function resumePeerSync(): void {
+    if (!isPeerMode()) return;
+
+    void startPeerNode()
+        .then(status => {
+            // The logs were lost (or removed by hand): back to this device's own library.
+            if (!status.enabled) {
+                mergeSettings({ peer: false });
+                void switchCollectionsToCurrentMode();
+            }
+        })
+        .catch(error => {
+            console.error(`Couldn't start syncing with other devices: ${error}`);
+            set({ error: `Couldn't start syncing with other devices: ${error}` });
+        });
+}
+
+/** Asks the other devices for changes now (the window came to the front). */
+export function syncPeersNow(): void {
+    if (isPeerMode()) void invoke("peer_sync_now").catch(() => {});
+}
+
+const DELETED_SONGS_KEY = "music-deleted-songs";
+
+/** This device's own playlists, likes and deleted songs, to start or join a library with. */
+async function localSeed(): Promise<unknown> {
+    const raw = await userLibraryFile.read(LOCAL_USER_ID);
+    const document = raw ? (JSON.parse(raw) as { playlists?: unknown[]; likedTracks?: unknown[] }) : {};
+
+    let deletedSongs: unknown[] = [];
+    try {
+        const stored: unknown = JSON.parse(localStorage.getItem(DELETED_SONGS_KEY) ?? "[]");
+        if (Array.isArray(stored)) deletedSongs = stored;
+    } catch {
+        // Unreadable: start without.
+    }
+
+    return {
+        playlists: document.playlists ?? [],
+        likedTracks: document.likedTracks ?? [],
+        deletedSongs,
+    };
+}
+
+async function busy<T>(action: () => Promise<T>): Promise<T | null> {
+    set({ busy: true, error: null });
+    try {
+        return await action();
+    } catch (error) {
+        set({ error: String(error) });
+        return null;
+    } finally {
+        set({ busy: false });
+    }
+}
+
+async function enterPeerMode(): Promise<void> {
+    mergeSettings({ peer: true });
+    await refreshPeerStatus();
+    await switchCollectionsToCurrentMode();
+    for (const listener of changedListeners) listener();
+}
+
+/** Starts a library on this device, for others to join. */
+export async function startPeerSync(): Promise<boolean> {
+    if (loadSettings().server) {
+        set({ error: "This device uses a server. Remove it first to sync with devices directly." });
+        return false;
+    }
+
+    const done = await busy(async () => {
+        await startPeerNode();
+        set({ status: await invoke<PeerStatus>("peer_create", { seed: await localSeed() }) });
+        await enterPeerMode();
+        return true;
+    });
+    return done ?? false;
+}
+
+/** Joins the library of the device at `address`, with the code it shows. */
+export async function joinPeerLibrary(address: string, code: string): Promise<boolean> {
+    if (loadSettings().server) {
+        set({ error: "This device uses a server. Remove it first to sync with devices directly." });
+        return false;
+    }
+
+    const done = await busy(async () => {
+        await startPeerNode();
+        set({ status: await invoke<PeerStatus>("peer_join", { address, code, seed: await localSeed() }) });
+        await enterPeerMode();
+        notify("Joined. Playlists and songs are syncing.");
+        return true;
+    });
+    return done ?? false;
+}
+
+/**
+ * Stops syncing. This device keeps the library as it is now, as its own
+ * (the same as before peer sync: one document and the deleted list).
+ */
+export async function leavePeerSync(): Promise<boolean> {
+    const done = await busy(async () => {
+        const document = await invoke<{
+            playlists: unknown[];
+            likedTracks: unknown[];
+            deletedSongs: unknown[];
+        }>("peer_document").catch(() => null);
+
+        if (document) {
+            await userLibraryFile.write(
+                LOCAL_USER_ID,
+                JSON.stringify(
+                    {
+                        version: 1,
+                        userId: LOCAL_USER_ID,
+                        playlists: document.playlists,
+                        likedTracks: document.likedTracks,
+                    },
+                    null,
+                    2,
+                ),
+            );
+            localStorage.setItem(DELETED_SONGS_KEY, JSON.stringify(document.deletedSongs));
+        }
+
+        set({ status: await invoke<PeerStatus>("peer_leave") });
+        mergeSettings({ peer: false });
+        await switchCollectionsToCurrentMode();
+        for (const listener of changedListeners) listener();
+        return true;
+    });
+    return done ?? false;
+}
+
+export async function openPairing(): Promise<void> {
+    await busy(async () => set({ status: await invoke<PeerStatus>("peer_open_pairing") }));
+}
+
+export async function closePairing(): Promise<void> {
+    await invoke("peer_close_pairing").catch(() => {});
+    await refreshPeerStatus();
+}
+
+export async function removePeerDevice(deviceId: string): Promise<void> {
+    await busy(async () => set({ status: await invoke<PeerStatus>("peer_remove_device", { deviceId }) }));
+}
+
+export async function renamePeerDevice(name: string): Promise<boolean> {
+    const done = await busy(async () => {
+        set({ status: await invoke<PeerStatus>("peer_rename", { name }) });
+        return true;
+    });
+    return done ?? false;
+}
+
+export async function addPeerAddress(address: string): Promise<boolean> {
+    const done = await busy(async () => {
+        set({ status: await invoke<PeerStatus>("peer_add_address", { address }) });
+        return true;
+    });
+    return done ?? false;
+}
+
+export async function removePeerAddress(address: string): Promise<void> {
+    await busy(async () => set({ status: await invoke<PeerStatus>("peer_remove_address", { address }) }));
+}
+
+/** Looks for devices showing a code while `active`; returns a stop function. */
+export function watchPairableDevices(): () => void {
+    let stopped = false;
+
+    const poll = async () => {
+        if (stopped) return;
+        try {
+            await startPeerNode();
+            set({ pairable: await invoke<PairableDevice[]>("peer_pairable") });
+        } catch {
+            // Try again next time.
+        }
+        if (!stopped) timer = setTimeout(poll, 2000);
+    };
+
+    let timer = setTimeout(poll, 0);
+
+    return () => {
+        stopped = true;
+        clearTimeout(timer);
+    };
+}
