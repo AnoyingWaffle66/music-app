@@ -99,7 +99,6 @@ export function useBouncingCard(
         const card = cardRef.current;
 
         if (!active || !stage || !card) return;
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
         // Start where the card is now. The Settings preview is scaled down, so
         // convert from screen pixels to the stage's own layout pixels.
