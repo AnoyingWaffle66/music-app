@@ -81,6 +81,6 @@ Expo Go won't work for the phone app, because of its native modules (SSH, and `c
 - `cargo install cargo-ndk`
 - the Android NDK, which comes with Android Studio
 
-Then build with `pnpm --filter @music/mobile android`, and run `pnpm dev:mobile`. A release APK comes from `./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a` in `apps/mobile/android`. EAS cloud builds would need Rust and cargo-ndk installed on the build machine first.
+Then build with `pnpm --filter @music/mobile android`, and run `pnpm dev:mobile`. A release APK comes from `./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a` in `apps/mobile/android`. It's signed with the app's own key, which stays outside the repo: put its path, alias and passwords in `~/.gradle/gradle.properties` as `MUSIC_RELEASE_STORE_FILE`, `MUSIC_RELEASE_STORE_PASSWORD`, `MUSIC_RELEASE_KEY_ALIAS` and `MUSIC_RELEASE_KEY_PASSWORD` (see `apps/mobile/plugins/with-android-release-signing.js`). Without them, a release build stops. Keep a backup of the key: an APK signed with any other key can't update installed copies. EAS cloud builds would need Rust and cargo-ndk installed on the build machine first.
 
 `pnpm dev:server` runs a server locally with `apps/server/server.dev.toml`. It keeps its data in `apps/server/dev-data/` and its music in `apps/server/dev-library/`.

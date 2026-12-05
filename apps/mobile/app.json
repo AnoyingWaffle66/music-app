@@ -47,6 +47,7 @@
           ]
         }
       ],
+      "./plugins/with-android-release-signing.js",
       [
         "./plugins/with-android-accent.js",
         {
