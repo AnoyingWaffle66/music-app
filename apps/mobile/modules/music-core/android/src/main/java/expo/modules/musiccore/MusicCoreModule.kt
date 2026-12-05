@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -41,11 +42,16 @@ class MusicCoreModule : Module() {
   private var trashLauncher: AppContextActivityResultLauncher<TrashInput, Boolean>? = null
   private var allFilesLauncher: AppContextActivityResultLauncher<AllFilesAccessInput, Boolean>? = null
 
+  /** Held while peer sync looks for devices: Android drops mDNS packets without it. */
+  private var multicastLock: WifiManager.MulticastLock? = null
+
   private val listener = object : NativeCore.Listener {
     override fun onEvent(name: String, json: String) {
       when (name) {
         "download:update" -> sendEvent("onDownload", mapOf("json" to json))
         "redownload:update" -> sendEvent("onRedownload", mapOf("json" to json))
+        "peer:status", "peer:changed", "peer:removed", "peer:paired", "peer:moved", "peer:files" ->
+          sendEvent("onPeer", mapOf("name" to name, "json" to json))
         // The Spotify login: Spotify redirects back to music-core's
         // loopback port once the user approves.
         "open-url" -> {
@@ -71,7 +77,7 @@ class MusicCoreModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MusicCore")
 
-    Events("onDownload", "onRedownload")
+    Events("onDownload", "onRedownload", "onPeer")
 
     RegisterActivityContracts {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -99,6 +105,26 @@ class MusicCoreModule : Module() {
         val youtubeDl = YoutubeDL.getInstance()
         youtubeDl.updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
         youtubeDl.version(context)
+      }
+    }
+
+    /**
+     * Peer sync finds devices with mDNS (multicast), which Android filters
+     * out unless an app holds a multicast lock. Held while the app is open
+     * and syncing with devices; released in the background to save battery.
+     */
+    Function("setPeerDiscovery") { on: Boolean ->
+      if (on) {
+        if (multicastLock?.isHeld != true) {
+          val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+          multicastLock = wifi.createMulticastLock("music-peer").apply {
+            setReferenceCounted(false)
+            acquire()
+          }
+        }
+      } else {
+        multicastLock?.takeIf { it.isHeld }?.release()
+        multicastLock = null
       }
     }
 

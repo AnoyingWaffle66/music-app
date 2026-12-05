@@ -25,7 +25,9 @@ interface MusicCoreNative {
     scanFiles(paths: string[]): Promise<(string | null)[]>;
     trash(paths: string[]): Promise<string[] | null>;
     untrash(uris: string[]): Promise<boolean>;
+    setPeerDiscovery(on: boolean): void;
     addListener(event: "onDownload" | "onRedownload", listener: (event: { json: string }) => void): EventSubscription;
+    addListener(event: "onPeer", listener: (event: { name: string; json: string }) => void): EventSubscription;
 }
 
 const native = requireNativeModule<MusicCoreNative>("MusicCore");
@@ -131,4 +133,14 @@ export function onDownload<T>(listener: (update: T) => void): EventSubscription 
 
 export function onRedownload<T>(listener: (update: T) => void): EventSubscription {
     return native.addListener("onRedownload", event => listener(JSON.parse(event.json) as T));
+}
+
+/** Peer sync's events: `peer:status`, `peer:changed`, `peer:removed`, `peer:paired`, `peer:moved`, `peer:files`. */
+export function onPeer(listener: (name: string, payload: unknown) => void): EventSubscription {
+    return native.addListener("onPeer", event => listener(event.name, JSON.parse(event.json) as unknown));
+}
+
+/** Lets mDNS through while peer sync looks for devices (see MusicCoreModule.kt). */
+export function setPeerDiscovery(on: boolean): void {
+    native.setPeerDiscovery(on);
 }

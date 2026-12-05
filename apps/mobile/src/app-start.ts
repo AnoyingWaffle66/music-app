@@ -9,6 +9,7 @@ import { events } from "./server/events";
 import { hasServer, onConnected, serverClient, startSession, useSession } from "./server/session";
 import { runSync } from "./server/sync";
 import { resumeImports } from "./spotify/import-store";
+import { onPeerLibraryChanged, resumePeerSync } from "./peer/peer-session";
 
 /**
  * Starts everything that runs for the app's whole life: the phone's own
@@ -22,6 +23,11 @@ export function startApp(): () => void {
     startOnline();
     void applySavedDownloadPause();
     resumeImports();
+
+    // Syncing with the person's other devices, if it's on: their changes
+    // (and peer mode starting or stopping) reload playlists and likes.
+    const stopPeer = onPeerLibraryChanged(() => void loadCollections());
+    resumePeerSync();
 
     // Without a server the folder is the library; with one, its songs the
     // server lacks show before the connection is up.
@@ -45,6 +51,7 @@ export function startApp(): () => void {
     const stopSession = startSession();
 
     return () => {
+        stopPeer();
         stopConnected();
         stopStatus();
         stopReporting();

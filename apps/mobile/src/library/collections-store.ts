@@ -3,6 +3,7 @@ import type { LikedTrack, Playlist } from "@music/shared-types";
 import { ApiError } from "@music/api-client";
 import {
     LocalJsonUserLibraryStore,
+    PeerUserLibraryStore,
     ServerUserLibraryStore,
     likedAtForOrder,
     moveEntry,
@@ -11,6 +12,7 @@ import {
 } from "@music/sync";
 import * as Core from "../../modules/music-core";
 import { settings } from "../settings";
+import { phonePeerLibrary } from "../peer/peer-session";
 import { serverClient } from "../server/session";
 import { notify } from "../ui/toast-store";
 
@@ -21,7 +23,9 @@ import { notify } from "../ui/toast-store";
  *   (`<app files>/users/local/library.json`, written by music-core);
  * - with one, the server's (shared by every device). That works offline:
  *   changes are applied to a saved copy and queued (see @music/sync), then
- *   sent when the server is back.
+ *   sent when the server is back;
+ * - syncing with devices directly (peer mode), the change log the devices
+ *   share (see peer/peer-session.ts).
  */
 
 /** The phone's own playlists and likes belong to this user, as on the desktop. */
@@ -40,7 +44,7 @@ export function localUserStore(): LocalJsonUserLibraryStore {
     return new LocalJsonUserLibraryStore(LOCAL_USER_ID, userLibraryFile);
 }
 
-type LibraryStore = ServerUserLibraryStore | LocalJsonUserLibraryStore;
+type LibraryStore = ServerUserLibraryStore | LocalJsonUserLibraryStore | PeerUserLibraryStore;
 
 interface CollectionsState {
     status: "idle" | "loading" | "ready" | "error";
@@ -67,6 +71,10 @@ let store: LibraryStore | null = null;
 
 function userStore(): LibraryStore {
     const server = settings().server;
+    if (!server && settings().peer) {
+        if (!(store instanceof PeerUserLibraryStore)) store = new PeerUserLibraryStore(phonePeerLibrary);
+        return store;
+    }
     if (!server) {
         if (!(store instanceof LocalJsonUserLibraryStore)) store = localUserStore();
         return store;

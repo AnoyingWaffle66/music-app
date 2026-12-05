@@ -15,3 +15,5 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "sync", "time", "macros", "fs", "net"] }
 jni = "0.21"
+# Syncing with the person's other devices on the same network.
+music-peer.workspace = true

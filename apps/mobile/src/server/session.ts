@@ -204,6 +204,15 @@ export function cancelSetup(): void {
  * `confirmedHostKey` is the fingerprint the user then checked.
  */
 export async function joinServer(form: JoinForm, confirmedHostKey: string | null = null): Promise<void> {
+    if (settings().peer) {
+        useSession.setState({
+            setup: {
+                phase: "error",
+                message: "This phone syncs with your devices directly. To use a server, move the library to it from the computer.",
+            },
+        });
+        return;
+    }
     const target = {
         host: form.host.trim(),
         port: form.port,

@@ -68,6 +68,7 @@ function Screens() {
                         contentStyle: { backgroundColor: "transparent" },
                     }} />
                 <Stack.Screen name="setup" options={{ title: "Join a server" }} />
+                <Stack.Screen name="peer" options={{ title: "Sync devices" }} />
             </Stack>
             <TrackSheet />
             <Prompt />

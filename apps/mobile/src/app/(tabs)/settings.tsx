@@ -11,6 +11,7 @@ import { runSync, useSync } from "../../server/sync";
 import { uploadFromPhone, useUploads } from "../../online/upload";
 import { CACHE_LIMITS_MB, clearCache, storageUse, trimCache, type StorageUse } from "../../playback/song-cache";
 import { deviceName, serverClient, useSession } from "../../server/session";
+import { usePeerSession } from "../../peer/peer-session";
 import { settings, updateSettings, useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
 import { formatBytes, songCount } from "../../ui/format";
@@ -44,6 +45,9 @@ export default function SettingsScreen() {
     const permission = useFolder(state => state.permission);
     const sync = useSync();
     const leaving = useLeaving();
+    const peer = useSettings(state => state.peer);
+    const peerDevices = usePeerSession(state => state.status?.devices ?? []);
+    const peersOnline = peerDevices.filter(device => !device.thisDevice && device.online).length;
 
     /** Rescans the music folder; with a server, the server's library too. */
     const rescan = async () => {
@@ -174,6 +178,21 @@ export default function SettingsScreen() {
                 />
             </Section>
 
+            <Section title="Sync devices">
+                <Pressable onPress={() => router.push("/peer")} style={({ pressed }) => [styles.line, pressed && { opacity: 0.6 }]}>
+                    <Text style={styles.label}>{peer ? "Syncing with your devices" : "Sync with your computer"}</Text>
+                    <View style={styles.link}>
+                        <Text style={styles.value}>
+                            {peer ? (peersOnline > 0 ? `${peersOnline} online` : "None online") : server ? "Off" : "Set up"}
+                        </Text>
+                        <MaterialIcons name="chevron-right" size={22} color={colors.muted} />
+                    </View>
+                </Pressable>
+                <Text style={styles.note}>
+                    Keep playlists, likes and songs in step with your computer on the same Wi-Fi, with no server.
+                </Text>
+            </Section>
+
             <Section title="Server">
                 {server ? (
                     <>
@@ -216,7 +235,17 @@ export default function SettingsScreen() {
                             This phone plays its own music. Join the server you set up in the desktop app to share one library,
                             playlists and likes between your devices; this phone’s songs, playlists and likes are copied to it.
                         </Text>
-                        <Button title="Join a server" kind="secondary" onPress={() => router.push("/setup")} />
+                        <Button
+                            title="Join a server"
+                            kind="secondary"
+                            disabled={peer}
+                            onPress={() => router.push("/setup")}
+                        />
+                        {peer && (
+                            <Text style={styles.note}>
+                                This phone syncs with your devices directly. To use a server, move the library to it from the computer.
+                            </Text>
+                        )}
                     </>
                 )}
             </Section>

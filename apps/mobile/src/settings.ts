@@ -23,6 +23,11 @@ export interface ServerConnection {
 export interface Settings {
     /** The server this phone joined, or null: then it plays its own music folder. */
     server: ServerConnection | null;
+    /**
+     * Syncing with the person's other devices on the same network, with no
+     * server (Settings > Sync devices). Never on together with a server.
+     */
+    peer: boolean;
     /** The phone's music folder (a path such as /storage/emulated/0/Music), or null before one is chosen. */
     musicFolder: string | null;
     /** Playlists (and "liked" for Liked Songs) kept on the phone to play offline. */
@@ -53,6 +58,7 @@ export interface Settings {
 const KEY = "music-settings";
 const DEFAULTS: Settings = {
     server: null,
+    peer: false,
     musicFolder: null,
     downloadedPlaylists: [],
     keptSongs: [],

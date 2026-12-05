@@ -10,9 +10,12 @@
 //! out (opening the Spotify login) reach Kotlin through the listener's
 //! `onEvent(name, json)`.
 
+mod peer;
+mod peer_files;
+
 use std::{
     path::PathBuf,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use jni::{
@@ -40,8 +43,11 @@ struct Core {
     online: Arc<OnlineService>,
     spotify: SpotifyClient,
     cache_dir: PathBuf,
+    data_dir: PathBuf,
     users_dir: PathBuf,
     events: Events,
+    /// Syncing with the person's other devices, once started.
+    peer: Mutex<Option<music_peer::Node>>,
 }
 
 static CORE: OnceLock<Core> = OnceLock::new();
@@ -121,7 +127,9 @@ fn create(setup: Setup, events: Events) -> Result<Core, String> {
         spotify,
         cache_dir: setup.cache_dir,
         users_dir: setup.data_dir.join("users"),
+        data_dir: setup.data_dir,
         events,
+        peer: Mutex::new(None),
     })
 }
 
@@ -141,6 +149,10 @@ fn err(error: impl serde::Serialize) -> Value {
 fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
     let online = &core.online;
     let spotify = &core.spotify;
+
+    if let Some(answer) = peer::dispatch(core, method, &args) {
+        return answer;
+    }
 
     match method {
         // Library

@@ -1,6 +1,7 @@
 // Android setup the music-core module needs:
 // - reading the music folder: READ_MEDIA_AUDIO (Android 13+), else the
 //   storage permissions; Android 10 needs legacy storage to read by path;
+// - peer sync: finding devices with mDNS needs a Wi-Fi multicast lock;
 // - saving songs into a folder outside Music/Download on Android 11+:
 //   MANAGE_EXTERNAL_STORAGE ("All files access"), asked for only then;
 // - yt-dlp's Python runs as a program from the app's native
@@ -36,6 +37,8 @@ module.exports = function withMusicCore(config) {
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
     ]);
     config = withLegacyStorage(config);
     return withExtractedLibraries(config);
