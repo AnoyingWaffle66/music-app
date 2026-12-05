@@ -46,8 +46,10 @@ export default function SettingsScreen() {
     const sync = useSync();
     const leaving = useLeaving();
     const peer = useSettings(state => state.peer);
-    const peerDevices = usePeerSession(state => state.status?.devices ?? []);
-    const peersOnline = peerDevices.filter(device => !device.thisDevice && device.online).length;
+    // A number, not a list: a new `[]` each time would re-render forever.
+    const peersOnline = usePeerSession(
+        state => state.status?.devices.filter(device => !device.thisDevice && device.online).length ?? 0,
+    );
 
     /** Rescans the music folder; with a server, the server's library too. */
     const rescan = async () => {
