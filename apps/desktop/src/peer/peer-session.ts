@@ -311,14 +311,19 @@ export function watchMove(): void {
     movedTimer = setInterval(() => void refreshPeerStatus(), 60_000);
 }
 
-/** Stops answering the other devices after a move to the server. */
+/**
+ * Stops answering the other devices after a move to the server: all of
+ * them heard, the person said so, or the server was removed (then peer sync
+ * can start afresh). Tried again at the next launch if it fails.
+ */
 export async function finishMove(): Promise<void> {
     if (!loadSettings().peerMoved) return;
     clearInterval(movedTimer);
-    mergeSettings({ peerMoved: false });
-    await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
     try {
+        await startPeerNode();
+        await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
         set({ status: await invoke<PeerStatus>("peer_leave"), receiving: null });
+        mergeSettings({ peerMoved: false });
     } catch (error) {
         console.warn(`Couldn't stop peer sync after the move: ${error}`);
     }
@@ -327,6 +332,11 @@ export async function finishMove(): Promise<void> {
 /** At launch: picks peer sync up where it was. */
 export function resumePeerSync(): void {
     if (loadSettings().peerMoved) {
+        // The server was removed before the old library was closed: close it.
+        if (!loadSettings().server) {
+            void finishMove();
+            return;
+        }
         // Moved to the server; still telling the devices that were away.
         watchMove();
         void startPeerNode()

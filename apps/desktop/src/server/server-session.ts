@@ -511,6 +511,14 @@ export async function forgetServer(): Promise<void> {
     await afterDisconnected();
     await switchLibrary();
     await reloadLibrary();
+
+    // Moved here from peer sync and still telling the other devices: no
+    // server, no move to tell them about. Closing it lets peer sync start
+    // afresh.
+    if (loadSettings().peerMoved) {
+        const { finishMove } = await import("../peer/peer-session");
+        await finishMove();
+    }
 }
 
 /**
