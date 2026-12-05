@@ -3547,7 +3547,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "music-core"
-version = "0.12.3"
+version = "0.13.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3579,7 +3579,7 @@ dependencies = [
 
 [[package]]
 name = "music-peer"
-version = "0.12.3"
+version = "0.13.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3608,7 +3608,7 @@ dependencies = [
 
 [[package]]
 name = "music-player"
-version = "0.12.3"
+version = "0.13.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",

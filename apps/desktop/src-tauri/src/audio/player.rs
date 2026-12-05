@@ -4,6 +4,10 @@
 use rodio::{Decoder, DeviceSinkBuilder, Player as Sink, Source};
 use serde::Serialize;
 use std::fs::File;
+use std::io::BufReader;
+
+use crate::streaming::{Download, Playable};
+use std::sync::Arc;
 
 use super::tap::{SampleTap, TappedSource};
 use std::sync::mpsc::{self, Sender, SyncSender};
@@ -26,11 +30,11 @@ pub struct PlaybackStatus {
 
 enum AudioCommand {
     Play {
-        path: String,
+        path: Playable,
         reply: SyncSender<LoadResult>,
     },
     Load {
-        path: String,
+        path: Playable,
         reply: SyncSender<LoadResult>,
     },
     Pause {
@@ -89,6 +93,8 @@ impl AudioPlayer {
 
             let mut sink: Option<Sink> = None;
             let mut volume = 0.05f32;
+            // The song playing as it downloads, opened without seeking; see `open_stream`.
+            let mut streamed: Option<Arc<Download>> = None;
 
             while let Ok(command) = receiver.recv() {
                 match command {
@@ -97,6 +103,7 @@ impl AudioPlayer {
                             path,
                             device_sink.mixer(),
                             &mut sink,
+                            &mut streamed,
                             volume,
                             &thread_tap,
                         );
@@ -109,6 +116,7 @@ impl AudioPlayer {
                             path,
                             device_sink.mixer(),
                             &mut sink,
+                            &mut streamed,
                             volume,
                             &thread_tap,
                         );
@@ -155,6 +163,16 @@ impl AudioPlayer {
                     }
 
                     AudioCommand::SeekPosition { position, reply } => {
+                        // A song opened as it downloads can't seek back: reopen it
+                        // seekable first (which may wait for the rest of it).
+                        if let (Some(download), Some(current_sink)) = (streamed.take(), &sink) {
+                            let paused = current_sink.is_paused();
+                            if let Err(error) = open_seekable(&download, device_sink.mixer(), &mut sink, volume, &thread_tap, paused) {
+                                send_reply(reply, Err(error));
+                                continue;
+                            }
+                        }
+
                         let result = if let Some(current_sink) = &sink {
                             if !position.is_finite() || position < 0.0 {
                                 Err("Invalid seek position".to_string())
@@ -191,6 +209,7 @@ impl AudioPlayer {
                     }
 
                     AudioCommand::Release { reply } => {
+                        streamed = None;
                         if let Some(old_sink) = sink.take() {
                             old_sink.stop();
                         }
@@ -225,12 +244,12 @@ impl AudioPlayer {
     }
 
     /// Starts playing `path` and returns its duration, if known.
-    pub fn play(&self, path: String) -> LoadResult {
+    pub fn play(&self, path: Playable) -> LoadResult {
         self.send_command(|reply| AudioCommand::Play { path, reply })
     }
 
     /// Loads `path` paused and returns its duration, if known.
-    pub fn load(&self, path: String) -> LoadResult {
+    pub fn load(&self, path: Playable) -> LoadResult {
         self.send_command(|reply| AudioCommand::Load { path, reply })
     }
 
@@ -274,20 +293,78 @@ impl AudioPlayer {
 
 // Handles the actual playback setup.
 fn play_audio(
-    path: String,
+    path: Playable,
+    mixer: &rodio::mixer::Mixer,
+    sink: &mut Option<Sink>,
+    streamed: &mut Option<Arc<Download>>,
+    volume: f32,
+    tap: &SampleTap,
+) -> LoadResult {
+    *streamed = None;
+    match path {
+        Playable::File(path) => {
+            let file = File::open(path).map_err(|e| e.to_string())?;
+
+            // `try_from(File)` passes the file length to the decoder; MP4/m4a can't
+            // be opened without it.
+            let source = Decoder::try_from(file).map_err(|e| e.to_string())?;
+            start_source(source, mixer, sink, volume, tap, false)
+        }
+        Playable::Stream(download) => {
+            match open_stream(&download, false) {
+                Ok(source) => {
+                    let duration = start_source(source, mixer, sink, volume, tap, false)?;
+                    *streamed = Some(download);
+                    Ok(duration)
+                }
+                // Not playable from the start alone (an MP4 with its index at the end):
+                // seekable, it opens once the whole song is here.
+                Err(_) => start_source(open_stream(&download, true)?, mixer, sink, volume, tap, false),
+            }
+        }
+    }
+}
+
+/// A decoder of a song as it downloads (reads wait for bytes not there yet).
+///
+/// Not `seekable`, it reads the song from the start only: a seekable MP4
+/// reader first walks the whole file (songs downloaded from YouTube are in
+/// many fragments), so it would wait for all of it. Seekable, it can seek.
+fn open_stream(download: &Arc<Download>, seekable: bool) -> Result<Decoder<BufReader<crate::streaming::StreamReader>>, String> {
+    let reader = download.reader().map_err(|e| e.to_string())?;
+    Decoder::builder()
+        .with_data(BufReader::new(reader))
+        .with_byte_len(download.len())
+        .with_seekable(seekable)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Swaps the song playing as it downloads for a seekable decoder of it,
+/// from its start: the caller seeks.
+fn open_seekable(
+    download: &Arc<Download>,
     mixer: &rodio::mixer::Mixer,
     sink: &mut Option<Sink>,
     volume: f32,
     tap: &SampleTap,
+    paused: bool,
+) -> Result<(), String> {
+    start_source(open_stream(download, true)?, mixer, sink, volume, tap, paused).map(|_| ())
+}
+
+fn start_source<S: Source + Send + 'static>(
+    source: S,
+    mixer: &rodio::mixer::Mixer,
+    sink: &mut Option<Sink>,
+    volume: f32,
+    tap: &SampleTap,
+    paused: bool,
 ) -> LoadResult {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-
-    // `try_from(File)` passes the file length to the decoder; MP4/m4a can't
-    // be opened without it.
-    let source = Decoder::try_from(file)
-        .map_err(|e| e.to_string())?;
-
     let new_sink = Sink::connect_new(mixer);
+    if paused {
+        new_sink.pause();
+    }
 
     // Get the duration before moving the source into the sink.
     let song_duration = source

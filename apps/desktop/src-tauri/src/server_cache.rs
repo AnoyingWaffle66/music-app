@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::server_credentials::server_token_get;
+use crate::streaming::{Download, Playable};
 
 pub const SERVER_URI_PREFIX: &str = "musicserver:";
 pub const UPLOAD_EVENT: &str = "upload:update";
@@ -103,6 +104,10 @@ pub struct ServerCache {
     /// Woken whenever a song stops being waited for.
     turn: tokio::sync::Notify,
     cover_slots: tokio::sync::Semaphore,
+    /// Songs downloading now, playable as they arrive (track id → download).
+    streams: Mutex<HashMap<String, Arc<Download>>>,
+    /// Woken whenever a song starts downloading.
+    stream_started: tokio::sync::Notify,
 }
 
 /// Marks a song as waited for while it lives.
@@ -171,6 +176,8 @@ impl ServerCache {
             urgent: Mutex::new(HashMap::new()),
             turn: tokio::sync::Notify::new(),
             cover_slots: tokio::sync::Semaphore::new(PARALLEL_COVERS),
+            streams: Mutex::new(HashMap::new()),
+            stream_started: tokio::sync::Notify::new(),
         })
     }
 
@@ -259,6 +266,51 @@ impl ServerCache {
                     .map(|path| path.to_string_lossy().into_owned())
             }
             None => Ok(uri.to_string()),
+        }
+    }
+
+    /// What the player opens for `uri`: like [`Self::resolve`], but a server
+    /// song still downloading is played as it arrives, not after.
+    pub async fn resolve_playable(self: &Arc<Self>, uri: &str) -> Result<Playable, String> {
+        let here = match parse_server_uri(uri) {
+            None => true,
+            Some((id, extension)) => {
+                self.local_file(id).is_some()
+                    || Self::saved_in(&self.pinned_dir, id, extension).is_some()
+                    || Self::saved_in(&self.tracks_dir, id, extension).is_some()
+            }
+        };
+        let Some((id, extension)) = parse_server_uri(uri).filter(|_| !here) else {
+            return self.resolve(uri).await.map(Playable::File);
+        };
+
+        // Downloaded in the background, kept waited-for until it's all here.
+        let mut fetch = {
+            let cache = Arc::clone(self);
+            let (id, extension) = (id.to_string(), extension.to_string());
+            tauri::async_runtime::spawn(async move {
+                let _waiting = cache.mark_urgent(&id);
+                cache.ensure_track(&id, &extension, false).await
+            })
+        };
+
+        loop {
+            // Made before checking, so a download starting between the two isn't missed.
+            let started = self.stream_started.notified();
+            tokio::pin!(started);
+            started.as_mut().enable();
+
+            if let Some(download) = lock(&self.streams).get(id).cloned() {
+                return Ok(Playable::Stream(download));
+            }
+
+            tokio::select! {
+                done = &mut fetch => {
+                    let path = done.map_err(|error| error.to_string())??;
+                    return Ok(Playable::File(path.to_string_lossy().into_owned()));
+                }
+                _ = &mut started => {}
+            }
         }
     }
 
@@ -355,8 +407,15 @@ impl ServerCache {
         let partial = path.with_extension(format!("{}.part", uuid_suffix()));
         let io = |error: std::io::Error| format!("Couldn't save the song: {}", error);
 
+        // Playable while it downloads, when its length is known (see `streaming`).
+        let stream = response.content_length().map(|len| Download::new(partial.clone(), path.to_path_buf(), len));
+
         let written: Result<(), String> = async {
             let mut file = tokio::fs::File::create(&partial).await.map_err(io)?;
+            if let Some(stream) = &stream {
+                lock(&self.streams).insert(id.to_string(), Arc::clone(stream));
+                self.stream_started.notify_waiters();
+            }
 
             while let Some(chunk) = response
                 .chunk()
@@ -364,6 +423,11 @@ impl ServerCache {
                 .map_err(|_| "The connection to the server dropped while loading the song.".to_string())?
             {
                 file.write_all(&chunk).await.map_err(io)?;
+                if let Some(stream) = &stream {
+                    // On disk before a reader is told it's there.
+                    file.flush().await.map_err(io)?;
+                    stream.wrote(chunk.len() as u64);
+                }
             }
 
             file.flush().await.map_err(io)?;
@@ -371,6 +435,18 @@ impl ServerCache {
             tokio::fs::rename(&partial, path).await.map_err(io)
         }
         .await;
+
+        if let Some(stream) = &stream {
+            let mut streams = lock(&self.streams);
+            if streams.get(id).is_some_and(|current| Arc::ptr_eq(current, stream)) {
+                streams.remove(id);
+            }
+            drop(streams);
+            match &written {
+                Ok(()) => stream.finish(),
+                Err(error) => stream.fail(error.clone()),
+            }
+        }
 
         if written.is_err() {
             let _ = tokio::fs::remove_file(&partial).await;

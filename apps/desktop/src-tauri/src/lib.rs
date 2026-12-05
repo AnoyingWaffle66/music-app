@@ -8,6 +8,7 @@ mod server_cache;
 mod server_credentials;
 mod spotify;
 mod ssh;
+mod streaming;
 
 use std::sync::Arc;
 
@@ -41,7 +42,7 @@ async fn load_file(
     player: State<'_, AudioPlayer>,
     cache: State<'_, Arc<server_cache::ServerCache>>,
 ) -> Result<Option<f64>, String> {
-    let path = cache.resolve(&path).await?;
+    let path = cache.resolve_playable(&path).await?;
     with_player(player, move |player| player.load(path)).await
 }
 
@@ -53,7 +54,7 @@ async fn play_file(
     player: State<'_, AudioPlayer>,
     cache: State<'_, Arc<server_cache::ServerCache>>,
 ) -> Result<Option<f64>, String> {
-    let path = cache.resolve(&path).await?;
+    let path = cache.resolve_playable(&path).await?;
     with_player(player, move |player| player.play(path)).await
 }
 
