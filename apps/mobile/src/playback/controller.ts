@@ -22,6 +22,12 @@ const SAVE_KEY = "music-playback";
 const SAVE_DELAY_MS = 2000;
 /** How long a tap's result is shown before the native player confirms it (or not). */
 const PENDING_MS = 1500;
+/**
+ * How long the native player may stay "buffering" after being asked to play
+ * before it's taken to be stuck. Songs play from files on the phone, so a
+ * healthy player starts in well under a second.
+ */
+const STALL_MS = 6000;
 
 export interface PlayerSnapshot {
     track: Track | null;
@@ -82,6 +88,9 @@ export class PlayerController implements SyncedPlayer {
     private repeatOne = false;
     private sleep: SleepTimer = { kind: "off" };
     private sleepTimer: ReturnType<typeof setTimeout> | null = null;
+    private stallTimer: ReturnType<typeof setTimeout> | null = null;
+    /** The song the native player was last rebuilt for, so a song that never starts isn't retried forever. */
+    private rebuiltFor: string | null = null;
 
     constructor() {
         const { shuffle, looping, repeatOne } = settings();
@@ -117,6 +126,60 @@ export class PlayerController implements SyncedPlayer {
         return this.playlist;
     }
 
+    /**
+     * Asks the native player to play, and checks a moment later that it
+     * did. In a long-running app the native player can stop responding:
+     * every call is accepted, but it sits at 0:00 "buffering" for good, and
+     * only a new player recovers. This makes that new player.
+     */
+    private playNative(): void {
+        this.playlist?.play();
+        if (this.stallTimer) clearTimeout(this.stallTimer);
+        this.stallTimer = setTimeout(() => {
+            this.stallTimer = null;
+            this.checkStalled();
+        }, STALL_MS);
+    }
+
+    private checkStalled(): void {
+        const track = this.queue.getCurrentTrack();
+        if (!this.playlist || !track || !this.wantsPlaying || this.loading) return;
+        const status = this.statusTrackId === track.id ? this.nativeStatus : null;
+        if (status && !status.isBuffering) return;
+
+        if (this.rebuiltFor === track.id) {
+            // A new player didn't start it either: it's the song, not the player.
+            this.rebuiltFor = null;
+            this.wantsPlaying = false;
+            this.pendingPlaying = null;
+            notify(`Couldn't play “${track.title}”.`);
+            this.emit();
+            return;
+        }
+
+        console.warn(`The player didn't start "${track.title}" (${track.id}); making a new one.`);
+        this.rebuiltFor = track.id;
+        const position = status?.currentTime ?? this.pendingPosition ?? 0;
+        this.disposeNative();
+        void this.loadCurrent(true, position);
+    }
+
+    /** Lets go of the native player; the next `native()` makes a new one. */
+    private disposeNative(): void {
+        const playlist = this.playlist;
+        this.playlist = null;
+        this.windowIds = [];
+        this.nativeStatus = null;
+        this.statusTrackId = null;
+        if (!playlist) return;
+        try {
+            playlist.destroy();
+            playlist.release();
+        } catch (error) {
+            console.warn("Couldn't release the old player:", error);
+        }
+    }
+
     private onStatus(status: AudioPlaylistStatus): void {
         // Calls on the playlist take effect at once, but its events arrive
         // later: an event sent before the last add/remove/skip describes a
@@ -142,6 +205,7 @@ export class PlayerController implements SyncedPlayer {
 
         if (playingId && playingId === current?.id) {
             if (this.pendingPlaying === status.playing) this.pendingPlaying = null;
+            if (status.playing && !status.isBuffering) this.rebuiltFor = null;
             if (this.pendingPosition !== null && Math.abs(status.currentTime - this.pendingPosition) < 1) this.pendingPosition = null;
         }
 
@@ -343,7 +407,7 @@ export class PlayerController implements SyncedPlayer {
         this.pendingPosition = null;
         playlist.skipTo(0);
         if (startAt > 0) await playlist.seekTo(startAt);
-        if (autoplay) playlist.play();
+        if (autoplay) this.playNative();
         this.expect(autoplay ? true : null, startAt > 0 ? startAt : null);
 
         this.loading = false;
@@ -374,7 +438,7 @@ export class PlayerController implements SyncedPlayer {
         }
         this.wantsPlaying = true;
         this.expect(true);
-        this.playlist.play();
+        this.playNative();
         this.emit();
     }
 
@@ -442,7 +506,7 @@ export class PlayerController implements SyncedPlayer {
             this.playlist.skipTo(at);
             this.wantsPlaying = true;
             this.expect(true, null);
-            this.playlist.play();
+            this.playNative();
             this.afterTrackChange();
             this.emit();
         } else {
