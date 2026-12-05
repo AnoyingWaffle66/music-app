@@ -47,6 +47,8 @@ interface MusicSshNative {
     connect(options: ConnectOptions): Promise<ConnectResult>;
     exec(command: string, stdin: string | null): Promise<ExecResult>;
     openTunnel(remotePort: number): Promise<number>;
+    downloadSong(url: string, headers: Record<string, string>, partPath: string, targetPath: string): Promise<SongDownload>;
+    songDownloaded(handle: string): Promise<void>;
     isConnected(): boolean;
     disconnect(): Promise<void>;
     addListener(event: "onDisconnected", listener: (event: { message: string }) => void): EventSubscription;
@@ -84,6 +86,31 @@ export function exec(command: string, stdin: string | null = null): Promise<Exec
 /** Forwards a local port to the server's 127.0.0.1:`remotePort`; resolves with the local port. */
 export function openTunnel(remotePort: number): Promise<number> {
     return native.openTunnel(remotePort);
+}
+
+export interface SongDownload {
+    handle: string;
+    /** Where the player can play the song from while it downloads; null if only once downloaded. */
+    streamUrl: string | null;
+}
+
+/**
+ * Starts downloading a song to `partPath`, moved to `targetPath` when
+ * complete (android/…/SongStreams.kt). Resolves once the server answers
+ * (rejects if it refuses); {@link songDownloaded} waits for the end.
+ */
+export function downloadSong(
+    url: string,
+    headers: Record<string, string>,
+    partPath: string,
+    targetPath: string,
+): Promise<SongDownload> {
+    return native.downloadSong(url, headers, partPath, targetPath);
+}
+
+/** Resolves when the download is complete and in place; rejects if it failed. */
+export function songDownloaded(handle: string): Promise<void> {
+    return native.songDownloaded(handle);
 }
 
 export function isConnected(): boolean {

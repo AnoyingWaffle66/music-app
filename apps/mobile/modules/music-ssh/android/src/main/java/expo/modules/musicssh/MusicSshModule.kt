@@ -7,6 +7,9 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -21,6 +24,8 @@ class ConnectOptions : Record {
   @Field val expectedHostKey: String? = null
 }
 
+class SongDownloadException(message: String, cause: Throwable? = null) : CodedException("ERR_SONG_DOWNLOAD", message, cause)
+
 class SshException(message: String, cause: Throwable? = null) : CodedException("ERR_SSH", message, cause)
 
 /**
@@ -31,6 +36,10 @@ class MusicSshModule : Module() {
   private val session = SshSession { message ->
     sendEvent("onDisconnected", mapOf("message" to message))
   }
+
+  private val songs = SongStreams()
+  /** Downloads started by `downloadSong`, by handle: their error once ended (null when it worked). */
+  private val songDownloads = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
   override fun definition() = ModuleDefinition {
     Name("MusicSsh")
@@ -88,12 +97,48 @@ class MusicSshModule : Module() {
       }
     }
 
+    /**
+     * Starts downloading a song to `partPath` (moved to `targetPath` when
+     * complete). Resolves once the server answers: `{ handle, streamUrl }`,
+     * the address to play it from while it downloads (null when it can only
+     * play once downloaded). `songDownloaded(handle)` waits for the end.
+     */
+    AsyncFunction("downloadSong") Coroutine { url: String, headers: Map<String, String>, partPath: String, targetPath: String ->
+      val handle = UUID.randomUUID().toString()
+      val ended = CompletableDeferred<String?>()
+      val started = CompletableDeferred<Result<String?>>()
+      songDownloads[handle] = ended
+      songs.download(url, headers, fileSystemPath(partPath), fileSystemPath(targetPath), { started.complete(it) }) { error ->
+        ended.complete(error)
+      }
+      val streamUrl = started.await().getOrElse { error ->
+        songDownloads.remove(handle)
+        val message = (error as? SongStreams.HttpError)?.let { "HTTP ${it.status}" } ?: error.message ?: "Couldn't download the song."
+        throw SongDownloadException(message, error)
+      }
+      mapOf("handle" to handle, "streamUrl" to streamUrl)
+    }
+
+    AsyncFunction("songDownloaded") Coroutine { handle: String ->
+      val ended = songDownloads[handle] ?: return@Coroutine
+      val error = ended.await()
+      songDownloads.remove(handle)
+      if (error != null) throw SongDownloadException(error)
+    }
+
     Function("isConnected") { session.isConnected }
 
     AsyncFunction("disconnect") Coroutine { ->
       withContext(Dispatchers.IO) { session.close() }
     }
 
-    OnDestroy { session.close() }
+    OnDestroy {
+      session.close()
+      songs.close()
+    }
   }
 }
+
+/** A `file://` uri (as expo-file-system gives) or a plain path, as a path. */
+private fun fileSystemPath(uri: String): String =
+  if (uri.startsWith("file://")) android.net.Uri.parse(uri).path ?: uri.removePrefix("file://") else uri

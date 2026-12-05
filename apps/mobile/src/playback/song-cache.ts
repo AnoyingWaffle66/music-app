@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from "expo-file-system";
+import * as Ssh from "../../modules/music-ssh";
 import type { Track } from "@music/shared-types";
 import { fileUri, folderPath } from "../library/folder";
 import { peerSongBase } from "../peer/peer-session";
@@ -18,6 +19,10 @@ import { Lane, whileUrgent } from "./priority";
  *
  * With "Smaller songs" on, the server sends a 128 kbps copy where it can:
  * kept as `<id>~s.<ext>` beside any original, which is preferred.
+ *
+ * A song someone is waiting for plays while it downloads: the download
+ * (native, see SongStreams.kt) serves its partial file to the player from
+ * 127.0.0.1, so it starts once the first bytes are in.
  */
 
 export const CACHE_LIMITS_MB = [256, 512, 1024, 2048, 5120];
@@ -77,7 +82,14 @@ export function isKept(track: Track): boolean {
     return folderPath(track.id) !== null || COPIES.some(copy => keptFile(track, copy).exists);
 }
 
-const inFlight = new Map<string, Promise<string>>();
+interface Fetch {
+    /** The song's file, once downloaded. */
+    file: Promise<string>;
+    /** What the player can play: the address it streams from while downloading, else the file. */
+    playable: Promise<string>;
+}
+
+const inFlight = new Map<string, Fetch>();
 /** Songs fetched ahead of time (the next and previous, offline playlists): one at a time, after what's being waited for. */
 const background = new Lane(1);
 
@@ -90,10 +102,23 @@ async function source(track: Track, copy: Copy): Promise<{ url: string; headers:
     return { url: client.trackFileUrl(track.id, copy), headers: client.authHeaders() };
 }
 
-async function download(track: Track, target: File, copy: Copy, onProgress?: (fraction: number) => void): Promise<void> {
+async function download(
+    track: Track,
+    target: File,
+    copy: Copy,
+    { onProgress, onPlayable }: { onProgress?: (fraction: number) => void; onPlayable?: (uri: string) => void } = {},
+): Promise<void> {
     const { url, headers } = await source(track, copy);
     const part = new File(target.parentDirectory, `${target.name}.part`);
     if (part.exists) part.delete();
+
+    // From the server: playable as it arrives.
+    if (onPlayable && settings().server) {
+        const started = await Ssh.downloadSong(url, headers, part.uri, target.uri);
+        if (started.streamUrl) onPlayable(started.streamUrl);
+        await Ssh.songDownloaded(started.handle);
+        return;
+    }
 
     try {
         await File.downloadFileAsync(url, part, {
@@ -118,24 +143,36 @@ async function download(track: Track, target: File, copy: Copy, onProgress?: (fr
 export function ensureSong(track: Track, { ahead = false }: { ahead?: boolean } = {}): Promise<string> {
     const have = localSong(track);
     if (have) return Promise.resolve(have);
-    if (ahead) return fetchSong(track, true);
-    return whileUrgent(track.id, () => fetchSong(track, false));
+    if (ahead) return fetchSong(track, true).file;
+
+    // Waited for until it's all here, but playable as soon as it starts.
+    // (`whileUrgent` runs the task straight away, so `fetch` is set.)
+    let fetch!: Fetch;
+    whileUrgent(track.id, () => {
+        fetch = fetchSong(track, false);
+        return fetch.file;
+    }).catch(() => {});
+    return fetch.playable;
 }
 
-function fetchSong(track: Track, ahead: boolean): Promise<string> {
+function fetchSong(track: Track, ahead: boolean): Fetch {
     let pending = inFlight.get(track.id);
     if (!pending) {
-        const fetch = async () => {
+        let playable: (uri: string) => void = () => {};
+        const streaming = new Promise<string>(resolve => (playable = resolve));
+        const run = async () => {
             const have = localSong(track);
             if (have) return have;
             const copy = wantedCopy();
             const target = cachedFile(track, copy);
             ensureDir(cached);
-            await download(track, target, copy);
+            await download(track, target, copy, { onPlayable: playable });
             void trimCache();
             return target.uri;
         };
-        pending = (ahead ? background.run(track.id, fetch) : fetch()).finally(() => inFlight.delete(track.id));
+        const file = (ahead ? background.run(track.id, run) : run()).finally(() => inFlight.delete(track.id));
+        // Whichever comes first: the stream, the file, or the failure.
+        pending = { file, playable: Promise.race([streaming, file]) };
         inFlight.set(track.id, pending);
     }
     return pending;
@@ -156,7 +193,7 @@ export async function keepSong(track: Track, onProgress?: (fraction: number) => 
     await background.run(track.id, async () => {
         if (isKept(track)) return;
         const copy = wantedCopy();
-        await download(track, keptFile(track, copy), copy, onProgress);
+        await download(track, keptFile(track, copy), copy, { onProgress });
     });
 }
 
