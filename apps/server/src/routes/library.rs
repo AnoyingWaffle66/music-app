@@ -22,6 +22,7 @@ use tower_http::services::ServeFile;
 
 use crate::{
     auth::CurrentDevice,
+    media::{self, SmallSong},
     error::{ApiError, ApiResult},
     library::{free_path, LibraryStatus, UPLOAD_TEMP_PREFIX},
     AppState,
@@ -62,16 +63,40 @@ fn song_path(state: &AppState, id: &str) -> ApiResult<PathBuf> {
         .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))
 }
 
+#[derive(Deserialize)]
+pub struct FileQuery {
+    /// `small`: a 128 kbps AAC copy when the song is bigger than that and
+    /// the server can convert it, else the song itself.
+    quality: Option<String>,
+}
+
+/// Header saying which file a `quality=small` request got: `m4a` for the
+/// converted copy. Absent when it's the song's own file.
+pub const SONG_FORMAT_HEADER: &str = "x-song-format";
+
 /// The song's file, with Range support so players can seek and resume.
 pub async fn file(
     _device: CurrentDevice,
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    Query(query): Query<FileQuery>,
     request: Request,
 ) -> ApiResult<Response> {
     let path = song_path(&state, &id)?;
 
-    let response = ServeFile::new(path)
+    let converted = match query.quality.as_deref() {
+        Some("small") if path.is_file() => {
+            let duration = state.library.track(&id).and_then(|track| track.duration);
+            match state.transcoder.small(&path, duration).await {
+                SmallSong::Converted(converted) => Some(converted),
+                SmallSong::Original => None,
+            }
+        }
+        _ => None,
+    };
+    let is_converted = converted.is_some();
+
+    let mut response = ServeFile::new(converted.unwrap_or(path))
         .oneshot(request)
         .await
         // Serving a file reports problems as responses, never as errors.
@@ -83,7 +108,17 @@ pub async fn file(
         return Err(ApiError::NotFound("The song's file is gone from the server.".into()));
     }
 
+    if is_converted {
+        response.headers_mut().insert(SONG_FORMAT_HEADER, HeaderValue::from_static("m4a"));
+    }
     Ok(response.map(Body::new))
+}
+
+#[derive(Deserialize)]
+pub struct ArtworkQuery {
+    /// Longest edge wanted, in pixels: a small JPEG instead of the full
+    /// cover (rounded up to 128, 256 or 512).
+    size: Option<u32>,
 }
 
 /// The cover embedded in the song, or 404 when it has none.
@@ -91,16 +126,27 @@ pub async fn artwork(
     _device: CurrentDevice,
     State(state): State<Arc<AppState>>,
     UrlPath(id): UrlPath<String>,
+    Query(query): Query<ArtworkQuery>,
     request: Request,
 ) -> ApiResult<Response> {
     let path = song_path(&state, &id)?;
     let cache_dir = state.config.data_dir.join("artwork");
 
-    let cover = tokio::task::spawn_blocking(move || core_library::extract_and_cache_artwork(path, cache_dir))
-        .await
-        .map_err(|error| ApiError::Internal(error.to_string()))?
-        .map_err(ApiError::Internal)?
-        .ok_or_else(|| ApiError::NotFound("This song has no cover.".into()))?;
+    let size = query.size.map(media::thumbnail_size);
+
+    let cover = tokio::task::spawn_blocking(move || -> ApiResult<PathBuf> {
+        let cover = core_library::extract_and_cache_artwork(path, cache_dir)
+            .map_err(ApiError::Internal)?
+            .map(PathBuf::from)
+            .ok_or_else(|| ApiError::NotFound("This song has no cover.".into()))?;
+        Ok(match size {
+            // A cover that can't be shrunk is still a cover.
+            Some(size) => media::thumbnail(&cover, size).unwrap_or(cover),
+            None => cover,
+        })
+    })
+    .await
+    .map_err(|error| ApiError::Internal(error.to_string()))??;
 
     let mut response = ServeFile::new(cover)
         .oneshot(request)

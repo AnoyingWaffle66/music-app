@@ -4,6 +4,7 @@ import { fileUri, folderPath } from "../library/folder";
 import { peerSongBase } from "../peer/peer-session";
 import { serverClient } from "../server/session";
 import { settings } from "../settings";
+import { Lane, whileUrgent } from "./priority";
 
 /**
  * Songs on the phone. The player plays files only (it can't sign its own
@@ -14,6 +15,9 @@ import { settings } from "../settings";
  * - `document/songs/`: kept for offline playlists, until no longer wanted;
  * - `cache/songs/`: played or prefetched, the oldest downloads removed above
  *   the cap set in Settings (and by the system when it needs space).
+ *
+ * With "Smaller songs" on, the server sends a 128 kbps copy where it can:
+ * kept as `<id>~s.<ext>` beside any original, which is preferred.
  */
 
 export const CACHE_LIMITS_MB = [256, 512, 1024, 2048, 5120];
@@ -26,48 +30,68 @@ function ensureDir(dir: Directory): Directory {
     return dir;
 }
 
-/** `<id>.<ext>`, with the extension from the server's file name. */
-function fileName(track: Track): string {
+type Copy = "original" | "small";
+const COPIES: Copy[] = ["original", "small"];
+
+/** `<id>.<ext>` (`<id>~s.<ext>` for a smaller copy), with the extension from the server's file name. */
+function fileName(track: Track, copy: Copy = "original"): string {
     const match = /\.([A-Za-z0-9]{1,5})$/.exec(track.uri);
     const ext = match ? match[1].toLowerCase() : "mp3";
-    return `${track.id.replace(/[^A-Za-z0-9_-]/g, "_")}.${ext}`;
+    return `${track.id.replace(/[^A-Za-z0-9_-]/g, "_")}${copy === "small" ? "~s" : ""}.${ext}`;
 }
 
-function keptFile(track: Track): File {
-    return new File(kept, fileName(track));
+/** The (file-safe) track id a song file is named after. */
+function idOfFile(name: string): string {
+    return name.replace(/\.[^.]+$/, "").replace(/~s$/, "");
 }
 
-function cachedFile(track: Track): File {
-    return new File(cached, fileName(track));
+function keptFile(track: Track, copy: Copy = "original"): File {
+    return new File(kept, fileName(track, copy));
 }
 
-/** The song's file on the phone, if it has one: in the music folder, kept or cached. */
+function cachedFile(track: Track, copy: Copy = "original"): File {
+    return new File(cached, fileName(track, copy));
+}
+
+/** The copy downloads fetch now: smaller ones only from a server that's asked to. */
+function wantedCopy(): Copy {
+    return settings().songQuality === "small" && settings().server ? "small" : "original";
+}
+
+/** The song's file on the phone, if it has one: in the music folder, kept or cached (originals first). */
 export function localSong(track: Track): string | null {
     const inFolder = folderPath(track.id);
     if (inFolder) return fileUri(inFolder);
-    const keptCopy = keptFile(track);
-    if (keptCopy.exists) return keptCopy.uri;
-    const cachedCopy = cachedFile(track);
-    return cachedCopy.exists ? cachedCopy.uri : null;
+    for (const copy of COPIES) {
+        const keptCopy = keptFile(track, copy);
+        if (keptCopy.exists) return keptCopy.uri;
+    }
+    for (const copy of COPIES) {
+        const cachedCopy = cachedFile(track, copy);
+        if (cachedCopy.exists) return cachedCopy.uri;
+    }
+    return null;
 }
 
 export function isKept(track: Track): boolean {
-    return folderPath(track.id) !== null || keptFile(track).exists;
+    return folderPath(track.id) !== null || COPIES.some(copy => keptFile(track, copy).exists);
 }
 
 const inFlight = new Map<string, Promise<string>>();
+/** Songs fetched ahead of time (the next and previous, offline playlists): one at a time, after what's being waited for. */
+const background = new Lane(1);
 
 /** Downloads to a `.part` file and moves it into place when complete. */
-async function source(track: Track): Promise<{ url: string; headers: Record<string, string> }> {
+async function source(track: Track, copy: Copy): Promise<{ url: string; headers: Record<string, string> }> {
     if (!settings().server && settings().peer) {
         return { url: `${await peerSongBase()}/${fileName(track)}`, headers: {} };
     }
     const client = await serverClient();
-    return { url: client.trackFileUrl(track.id), headers: client.authHeaders() };
+    return { url: client.trackFileUrl(track.id, copy), headers: client.authHeaders() };
 }
 
-async function download(track: Track, target: File, onProgress?: (fraction: number) => void): Promise<void> {
-    const { url, headers } = await source(track);
+async function download(track: Track, target: File, copy: Copy, onProgress?: (fraction: number) => void): Promise<void> {
+    const { url, headers } = await source(track, copy);
     const part = new File(target.parentDirectory, `${target.name}.part`);
     if (part.exists) part.delete();
 
@@ -86,20 +110,32 @@ async function download(track: Track, target: File, onProgress?: (fraction: numb
     }
 }
 
-/** The song's file, fetching it from the server when the phone has none. */
-export function ensureSong(track: Track, onProgress?: (fraction: number) => void): Promise<string> {
+/**
+ * The song's file, fetching it from the server when the phone has none.
+ * `ahead`: fetched before it's wanted, so it waits its turn behind songs
+ * someone is waiting for.
+ */
+export function ensureSong(track: Track, { ahead = false }: { ahead?: boolean } = {}): Promise<string> {
     const have = localSong(track);
     if (have) return Promise.resolve(have);
+    if (ahead) return fetchSong(track, true);
+    return whileUrgent(track.id, () => fetchSong(track, false));
+}
 
+function fetchSong(track: Track, ahead: boolean): Promise<string> {
     let pending = inFlight.get(track.id);
     if (!pending) {
-        pending = (async () => {
-            const target = cachedFile(track);
+        const fetch = async () => {
+            const have = localSong(track);
+            if (have) return have;
+            const copy = wantedCopy();
+            const target = cachedFile(track, copy);
             ensureDir(cached);
-            await download(track, target, onProgress);
+            await download(track, target, copy);
             void trimCache();
             return target.uri;
-        })().finally(() => inFlight.delete(track.id));
+        };
+        pending = (ahead ? background.run(track.id, fetch) : fetch()).finally(() => inFlight.delete(track.id));
         inFlight.set(track.id, pending);
     }
     return pending;
@@ -107,17 +143,21 @@ export function ensureSong(track: Track, onProgress?: (fraction: number) => void
 
 /** Keeps the song on the phone (for an offline playlist). */
 export async function keepSong(track: Track, onProgress?: (fraction: number) => void): Promise<void> {
-    if (folderPath(track.id)) return; // In the music folder already.
-    const target = keptFile(track);
-    if (target.exists) return;
+    if (isKept(track)) return; // In the music folder, or kept already.
     ensureDir(kept);
 
-    const cachedCopy = cachedFile(track);
-    if (cachedCopy.exists) {
-        cachedCopy.moveSync(target);
-        return;
+    for (const copy of COPIES) {
+        const cachedCopy = cachedFile(track, copy);
+        if (cachedCopy.exists) {
+            cachedCopy.moveSync(keptFile(track, copy));
+            return;
+        }
     }
-    await download(track, target, onProgress);
+    await background.run(track.id, async () => {
+        if (isKept(track)) return;
+        const copy = wantedCopy();
+        await download(track, keptFile(track, copy), copy, onProgress);
+    });
 }
 
 /** Lets go of kept songs that aren't in `wanted` (they move to the cache). */
@@ -127,7 +167,7 @@ export function releaseKeptSongs(wanted: Set<string>): void {
 
     for (const entry of kept.list()) {
         if (!(entry instanceof File)) continue;
-        const id = entry.name.replace(/\.[^.]+$/, "");
+        const id = idOfFile(entry.name);
         if (wanted.has(id)) continue;
         try {
             const target = new File(cached, entry.name);
@@ -147,7 +187,7 @@ export function keptSongIds(): Set<string> {
         kept
             .list()
             .filter((entry): entry is File => entry instanceof File && !entry.name.endsWith(".part"))
-            .map(entry => entry.name.replace(/\.[^.]+$/, "")),
+            .map(entry => idOfFile(entry.name)),
     );
 }
 
@@ -164,7 +204,7 @@ export async function trimCache(): Promise<void> {
     for (const file of files) {
         if (total <= limit) break;
         // Not the song being fetched right now.
-        if (file.name.endsWith(".part") || inFlight.has(file.name.replace(/\.[^.]+$/, ""))) continue;
+        if (file.name.endsWith(".part") || inFlight.has(idOfFile(file.name))) continue;
         total -= file.size;
         file.delete();
     }
@@ -191,7 +231,7 @@ export function storageUse(): StorageUse {
 /** Empties the cache of played songs (kept songs stay). */
 export function clearCache(): void {
     for (const file of filesIn(cached)) {
-        if (!inFlight.has(file.name.replace(/\.[^.]+$/, ""))) file.delete();
+        if (!inFlight.has(idOfFile(file.name))) file.delete();
     }
 }
 

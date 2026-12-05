@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { readJson, writeJson } from "./platform/storage";
+import type { SongQuality } from "@music/api-client";
 
 /**
  * The server this phone joined: the user's account on a Linux machine,
@@ -36,6 +37,8 @@ export interface Settings {
     keptSongs: string[];
     /** The most the cache of played songs may hold, in MB. */
     cacheLimitMb: number;
+    /** Songs from the server as they are, or smaller (128 kbps) copies that download faster on a slow link. */
+    songQuality: SongQuality;
     shuffle: boolean;
     /** Start over at the end of the queue. */
     looping: boolean;
@@ -63,6 +66,7 @@ const DEFAULTS: Settings = {
     downloadedPlaylists: [],
     keptSongs: [],
     cacheLimitMb: 1024,
+    songQuality: "original",
     shuffle: false,
     looping: true,
     repeatOne: false,

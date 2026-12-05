@@ -12,6 +12,7 @@ mod db;
 mod error;
 mod events;
 mod library;
+mod media;
 mod online;
 mod playback;
 mod routes;
@@ -53,6 +54,8 @@ pub struct AppState {
     pub pairing_failures: Mutex<routes::pairing::PairingFailures>,
     /// Live-update connections that haven't signed in yet.
     pub pending_sockets: std::sync::atomic::AtomicUsize,
+    /// Smaller copies of songs, for devices that ask for them.
+    pub transcoder: media::Transcoder,
 }
 
 impl AppState {
@@ -101,6 +104,7 @@ impl AppState {
         });
 
         let spotify = music_core::spotify::SpotifyClient::new(config.data_dir.join("spotify.json"))?;
+        let transcoder = media::Transcoder::new(config.data_dir.join("converted"));
 
         Ok(Self {
             config,
@@ -116,6 +120,7 @@ impl AppState {
             started_at: now_ms(),
             pairing_failures: Mutex::default(),
             pending_sockets: Default::default(),
+            transcoder,
         })
     }
 }

@@ -19,14 +19,16 @@ pub async fn scan_music_folder(app: AppHandle, path: String) -> Result<Vec<Track
 }
 
 /// The cached cover of the song at `path` (a file, or a server song).
+/// `small`: for a list row, so a server song's thumbnail will do.
 #[tauri::command]
 pub async fn get_track_artwork(
     app: AppHandle,
     path: String,
+    small: Option<bool>,
     server: tauri::State<'_, std::sync::Arc<crate::server_cache::ServerCache>>,
 ) -> Result<Option<String>, String> {
     if let Some((id, _)) = crate::server_cache::parse_server_uri(&path) {
-        return server.artwork(id).await;
+        return server.artwork(id, small.unwrap_or(false)).await;
     }
 
     let cache_dir = artwork_cache_dir(&app)?;

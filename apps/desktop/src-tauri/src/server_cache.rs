@@ -6,6 +6,11 @@
 //! working offline for cached songs). Covers are downloaded into the artwork
 //! cache the asset protocol already serves. The cache is trimmed to a size
 //! limit, least recently played first.
+//!
+//! The link to the server can be slow, so a song someone is waiting for
+//! goes first: covers and songs fetched ahead wait while one downloads.
+//! With "smaller songs" on, the server sends a 128 kbps copy where it can,
+//! saved as `<id>~s.m4a` (originals are preferred when both are here).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -37,6 +42,14 @@ fn automatic_max_bytes(dir: &Path) -> u64 {
 }
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ARTWORK_EXTENSIONS: &[&str] = &["jpg", "png", "webp", "gif", "bmp"];
+/// Covers downloading at once.
+const PARALLEL_COVERS: usize = 4;
+/// Edge, in pixels, of the covers in lists (what `size=` asks the server for).
+const SMALL_COVER_SIZE: u32 = 256;
+/// What a smaller song copy's file name ends with, before `.m4a`.
+const SMALL_SUFFIX: &str = "~s";
+/// Response header saying the server sent its converted copy (`m4a`).
+const SONG_FORMAT_HEADER: &str = "x-song-format";
 
 fn safe_part(part: &str, max: usize) -> bool {
     !part.is_empty() && part.len() <= max && part.chars().all(|c| c.is_ascii_alphanumeric())
@@ -82,6 +95,34 @@ pub struct ServerCache {
     /// Songs the server said have no cover, for this session.
     no_artwork: Mutex<HashSet<String>>,
     upload_cancelled: AtomicBool,
+    /// Ask the server for smaller copies of songs.
+    small_songs: AtomicBool,
+    /// Songs someone is waiting for (track id → requests): while there are
+    /// any, other downloads wait, see [`ServerCache::wait_turn`].
+    urgent: Mutex<HashMap<String, usize>>,
+    /// Woken whenever a song stops being waited for.
+    turn: tokio::sync::Notify,
+    cover_slots: tokio::sync::Semaphore,
+}
+
+/// Marks a song as waited for while it lives.
+struct Urgent<'a> {
+    cache: &'a ServerCache,
+    id: String,
+}
+
+impl Drop for Urgent<'_> {
+    fn drop(&mut self) {
+        let mut urgent = lock(&self.cache.urgent);
+        if let Some(count) = urgent.get_mut(&self.id) {
+            *count -= 1;
+            if *count == 0 {
+                urgent.remove(&self.id);
+            }
+        }
+        drop(urgent);
+        self.cache.turn.notify_waiters();
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -126,7 +167,32 @@ impl ServerCache {
             downloads: tokio::sync::Mutex::new(HashMap::new()),
             no_artwork: Mutex::new(HashSet::new()),
             upload_cancelled: AtomicBool::new(false),
+            small_songs: AtomicBool::new(false),
+            urgent: Mutex::new(HashMap::new()),
+            turn: tokio::sync::Notify::new(),
+            cover_slots: tokio::sync::Semaphore::new(PARALLEL_COVERS),
         })
+    }
+
+    fn mark_urgent(&self, id: &str) -> Urgent<'_> {
+        *lock(&self.urgent).entry(id.to_string()).or_default() += 1;
+        Urgent { cache: self, id: id.to_string() }
+    }
+
+    /// Waits while another song is being fetched for someone waiting. Work
+    /// for that same song (its cover, or the song itself) goes straight on.
+    async fn wait_turn(&self, id: &str) {
+        loop {
+            // Made before checking, so a wake-up between the two isn't lost.
+            let woken = self.turn.notified();
+            {
+                let urgent = lock(&self.urgent);
+                if urgent.is_empty() || urgent.contains_key(id) {
+                    return;
+                }
+            }
+            woken.await;
+        }
     }
 
     fn active(&self) -> Result<Active, String> {
@@ -145,26 +211,33 @@ impl ServerCache {
         self.pinned_dir.join(format!("{}.{}", id, extension))
     }
 
+    /// The song's file in `dir`: the original, else a smaller copy.
+    fn saved_in(dir: &Path, id: &str, extension: &str) -> Option<PathBuf> {
+        [dir.join(format!("{}.{}", id, extension)), dir.join(format!("{}{}.m4a", id, SMALL_SUFFIX))]
+            .into_iter()
+            .find(|path| path.is_file())
+    }
+
     /// Keeps server song `id` on this device for good (until unpinned):
     /// moved from the cache if it's there, else downloaded.
     async fn pin(&self, id: &str, extension: &str) -> Result<(), String> {
-        let pinned = self.pinned_path(id, extension);
-        if pinned.is_file() {
+        if Self::saved_in(&self.pinned_dir, id, extension).is_some() {
             return Ok(());
         }
 
         let gate = self.downloads.lock().await.entry(id.to_string()).or_default().clone();
         let result = {
             let _downloading = gate.lock().await;
-            let cached = self.track_path(id, extension);
 
-            if pinned.is_file() {
+            if Self::saved_in(&self.pinned_dir, id, extension).is_some() {
                 Ok(())
-            } else if cached.is_file() {
+            } else if let Some(cached) = Self::saved_in(&self.tracks_dir, id, extension) {
                 tokio::fs::create_dir_all(&self.pinned_dir).await.map_err(|error| error.to_string())?;
-                tokio::fs::rename(&cached, &pinned).await.map_err(|error| error.to_string())
+                let name = cached.file_name().unwrap_or_default();
+                tokio::fs::rename(&cached, self.pinned_dir.join(name)).await.map_err(|error| error.to_string())
             } else {
-                self.download_track(id, &pinned).await
+                self.wait_turn(id).await;
+                self.download_track(id, &self.pinned_dir, extension).await.map(|_| ())
             }
         };
 
@@ -179,25 +252,30 @@ impl ServerCache {
             Some((id, _)) if self.local_file(id).is_some() => {
                 Ok(self.local_file(id).unwrap_or_default().to_string_lossy().into_owned())
             }
-            Some((id, extension)) => self
-                .ensure_track(id, extension)
-                .await
-                .map(|path| path.to_string_lossy().into_owned()),
+            Some((id, extension)) => {
+                let _waiting = self.mark_urgent(id);
+                self.ensure_track(id, extension, false)
+                    .await
+                    .map(|path| path.to_string_lossy().into_owned())
+            }
             None => Ok(uri.to_string()),
         }
     }
 
-    async fn ensure_track(&self, id: &str, extension: &str) -> Result<PathBuf, String> {
-        let pinned = self.pinned_path(id, extension);
-        if pinned.is_file() {
+    /// The song's file here, downloaded if needed. `ahead`: fetched before
+    /// it's wanted, so it waits for songs someone is waiting for.
+    async fn ensure_track(&self, id: &str, extension: &str, ahead: bool) -> Result<PathBuf, String> {
+        if let Some(pinned) = Self::saved_in(&self.pinned_dir, id, extension) {
             return Ok(pinned);
         }
 
-        let path = self.track_path(id, extension);
-
-        if path.is_file() {
+        if let Some(path) = Self::saved_in(&self.tracks_dir, id, extension) {
             touch(&path);
             return Ok(path);
+        }
+
+        if ahead {
+            self.wait_turn(id).await;
         }
 
         let gate = self.downloads.lock().await.entry(id.to_string()).or_default().clone();
@@ -205,15 +283,14 @@ impl ServerCache {
             let _downloading = gate.lock().await;
 
             // Another request may have finished it while we waited.
-            if path.is_file() {
-                Ok(())
-            } else {
-                self.download_track(id, &path).await
+            match Self::saved_in(&self.tracks_dir, id, extension) {
+                Some(path) => Ok(path),
+                None => self.download_track(id, &self.tracks_dir, extension).await,
             }
         };
 
         self.downloads.lock().await.remove(id);
-        result?;
+        let path = result?;
 
         let keep = path.clone();
         let cache = (self.tracks_dir.clone(), self.max_bytes.load(Ordering::Relaxed));
@@ -222,7 +299,28 @@ impl ServerCache {
         Ok(path)
     }
 
-    async fn download_track(&self, id: &str, path: &Path) -> Result<(), String> {
+    /// Downloads song `id` into `dir`, as `<id>.<extension>`, or as
+    /// `<id>~s.m4a` when the server sent a smaller copy. Returns the file.
+    async fn download_track(&self, id: &str, dir: &Path, extension: &str) -> Result<PathBuf, String> {
+        let small = self.small_songs.load(Ordering::Relaxed);
+        self.download(id, small, |converted| {
+            if converted {
+                dir.join(format!("{}{}.m4a", id, SMALL_SUFFIX))
+            } else {
+                dir.join(format!("{}.{}", id, extension))
+            }
+        })
+        .await
+    }
+
+    /// Downloads song `id` as it is to `path` (to keep, so never a smaller copy).
+    async fn download_original(&self, id: &str, path: &Path) -> Result<(), String> {
+        self.download(id, false, |_| path.to_path_buf()).await.map(|_| ())
+    }
+
+    /// Downloads song `id` (`small`: asking for a smaller copy) to the path
+    /// `place` gives for whether the server converted it.
+    async fn download(&self, id: &str, small: bool, place: impl FnOnce(bool) -> PathBuf) -> Result<PathBuf, String> {
         use tokio::io::AsyncWriteExt;
 
         check_track_id(id)?;
@@ -230,10 +328,11 @@ impl ServerCache {
             "This song isn't saved on this device, and there's no connection to the server.".to_string()
         })?;
 
-        let mut response = self
-            .http
-            .get(format!("{}/api/tracks/{}/file", active.url, id))
-            .bearer_auth(&active.token)
+        let mut request = self.http.get(format!("{}/api/tracks/{}/file", active.url, id)).bearer_auth(&active.token);
+        if small {
+            request = request.query(&[("quality", "small")]);
+        }
+        let mut response = request
             .send()
             .await
             .map_err(|_| "Couldn't reach the server to play this song.".to_string())?;
@@ -241,6 +340,13 @@ impl ServerCache {
         if !response.status().is_success() {
             return Err(describe_status(response.status(), "song"));
         }
+
+        let converted = response
+            .headers()
+            .get(SONG_FORMAT_HEADER)
+            .is_some_and(|value| value.as_bytes() == b"m4a");
+        let path = place(converted);
+        let path = path.as_path();
 
         if let Some(folder) = path.parent() {
             tokio::fs::create_dir_all(folder).await.map_err(|error| error.to_string())?;
@@ -270,20 +376,32 @@ impl ServerCache {
             let _ = tokio::fs::remove_file(&partial).await;
         }
 
-        written
+        written.map(|()| path.to_path_buf())
+    }
+
+    fn artwork_base(&self, id: &str, small: bool) -> PathBuf {
+        self.artwork_dir.join(if small { format!("server-{}-s", id) } else { format!("server-{}", id) })
+    }
+
+    fn saved_artwork(base: &Path) -> Option<PathBuf> {
+        ARTWORK_EXTENSIONS.iter().map(|extension| base.with_extension(extension)).find(|path| path.is_file())
     }
 
     /// The cached cover of server song `id`, downloading it if needed. None
-    /// when it has none, or when the server can't be reached.
-    pub async fn artwork(&self, id: &str) -> Result<Option<String>, String> {
+    /// when it has none, or when the server can't be reached. `small`: a
+    /// thumbnail for lists (the full cover does too, if it's here).
+    pub async fn artwork(&self, id: &str, small: bool) -> Result<Option<String>, String> {
         check_track_id(id)?;
-        let base = self.artwork_dir.join(format!("server-{}", id));
+        let full = self.artwork_base(id, false);
+        let base = self.artwork_base(id, small);
+        let saved = || {
+            Self::saved_artwork(&full)
+                .or_else(|| small.then(|| Self::saved_artwork(&base)).flatten())
+                .map(|path| path.to_string_lossy().into_owned())
+        };
 
-        for extension in ARTWORK_EXTENSIONS {
-            let path = base.with_extension(extension);
-            if path.is_file() {
-                return Ok(Some(path.to_string_lossy().into_owned()));
-            }
+        if let Some(path) = saved() {
+            return Ok(Some(path));
         }
 
         if lock(&self.no_artwork).contains(id) {
@@ -292,13 +410,18 @@ impl ServerCache {
 
         let Ok(active) = self.active() else { return Ok(None) };
 
-        let response = match self
-            .http
-            .get(format!("{}/api/tracks/{}/artwork", active.url, id))
-            .bearer_auth(&active.token)
-            .send()
-            .await
-        {
+        // Covers wait for a song someone is waiting for, a few at a time.
+        self.wait_turn(id).await;
+        let _slot = self.cover_slots.acquire().await.map_err(|error| error.to_string())?;
+        if let Some(path) = saved() {
+            return Ok(Some(path));
+        }
+
+        let mut request = self.http.get(format!("{}/api/tracks/{}/artwork", active.url, id)).bearer_auth(&active.token);
+        if small {
+            request = request.query(&[("size", SMALL_COVER_SIZE)]);
+        }
+        let response = match request.send().await {
             Ok(response) => response,
             // Offline: show the placeholder, try again next time.
             Err(_) => return Ok(None),
@@ -342,7 +465,7 @@ impl ServerCache {
         tauri::async_runtime::spawn(async move {
             for uri in uris {
                 if let Some((id, extension)) = parse_server_uri(&uri) {
-                    if let Err(error) = cache.ensure_track(id, extension).await {
+                    if let Err(error) = cache.ensure_track(id, extension, true).await {
                         eprintln!("Prefetch of {} failed: {}", uri, error);
                         break;
                     }
@@ -436,6 +559,12 @@ pub fn server_set_local_files(files: HashMap<String, String>, cache: Cache<'_>) 
     *lock(&cache.local_files) = files.into_iter().map(|(id, path)| (id, PathBuf::from(path))).collect();
 }
 
+/// Whether to ask the server for smaller copies of songs (128 kbps).
+#[tauri::command]
+pub fn server_song_quality(small: bool, cache: Cache<'_>) {
+    cache.small_songs.store(small, Ordering::Relaxed);
+}
+
 #[tauri::command]
 pub fn server_prefetch(uris: Vec<String>, cache: Cache<'_>) {
     cache.prefetch(uris);
@@ -485,9 +614,11 @@ pub struct PinSummary {
 
 pub const PIN_EVENT: &str = "pin:progress";
 
-/// The id of a cached or pinned file (its name without the extension).
+/// The id of a cached or pinned file (its name without the extension, or
+/// the smaller-copy suffix).
 fn file_id(path: &Path) -> Option<String> {
-    path.file_stem().map(|stem| stem.to_string_lossy().into_owned())
+    let stem = path.file_stem()?.to_string_lossy();
+    Some(stem.strip_suffix(SMALL_SUFFIX).unwrap_or(&stem).to_string())
 }
 
 /// Makes the songs kept for good exactly `uris` (the songs of downloaded
@@ -663,7 +794,7 @@ pub async fn server_copy_back(
                 };
                 copy.await.map_err(|error| error.to_string())
             }
-            None => cache.download_track(&file.id, &destination).await,
+            None => cache.download_original(&file.id, &destination).await,
         };
 
         match result {
@@ -844,10 +975,11 @@ impl ServerCache {
         if !is_track_id(id) {
             return;
         }
-        let base = self.artwork_dir.join(format!("server-{}", id));
-
-        for extension in ARTWORK_EXTENSIONS {
-            let _ = fs::remove_file(base.with_extension(extension));
+        for small in [false, true] {
+            let base = self.artwork_base(id, small);
+            for extension in ARTWORK_EXTENSIONS {
+                let _ = fs::remove_file(base.with_extension(extension));
+            }
         }
 
         lock(&self.no_artwork).remove(id);
@@ -909,7 +1041,7 @@ pub async fn server_set_cover(track_id: String, source: CoverSource, cache: Cach
     }
 
     cache.forget_artwork(&track_id);
-    let artwork_path = cache.artwork(&track_id).await?;
+    let artwork_path = cache.artwork(&track_id, false).await?;
 
     Ok(ServerCoverResult { track: body, artwork_path })
 }
@@ -968,7 +1100,7 @@ mod tests {
             assert_eq!(fs::read(&a).unwrap(), original.to_vec());
 
             // A song without a cover: None, and remembered.
-            let _ = cache.artwork(&id).await.unwrap();
+            let _ = cache.artwork(&id, false).await.unwrap();
 
             // Cached songs still play once the server is gone.
             *lock(&cache.active) = None;
@@ -981,6 +1113,49 @@ mod tests {
         });
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn smaller_copies_count_as_the_song_but_originals_come_first() {
+        let dir = std::env::temp_dir().join(format!("cache-small-{}", uuid_suffix()));
+        let cache = ServerCache::in_dirs(&dir, dir.join("artwork")).unwrap();
+        fs::create_dir_all(&cache.tracks_dir).unwrap();
+
+        let small = cache.tracks_dir.join("abc~s.m4a");
+        fs::write(&small, vec![1u8; 10]).unwrap();
+        assert_eq!(file_id(&small).as_deref(), Some("abc"));
+        assert_eq!(ServerCache::saved_in(&cache.tracks_dir, "abc", "flac"), Some(small.clone()));
+
+        // Pinning moves the smaller copy as it is.
+        tauri::async_runtime::block_on(cache.pin("abc", "flac")).unwrap();
+        assert!(cache.pinned_dir.join("abc~s.m4a").is_file());
+
+        fs::write(cache.pinned_path("abc", "flac"), vec![1u8; 10]).unwrap();
+        assert_eq!(ServerCache::saved_in(&cache.pinned_dir, "abc", "flac"), Some(cache.pinned_path("abc", "flac")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn other_downloads_wait_while_a_song_is_waited_for() {
+        let dir = std::env::temp_dir().join(format!("cache-turn-{}", uuid_suffix()));
+        let cache = Arc::new(ServerCache::in_dirs(&dir, dir.join("artwork")).unwrap());
+
+        tauri::async_runtime::block_on(async {
+            let waiting = cache.mark_urgent("song");
+
+            // The same song's work goes on.
+            tokio::time::timeout(Duration::from_millis(100), cache.wait_turn("song")).await.unwrap();
+
+            let other = {
+                let cache = Arc::clone(&cache);
+                tokio::spawn(async move { cache.wait_turn("other").await })
+            };
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(!other.is_finished());
+
+            drop(waiting);
+            tokio::time::timeout(Duration::from_millis(500), other).await.unwrap().unwrap();
+        });
     }
 
     #[test]
@@ -1025,7 +1200,7 @@ mod tests {
         for bad in ["../victim", "x/../../victim", "..", "", "a b", "a\\b", &"a".repeat(65)] {
             assert!(!is_track_id(bad), "{:?}", bad);
             cache.forget_artwork(bad);
-            assert!(tauri::async_runtime::block_on(cache.artwork(bad)).is_err());
+            assert!(tauri::async_runtime::block_on(cache.artwork(bad, false)).is_err());
         }
         cache.forget_artwork("x/../../victim");
         assert!(victim.is_file(), "nothing outside the artwork folder is touched");

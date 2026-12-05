@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
+import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo, type SongQuality } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
 import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
 
@@ -695,6 +695,21 @@ export async function applyCacheLimit(): Promise<void> {
     } catch (error) {
         console.error(`Failed to set the song cache size: ${error}`);
     }
+}
+
+/** Tells the song cache which copies to fetch: originals, or smaller ones. */
+export async function applySongQuality(): Promise<void> {
+    try {
+        await invoke("server_song_quality", { small: loadSettings().songQuality === "small" });
+    } catch (error) {
+        console.error(`Failed to set the song quality: ${error}`);
+    }
+}
+
+/** Fetches songs from now on as they are, or as smaller copies (songs saved already stay). */
+export async function setSongQuality(quality: SongQuality): Promise<void> {
+    mergeSettings({ songQuality: quality });
+    await applySongQuality();
 }
 
 /** Sets the limit on the cache of played songs, trimming it to fit. */

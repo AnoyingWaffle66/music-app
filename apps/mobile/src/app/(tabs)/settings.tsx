@@ -37,6 +37,9 @@ export default function SettingsScreen() {
     const uploading = useUploads(state => state.progress);
     const lastUpload = useUploads(state => state.last);
     const cacheLimitMb = useSettings(state => state.cacheLimitMb);
+    const songQuality = useSettings(state => state.songQuality);
+    /** Whether the server can make smaller copies (null: not known yet, or an older server). */
+    const [canConvert, setCanConvert] = useState<boolean | null>(null);
     const keepAwake = useSettings(state => state.playerKeepAwake);
     const ambientAfter = useSettings(state => state.ambientAfterSeconds);
     const online = status.kind === "online";
@@ -90,7 +93,10 @@ export default function SettingsScreen() {
                 .then(client => {
                     void client
                         .info()
-                        .then(info => setServerVersion(info.version))
+                        .then(info => {
+                            setServerVersion(info.version);
+                            setCanConvert(info.canConvertSongs ?? null);
+                        })
                         .catch(() => {});
                     return client.devices();
                 })
@@ -213,6 +219,31 @@ export default function SettingsScreen() {
                             <Line label="Synced" value={new Date(sync.syncedAt).toLocaleTimeString()} />
                         )}
                         {online && !sync.running && <Button title="Sync now" kind="secondary" onPress={() => void runSync()} />}
+                        <Text style={styles.label}>Song quality</Text>
+                        <View style={styles.choices}>
+                            {(
+                                [
+                                    ["original", "Original"],
+                                    ["small", "Smaller"],
+                                ] as const
+                            ).map(([value, label]) => {
+                                const chosen = songQuality === value;
+                                return (
+                                    <Pressable
+                                        key={value}
+                                        onPress={() => updateSettings({ songQuality: value })}
+                                        style={[styles.choice, chosen && styles.chosen]}
+                                    >
+                                        <Text style={[styles.choiceText, chosen && styles.chosenText]}>{label}</Text>
+                                    </Pressable>
+                                );
+                            })}
+                        </View>
+                        <Text style={styles.note}>
+                            {songQuality === "small" && canConvert === false
+                                ? "The server can’t make smaller copies: install ffmpeg on it (for example sudo apt install ffmpeg). Until then songs come as they are."
+                                : "Smaller: songs come at 128 kbps, so they download several times faster on a slow connection, at a little less quality. Songs already on the phone stay as they are."}
+                        </Text>
                         <Text style={styles.note}>
                             The server is set up and managed from the desktop app: installing and upgrading it, where the music is kept,
                             and removing it.

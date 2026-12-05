@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { ServerDevice } from "@music/api-client";
+import type { ServerDevice, SongQuality } from "@music/api-client";
 import { pluralize } from "../../format";
 import {
     changeServerLibraryDir,
@@ -8,6 +8,7 @@ import {
     connectServer,
     loadCacheUsage,
     setCacheLimit,
+    setSongQuality,
     refreshServer,
     removeOtherDevice,
     renameThisDevice,
@@ -444,6 +445,10 @@ function Storage() {
                 <dd>
                     <CacheLimit />
                 </dd>
+                <dt>Song quality</dt>
+                <dd>
+                    <SongQualityChoice canConvert={info?.canConvertSongs} />
+                </dd>
             </dl>
         </div>
     );
@@ -477,6 +482,36 @@ const CACHE_LIMIT_OPTIONS = [
     { value: AUTOMATIC, label: "Automatic" },
     ...CACHE_LIMITS_MB.map(mb => ({ value: String(mb), label: formatLimit(mb) })),
 ];
+
+const SONG_QUALITY_OPTIONS: { value: SongQuality; label: string }[] = [
+    { value: "original", label: "Original" },
+    { value: "small", label: "Smaller" },
+];
+
+/** Songs from the server as they are, or smaller copies for a slow link. */
+function SongQualityChoice({ canConvert }: { canConvert: boolean | undefined }) {
+    const [quality, setQuality] = useState(() => loadSettings().songQuality);
+
+    return (
+        <div className="server-cache-limit">
+            <Segmented
+                label="Song quality"
+                options={SONG_QUALITY_OPTIONS}
+                value={quality}
+                onChange={value => {
+                    const chosen = value as SongQuality;
+                    setQuality(chosen);
+                    void setSongQuality(chosen);
+                }}
+            />
+            <span className="server-field__hint">
+                {quality === "small" && canConvert === false
+                    ? "The server can’t make smaller copies: install ffmpeg on it (for example sudo apt install ffmpeg). Until then songs come as they are."
+                    : "Smaller: songs come at 128 kbps, so they download several times faster on a slow connection, at a little less quality. Songs already saved here stay as they are."}
+            </span>
+        </div>
+    );
+}
 
 /** How much the songs saved from playing may take. */
 function CacheLimit() {

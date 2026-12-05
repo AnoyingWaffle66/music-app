@@ -319,7 +319,7 @@ export class PlayerController implements SyncedPlayer {
 
         for (const track of wanted) {
             if (localSong(track)) continue;
-            void ensureSong(track)
+            void ensureSong(track, { ahead: true })
                 .then(() => {
                     if (token === this.loadToken) this.syncNeighbours();
                 })

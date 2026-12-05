@@ -5,7 +5,7 @@ import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
 import { resolveTracks, useLibraryStore } from "./stores/library-store";
 import { loadCollections } from "./stores/collections-store";
 import { ALL_SONGS_SOURCE } from "./playback-sources";
-import { applyCacheLimit, connectServer, syncActiveServer } from "./server/server-session";
+import { applyCacheLimit, applySongQuality, connectServer, syncActiveServer } from "./server/server-session";
 
 /** How long startup waits for the server before showing the saved library. */
 const STARTUP_CONNECT_WAIT_MS = 4000;
@@ -101,6 +101,7 @@ export async function restorePlayback(
     controller.setLooping(settings.looping);
     controller.setRepeatOne(settings.repeatOne);
     void applyCacheLimit();
+    void applySongQuality();
 
     try {
         await controller.setVolume(settings.volume);

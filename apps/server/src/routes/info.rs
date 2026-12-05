@@ -53,6 +53,8 @@ pub struct Info {
     default_trash_path: PathBuf,
     /// Settings from server.toml / environment, shown read-only.
     boot: BootSettings,
+    /// Whether the server can send smaller copies of songs (ffmpeg is installed).
+    can_convert_songs: bool,
 }
 
 pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) -> ApiResult<Json<Info>> {
@@ -81,6 +83,7 @@ pub async fn info(_device: CurrentDevice, State(state): State<Arc<AppState>>) ->
             config_path: config.config_path.clone(),
             behind_proxy: config.behind_proxy,
         },
+        can_convert_songs: crate::media::Transcoder::available(),
     }))
 }
 

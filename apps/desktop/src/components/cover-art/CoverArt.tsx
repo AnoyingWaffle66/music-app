@@ -32,6 +32,17 @@ const resolvedArtwork = new Map<string, string | null>();
 const pendingArtwork = new Map<string, Promise<string | null>>();
 
 /**
+ * Covers this many CSS pixels across or less are list-sized: for server
+ * songs they load as small thumbnails (a few KB instead of the full image).
+ */
+const SMALL_COVER_MAX_PX = 128;
+
+/** The cache key: the URI for full covers, marked for thumbnails. */
+function artworkKey(trackUri: string, small: boolean): string {
+    return small ? `${trackUri}#small` : trackUri;
+}
+
+/**
  * Bumped per URI when a track's artwork changes, so mounted components
  * re-read the cache instead of keeping the old image.
  */
@@ -52,12 +63,14 @@ export function subscribeToArtworkVersions(listener: () => void): () => void {
  * URL when it's already known (`null` for none) to skip the next lookup.
  */
 export function invalidateTrackArtwork(trackUri: string, src?: string | null): void {
-    pendingArtwork.delete(trackUri);
+    for (const key of [artworkKey(trackUri, false), artworkKey(trackUri, true)]) {
+        pendingArtwork.delete(key);
 
-    if (src === undefined) {
-        resolvedArtwork.delete(trackUri);
-    } else {
-        resolvedArtwork.set(trackUri, src);
+        if (src === undefined) {
+            resolvedArtwork.delete(key);
+        } else {
+            resolvedArtwork.set(key, src);
+        }
     }
 
     artworkVersions.set(trackUri, artworkVersion(trackUri) + 1);
@@ -71,41 +84,42 @@ export function useArtworkVersion(trackUri?: string): number {
     );
 }
 
-function fetchArtwork(trackUri: string): Promise<string | null> {
-    let pending = pendingArtwork.get(trackUri);
+function fetchArtwork(trackUri: string, small = false): Promise<string | null> {
+    const key = artworkKey(trackUri, small);
+    let pending = pendingArtwork.get(key);
 
     if (!pending) {
         const version = artworkVersion(trackUri);
 
-        pending = invoke<string | null>("get_track_artwork", { path: trackUri })
+        pending = invoke<string | null>("get_track_artwork", { path: trackUri, small })
             .then(cachedPath => {
                 const src = cachedPath ? convertFileSrc(cachedPath) : null;
 
                 // A lookup started before the cover changed must not cache
                 // the old image.
                 if (artworkVersion(trackUri) !== version) {
-                    return loadTrackArtwork(trackUri);
+                    return loadTrackArtwork(trackUri, small);
                 }
 
-                resolvedArtwork.set(trackUri, src);
+                resolvedArtwork.set(key, src);
                 return src;
             })
             .finally(() => {
-                if (pendingArtwork.get(trackUri) === pending) {
-                    pendingArtwork.delete(trackUri);
+                if (pendingArtwork.get(key) === pending) {
+                    pendingArtwork.delete(key);
                 }
             });
 
-        pendingArtwork.set(trackUri, pending);
+        pendingArtwork.set(key, pending);
     }
 
     return pending;
 }
 
-/** A track's artwork URL (null when it has none), using the session cache. */
-export function loadTrackArtwork(trackUri: string): Promise<string | null> {
-    const cached = resolvedArtwork.get(trackUri);
-    return cached !== undefined ? Promise.resolve(cached) : fetchArtwork(trackUri);
+/** A track's artwork URL (null when it has none), using the session cache. `small`: a thumbnail will do. */
+export function loadTrackArtwork(trackUri: string, small = false): Promise<string | null> {
+    const cached = cachedSrc(trackUri, small);
+    return cached !== undefined ? Promise.resolve(cached) : fetchArtwork(trackUri, small);
 }
 
 // Rows that flash past during a fast scroll unmount before this elapses and
@@ -127,29 +141,37 @@ interface CoverArtProps {
     fill?: boolean;
 }
 
-/** `undefined` = not looked up yet, `null` = the track has no artwork. */
-function cachedSrc(trackUri?: string): string | null | undefined {
-    return trackUri ? resolvedArtwork.get(trackUri) : null;
+/**
+ * `undefined` = not looked up yet, `null` = the track has no artwork. A
+ * full cover already loaded does for a thumbnail.
+ */
+function cachedSrc(trackUri?: string, small = false): string | null | undefined {
+    if (!trackUri) return null;
+    const full = resolvedArtwork.get(artworkKey(trackUri, false));
+    if (!small || full !== undefined) return full;
+    return resolvedArtwork.get(artworkKey(trackUri, true));
 }
 
 /**
  * Resolves a track's embedded artwork to an image URL, sharing the session
  * cache. `undefined` while loading, `null` when there is none (or it failed).
- * Pass `enabled = false` to skip the lookup entirely.
+ * Pass `enabled = false` to skip the lookup entirely; `small` when a
+ * list-sized thumbnail will do.
  */
 export function useTrackArtwork(
     trackUri?: string,
-    enabled = true
+    enabled = true,
+    small = false
 ): string | null | undefined {
     const [imageSrc, setImageSrc] = useState(() =>
-        enabled ? cachedSrc(trackUri) : undefined
+        enabled ? cachedSrc(trackUri, small) : undefined
     );
     const version = useArtworkVersion(enabled ? trackUri : undefined);
 
     useEffect(() => {
         if (!enabled) return;
 
-        const cached = cachedSrc(trackUri);
+        const cached = cachedSrc(trackUri, small);
 
         setImageSrc(cached);
 
@@ -158,7 +180,7 @@ export function useTrackArtwork(
         let cancelled = false;
 
         const timer = setTimeout(() => {
-            fetchArtwork(trackUri)
+            fetchArtwork(trackUri, small)
                 .then(src => {
                     if (!cancelled) setImageSrc(src);
                 })
@@ -174,7 +196,7 @@ export function useTrackArtwork(
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [trackUri, enabled, version]);
+    }, [trackUri, enabled, small, version]);
 
     return imageSrc;
 }
@@ -188,7 +210,8 @@ export function CoverArt({
     height = 76,
     fill = false,
 }: CoverArtProps) {
-    const artwork = useTrackArtwork(trackUri, src === undefined);
+    const small = !fill && Math.max(width, height) <= SMALL_COVER_MAX_PX;
+    const artwork = useTrackArtwork(trackUri, src === undefined, small);
     const imageSrc = src !== undefined ? src : artwork;
     const [failed, setFailed] = useState(false);
 

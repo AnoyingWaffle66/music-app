@@ -1,3 +1,4 @@
+import type { SongQuality } from '@music/api-client';
 import type { PlaybackSource } from '@music/shared-types';
 
 const STORAGE_KEY = 'music-player-settings';
@@ -248,6 +249,9 @@ export interface UserSettings {
     // The most the cache of played server songs may hold, in MB; null lets
     // the app choose from the free disk space.
     cacheLimitMb: number | null;
+    // Server songs as they are, or smaller (128 kbps) copies that download
+    // faster over a slow link.
+    songQuality: SongQuality;
     // Start over at the end of the queue.
     looping: boolean;
     // Play the current song over and over.
@@ -284,6 +288,7 @@ const DEFAULTS: UserSettings = {
     downloadedPlaylists: [],
     keptSongs: [],
     cacheLimitMb: null,
+    songQuality: 'original',
     looping: true,
     repeatOne: false,
 };
@@ -336,6 +341,7 @@ function isUserSettings(value: unknown): value is UserSettings {
             (typeof settings.cacheLimitMb === 'number' &&
                 Number.isFinite(settings.cacheLimitMb) &&
                 settings.cacheLimitMb > 0)) &&
+        (settings.songQuality === 'original' || settings.songQuality === 'small') &&
         typeof settings.looping === 'boolean' &&
         typeof settings.repeatOne === 'boolean'
     );

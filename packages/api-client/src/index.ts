@@ -77,8 +77,19 @@ export const serverInfoSchema = z.object({
         configPath: z.string().nullable(),
         behindProxy: z.boolean(),
     }),
+    /** Whether the server can send smaller copies of songs (it has ffmpeg). Absent before server 0.12. */
+    canConvertSongs: z.boolean().optional(),
 });
 export type ServerInfo = z.infer<typeof serverInfoSchema>;
+
+/** How songs come from the server: as they are, or a smaller copy for slow links. */
+export type SongQuality = "original" | "small";
+
+/** Response header on a `quality=small` song: `m4a` when it's the converted copy. */
+export const SONG_FORMAT_HEADER = "x-song-format";
+
+/** Cover edge, in pixels, for list rows and other small covers. */
+export const SMALL_COVER_SIZE = 256;
 
 /** The little a device can change on the server; everything else is fixed. */
 export const serverSettingsSchema = z.object({
@@ -833,14 +844,24 @@ export class ApiClient {
     }
 
     /** The WebSocket address for live events (see apps/server/src/events.rs). */
-    /** The song's audio file (send {@link authHeaders} with it). */
-    trackFileUrl(trackId: string): string {
-        return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/file`;
+    /**
+     * The song's audio file (send {@link authHeaders} with it). With
+     * `"small"`, a 128 kbps AAC copy when the song is bigger and the server
+     * can make one: the response then carries {@link SONG_FORMAT_HEADER}.
+     */
+    trackFileUrl(trackId: string, quality: SongQuality = "original"): string {
+        const url = `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/file`;
+        return quality === "small" ? `${url}?quality=small` : url;
     }
 
-    /** The song's cover image (send {@link authHeaders} with it). */
-    artworkUrl(trackId: string): string {
-        return `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/artwork`;
+    /**
+     * The song's cover image (send {@link authHeaders} with it). With
+     * `size`, a JPEG at most that many pixels across (the server rounds up
+     * to 128, 256 or 512) instead of the full cover.
+     */
+    artworkUrl(trackId: string, size?: number): string {
+        const url = `${this.baseUrl}/api/tracks/${encodeURIComponent(trackId)}/artwork`;
+        return size ? `${url}?size=${Math.ceil(size)}` : url;
     }
 
     /**
