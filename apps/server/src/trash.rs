@@ -20,7 +20,7 @@ use crate::{
     error::{ApiError, ApiResult},
     iso_time,
     library::free_path,
-    now_ms, settings, AppState,
+    now_ms, parse_iso_time, settings, AppState,
 };
 
 const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
@@ -118,6 +118,49 @@ pub fn delete_song(state: &AppState, id: &str) -> ApiResult<Value> {
     println!("Deleted \"{}\" (moved to the trash)", track.title);
 
     Ok(deleted_song(&track_json, &deleted_at, true))
+}
+
+/// Lists songs deleted elsewhere (a library moving here from peer sync):
+/// on the list, with no file in the trash. Songs already listed, or in the
+/// library, are left alone, so sending the same list twice adds nothing.
+/// Returns how many were added.
+pub fn import(state: &AppState, songs: Vec<Value>) -> ApiResult<usize> {
+    let mut added = 0;
+
+    for mut song in songs {
+        let Some(id) = song.get("id").and_then(Value::as_str).map(str::to_string) else { continue };
+        if id.is_empty() || id.len() > 128 || state.library.contains(&id) {
+            continue;
+        }
+
+        let deleted_at_ms = song
+            .get("deletedAt")
+            .and_then(Value::as_str)
+            .and_then(parse_iso_time)
+            .unwrap_or_else(now_ms);
+
+        // Kept as the song was listed, less what the list adds itself.
+        if let Value::Object(fields) = &mut song {
+            for key in ["deletedAt", "inTrash", "trashUri"] {
+                fields.remove(key);
+            }
+        }
+        if serde_json::from_value::<Track>(song.clone()).is_err() {
+            continue;
+        }
+        let track_json = serde_json::to_string(&song).map_err(|error| ApiError::Internal(error.to_string()))?;
+
+        added += state.db.with(|db| {
+            db.execute(
+                "INSERT INTO deleted_songs (track_id, track, deleted_at, deleted_at_ms, trash_path)
+                 VALUES (?1, ?2, ?3, ?4, NULL)
+                 ON CONFLICT (track_id) DO NOTHING",
+                params![id, track_json, iso_time(deleted_at_ms), deleted_at_ms],
+            )
+        })?;
+    }
+
+    Ok(added)
 }
 
 /// Newest first. Songs that are back in the library (put back by hand, or

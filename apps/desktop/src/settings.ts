@@ -229,6 +229,9 @@ export interface UserSettings {
     // Syncing with this person's other devices on the same network, with
     // no server (Settings > Sync devices). Never on together with a server.
     peer: boolean;
+    // The library moved from peer sync to the server: this device keeps
+    // answering the other devices until each has heard (see move-to-server.ts).
+    peerMoved: boolean;
     // Playlists (and "liked" for Liked Songs) whose songs are kept on this
     // device, to play without a connection.
     downloadedPlaylists: string[];
@@ -269,6 +272,7 @@ const DEFAULTS: UserSettings = {
     downloadsPaused: false,
     server: null,
     peer: false,
+    peerMoved: false,
     downloadedPlaylists: [],
     keptSongs: [],
     cacheLimitMb: null,
@@ -315,6 +319,7 @@ function isUserSettings(value: unknown): value is UserSettings {
         typeof settings.downloadsPaused === 'boolean' &&
         (settings.server === null || isServerConnection(settings.server)) &&
         typeof settings.peer === 'boolean' &&
+        typeof settings.peerMoved === 'boolean' &&
         Array.isArray(settings.downloadedPlaylists) &&
         settings.downloadedPlaylists.every(id => typeof id === 'string') &&
         Array.isArray(settings.keptSongs) &&

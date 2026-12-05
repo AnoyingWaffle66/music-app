@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
     addPeerAddress,
     closePairing,
+    finishMove,
     joinPeerLibrary,
     leavePeerSync,
     openPairing,
@@ -43,7 +44,9 @@ export function PeerSection() {
                 computer keeps every song; a phone keeps the playlists you download on it.
             </p>
 
-            {hasServer ? (
+            {hasServer && status?.enabled && status.movedToServer ? (
+                <Moved />
+            ) : hasServer ? (
                 <p className="settings-card__text settings-card__text--muted">
                     Not available while this device uses a server: the server already keeps every device in
                     step.
@@ -56,6 +59,33 @@ export function PeerSection() {
 
             {error && <p className="page__error">{error}</p>}
         </section>
+    );
+}
+
+/* ---------- Moved to the server ---------- */
+
+/** After the move: this computer keeps telling the other devices until each has heard. */
+function Moved() {
+    const status = usePeerSession(state => state.status)!;
+    const waiting = status.devices.filter(
+        device =>
+            !device.thisDevice &&
+            (device.lastSyncAt === null || Date.parse(device.lastSyncAt) < Date.parse(status.movedToServer!.at)),
+    );
+
+    return (
+        <div className="server-group">
+            <p className="settings-card__text">
+                This library moved to the server. This computer tells your other devices when they're
+                next on the same network, so they can join it
+                {waiting.length > 0 ? `: still waiting for ${waiting.map(device => device.name).join(", ")}.` : "."}
+            </p>
+            <div className="settings-row">
+                <button className="button button--secondary" onClick={() => void finishMove().then(() => notify("Stopped"))}>
+                    Stop telling them
+                </button>
+            </div>
+        </div>
     );
 }
 

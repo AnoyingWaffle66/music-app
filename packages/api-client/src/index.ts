@@ -635,6 +635,14 @@ export class ApiClient {
         return this.request("DELETE", `/api/deleted-songs/${encodeURIComponent(id)}`, null);
     }
 
+    /**
+     * Lists songs deleted before the library moved to the server (from peer
+     * sync), with no file in the trash. Songs already listed are left alone.
+     */
+    importDeletedSongs(songs: object[]): Promise<{ added: number }> {
+        return this.request("POST", "/api/deleted-songs/import", z.object({ added: z.number() }), { songs });
+    }
+
     /** Puts a deleted song back from the trash; returns it as listed. */
     restoreDeletedSong(id: string): Promise<Track> {
         return this.request("POST", `/api/deleted-songs/${encodeURIComponent(id)}/restore`, trackSchema);

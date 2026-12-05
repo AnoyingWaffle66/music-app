@@ -359,8 +359,14 @@ function askLibraryDir(suggested: string): Promise<string | null> {
  * server's. A new install first asks where the music goes; a second device
  * joins the existing server without asking.
  */
-export async function setUpServer(host: string, user: string, password: string, port = 22): Promise<boolean> {
-    if (loadSettings().peer) {
+export async function setUpServer(
+    host: string,
+    user: string,
+    password: string,
+    port = 22,
+    options: { fromPeerSync?: boolean } = {},
+): Promise<boolean> {
+    if (loadSettings().peer && !options.fromPeerSync) {
         set({
             setup: {
                 phase: "error",
@@ -437,7 +443,8 @@ export async function setUpServer(host: string, user: string, password: string, 
             deviceId: paired.deviceId,
         };
 
-        mergeSettings({ server: connection });
+        // Moving a peer-synced library here: the server's library from now on.
+        mergeSettings(options.fromPeerSync ? { server: connection, peer: false, peerMoved: true } : { server: connection });
         set({
             connection,
             url: result.url,

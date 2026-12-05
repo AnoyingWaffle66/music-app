@@ -204,6 +204,22 @@ pub async fn deleted(_d: CurrentDevice, State(state): AppStateRef) -> ApiResult<
     blocking(move || trash::deleted_songs(&state).map(Json)).await
 }
 
+#[derive(Deserialize)]
+pub struct ImportDeleted {
+    songs: Vec<Value>,
+}
+
+#[derive(Serialize)]
+pub struct Imported {
+    added: usize,
+}
+
+/// Lists songs deleted before the library moved here (from peer sync).
+pub async fn import_deleted(_d: CurrentDevice, State(state): AppStateRef, Json(body): Json<ImportDeleted>) -> ApiResult<Json<Imported>> {
+    let work = state.clone();
+    deleted_changed(&state, blocking(move || trash::import(&work, body.songs).map(|added| Json(Imported { added }))).await)
+}
+
 pub async fn forget(_d: CurrentDevice, State(state): AppStateRef, Path(id): Path<String>) -> ApiResult<StatusCode> {
     let work = state.clone();
     deleted_changed(&state, blocking(move || trash::forget(&work, &id)).await).map(|_| StatusCode::NO_CONTENT)

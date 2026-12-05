@@ -15,6 +15,7 @@ import {
     stepLabel,
     useServerSession,
 } from "../../server/server-session";
+import { usePeerSession } from "../../peer/peer-session";
 import { confirmDialog, notify } from "../../stores/ui-store";
 import { CACHE_LIMITS_MB, loadSettings } from "../../settings";
 import { Segmented } from "./Segmented";
@@ -24,6 +25,7 @@ import { settingsSectionDomId } from "./settings-sections";
 
 export function ServerSection() {
     const connection = useServerSession(state => state.connection);
+    const peerSyncing = usePeerSession(state => !!state.status?.enabled);
 
     return (
         <section className="settings-card" id={settingsSectionDomId("server")}>
@@ -34,7 +36,16 @@ export function ServerSection() {
                 works from the music folder above.
             </p>
 
-            {connection ? <ConnectedServer /> : <SetupForm />}
+            {connection ? (
+                <ConnectedServer />
+            ) : peerSyncing ? (
+                <p className="settings-card__text settings-card__text--muted">
+                    This computer syncs with your other devices directly. To use a server instead, move
+                    the library under Sync devices.
+                </p>
+            ) : (
+                <SetupForm />
+            )}
         </section>
     );
 }

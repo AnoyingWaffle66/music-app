@@ -167,7 +167,10 @@ function listenToNode(): void {
                 notify("A device joined this library");
                 break;
             case "peer:moved":
-                void refreshPeerStatus();
+                void refreshPeerStatus().then(() => {
+                    const moved = usePeerSession.getState().status?.movedToServer;
+                    if (moved) notify(`This library moved to a server (${moved.host}). Open Settings › Sync devices to join it.`);
+                });
                 break;
             case "peer:files":
                 for (const listener of filesListeners) listener(payload);

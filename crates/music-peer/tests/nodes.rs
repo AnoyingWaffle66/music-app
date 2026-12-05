@@ -246,3 +246,25 @@ async fn songs_move_between_devices() {
         .unwrap();
     assert_eq!(wrong.status(), 404);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn moving_to_a_server_reaches_the_others() {
+    let desktop = device("Desktop");
+    let phone = device("Phone");
+    desktop.node.create_library(seed(json!({}))).unwrap();
+    let code = code(&desktop);
+    phone.node.join(&address(&desktop), &code, seed(json!({}))).await.unwrap();
+    // The desktop learns where the phone is when the phone first syncs.
+    phone.node.sync_all().await;
+
+    desktop.node.record_moved("server-1", "my-server").unwrap();
+    desktop.node.sync_all().await;
+
+    let moved = phone.node.status().moved_to_server.expect("the phone heard of the move");
+    assert_eq!(moved.host, "my-server");
+    assert!(phone.events.lock().unwrap().contains(&"peer:moved".to_string()));
+
+    // The desktop can tell the phone has heard: it synced after the move.
+    let phone_row = desktop.node.status().devices.into_iter().find(|d| !d.this_device).unwrap();
+    assert!(phone_row.last_sync_at.unwrap() >= desktop.node.status().moved_to_server.unwrap().at);
+}

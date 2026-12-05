@@ -157,6 +157,34 @@ pub fn iso_time(ms: i64) -> String {
     )
 }
 
+/// The other way: `2026-12-01T09:30:00.000Z` (as `iso_time` writes it, the
+/// fraction optional) to Unix ms. `None` for anything else.
+pub fn parse_iso_time(text: &str) -> Option<i64> {
+    let text = text.strip_suffix('Z')?;
+    let (date, time) = text.split_once('T')?;
+    let mut date_parts = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (date_parts.next()??, date_parts.next()??, date_parts.next()??);
+    let (clock, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let mut clock_parts = clock.splitn(3, ':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute, second) = (clock_parts.next()??, clock_parts.next()??, clock_parts.next()??);
+    let millis: i64 = format!("{:0<3}", fraction).get(..3)?.parse().ok()?;
+
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+
+    // Days since 1970-01-01 from the civil date (Howard Hinnant's algorithm).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+
+    Some(days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1000 + millis)
+}
+
 pub fn iso_now() -> String {
     iso_time(now_ms())
 }
@@ -170,6 +198,16 @@ mod tests {
         assert_eq!(super::iso_time(1_796_174_817_281), "2026-12-02T01:26:57.281Z");
         assert_eq!(super::iso_time(951_782_400_000), "2000-02-29T00:00:00.000Z");
         assert_eq!(super::iso_time(-1), "1969-12-31T23:59:59.999Z");
+    }
+
+    #[test]
+    fn iso_times_parse_back() {
+        for ms in [0, 1_796_174_817_281, 951_782_400_000, -1] {
+            assert_eq!(super::parse_iso_time(&super::iso_time(ms)), Some(ms));
+        }
+        assert_eq!(super::parse_iso_time("2026-12-02T01:26:57Z"), Some(1_796_174_817_000));
+        assert_eq!(super::parse_iso_time("yesterday"), None);
+        assert_eq!(super::parse_iso_time("2026-13-02T01:26:57Z"), None);
     }
 }
 

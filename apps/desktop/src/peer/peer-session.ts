@@ -221,6 +221,7 @@ async function trashSongsDeletedElsewhere(): Promise<void> {
 }
 
 async function onRemoved(): Promise<void> {
+    if (loadSettings().peerMoved) return finishMove();
     if (!isPeerMode()) return;
     await leavePeerSync();
     notify("Another device removed this one from the library. It keeps its playlists and songs.");
@@ -241,14 +242,61 @@ async function onMoved(): Promise<void> {
 
 export async function refreshPeerStatus(): Promise<void> {
     try {
-        set({ status: await invoke<PeerStatus>("peer_status") });
+        const status = await invoke<PeerStatus>("peer_status");
+        set({ status });
+        if (loadSettings().peerMoved) void finishMoveWhenAllHeard(status);
     } catch {
         // Not started yet.
     }
 }
 
+/**
+ * After a move to the server, this device keeps answering the others so
+ * each learns of it (even one that was off at the time). Once every one has
+ * synced since, it stops for good.
+ */
+async function finishMoveWhenAllHeard(status: PeerStatus): Promise<void> {
+    const moved = status.movedToServer;
+    const others = status.devices.filter(device => !device.thisDevice);
+    const allHeard =
+        !status.enabled ||
+        !moved ||
+        others.every(device => device.lastSyncAt !== null && Date.parse(device.lastSyncAt) >= Date.parse(moved.at));
+
+    if (allHeard) await finishMove();
+}
+
+let movedTimer: ReturnType<typeof setInterval> | undefined;
+
+/** While moved: looks every minute whether all the devices have heard. */
+export function watchMove(): void {
+    clearInterval(movedTimer);
+    movedTimer = setInterval(() => void refreshPeerStatus(), 60_000);
+}
+
+/** Stops answering the other devices after a move to the server. */
+export async function finishMove(): Promise<void> {
+    if (!loadSettings().peerMoved) return;
+    clearInterval(movedTimer);
+    mergeSettings({ peerMoved: false });
+    await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
+    try {
+        set({ status: await invoke<PeerStatus>("peer_leave"), receiving: null });
+    } catch (error) {
+        console.warn(`Couldn't stop peer sync after the move: ${error}`);
+    }
+}
+
 /** At launch: picks peer sync up where it was. */
 export function resumePeerSync(): void {
+    if (loadSettings().peerMoved) {
+        // Moved to the server; still telling the devices that were away.
+        watchMove();
+        void startPeerNode()
+            .then(status => finishMoveWhenAllHeard(status))
+            .catch(() => {});
+        return;
+    }
     if (!isPeerMode()) return;
 
     void startPeerNode()
@@ -353,30 +401,29 @@ export async function joinPeerLibrary(address: string, code: string): Promise<bo
  * Stops syncing. This device keeps the library as it is now, as its own
  * (the same as before peer sync: one document and the deleted list).
  */
+export interface PeerDocument {
+    playlists: unknown[];
+    likedTracks: unknown[];
+    deletedSongs: object[];
+}
+
+/** Makes the shared library this device's own: one document and the deleted list. */
+export async function keepPeerLibraryHere(document: PeerDocument): Promise<void> {
+    await userLibraryFile.write(
+        LOCAL_USER_ID,
+        JSON.stringify(
+            { version: 1, userId: LOCAL_USER_ID, playlists: document.playlists, likedTracks: document.likedTracks },
+            null,
+            2,
+        ),
+    );
+    localStorage.setItem(DELETED_SONGS_KEY, JSON.stringify(document.deletedSongs));
+}
+
 export async function leavePeerSync(): Promise<boolean> {
     const done = await busy(async () => {
-        const document = await invoke<{
-            playlists: unknown[];
-            likedTracks: unknown[];
-            deletedSongs: unknown[];
-        }>("peer_document").catch(() => null);
-
-        if (document) {
-            await userLibraryFile.write(
-                LOCAL_USER_ID,
-                JSON.stringify(
-                    {
-                        version: 1,
-                        userId: LOCAL_USER_ID,
-                        playlists: document.playlists,
-                        likedTracks: document.likedTracks,
-                    },
-                    null,
-                    2,
-                ),
-            );
-            localStorage.setItem(DELETED_SONGS_KEY, JSON.stringify(document.deletedSongs));
-        }
+        const document = await invoke<PeerDocument>("peer_document").catch(() => null);
+        if (document) await keepPeerLibraryHere(document);
 
         await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
         set({ status: await invoke<PeerStatus>("peer_leave"), receiving: null });

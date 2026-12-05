@@ -66,6 +66,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/likes/{track_id}/liked-at", put(collections::set_liked_at))
         .route("/api/track-ids/replace", post(collections::replace_track_ids))
         .route("/api/deleted-songs", get(collections::deleted))
+        .route("/api/deleted-songs/import", post(collections::import_deleted))
         .route("/api/deleted-songs/{id}", delete(collections::forget))
         .route("/api/deleted-songs/{id}/restore", post(collections::restore))
         .route("/api/events", get(crate::events::connect))
@@ -543,6 +544,28 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
         assert!(list.as_array().unwrap().is_empty());
+
+        // A library moving here from peer sync brings its deleted list: no
+        // files, and sending it twice adds nothing the second time.
+        let moved = json!({ "songs": [
+            { "id": "gone1", "title": "Gone", "sourceId": "local", "uri": "/music/Gone.flac",
+              "deletedAt": "2026-11-01T10:00:00.000Z", "inTrash": true },
+            { "id": "gone2", "title": "Also gone", "sourceId": "local", "uri": "x", "deletedAt": "not a date" },
+            { "title": "No id" },
+        ] });
+        let (status, body) = call(&app, Method::POST, "/api/deleted-songs/import", t, Some(moved.clone())).await;
+        assert_eq!(status, StatusCode::OK, "{}", body);
+        assert_eq!(body["added"], 2);
+        let (_, body) = call(&app, Method::POST, "/api/deleted-songs/import", t, Some(moved)).await;
+        assert_eq!(body["added"], 0);
+
+        let (_, list) = call(&app, Method::GET, "/api/deleted-songs", t, None).await;
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        let gone = list.iter().find(|song| song["id"] == "gone1").unwrap();
+        assert_eq!(gone["deletedAt"], "2026-11-01T10:00:00.000Z");
+        assert_eq!(gone["inTrash"], false);
+        assert!(gone.get("trashUri").is_none());
 
         let _ = std::fs::remove_dir_all(&library);
     }
