@@ -3539,6 +3539,7 @@ dependencies = [
 name = "music-player"
 version = "0.11.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "fs4",
  "getrandom 0.3.4",

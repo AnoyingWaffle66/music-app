@@ -73,6 +73,8 @@ async fn pair_and_sync() {
         .unwrap();
     assert!(phone.node.enabled());
     assert!(desktop.node.status().pairing_code.is_none(), "a used code is withdrawn");
+    // The address typed to join is kept, for after a restart.
+    assert_eq!(phone.node.status().manual_addresses, [address(&desktop)]);
 
     phone.node.sync_all().await;
 

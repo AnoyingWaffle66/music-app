@@ -486,11 +486,11 @@ impl Node {
                 if !peer.addresses.contains(&address) {
                     peer.addresses.insert(0, address);
                 }
-            } else {
-                drop(peers);
-                self.add_address(address)?;
             }
         }
+        // Kept, so the two find each other again after a restart even where
+        // discovery doesn't work (a firewall, guest Wi-Fi, another network).
+        self.add_address(address)?;
 
         inner.emit_status();
         inner.kick.notify_one();

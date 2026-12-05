@@ -30,7 +30,6 @@ import { colors } from "../ui/theme";
 export default function PeerScreen() {
     const hasServer = useSettings(state => state.server !== null);
     const status = usePeerSession(state => state.status);
-    const error = usePeerSession(state => state.error);
 
     useEffect(() => {
         if (!hasServer) void startPeerNode().catch(() => {});
@@ -52,15 +51,20 @@ export default function PeerScreen() {
                 ) : (
                     <NotEnabled />
                 )}
-
-                {error && <Text style={styles.error}>{error}</Text>}
             </ScrollView>
         </KeyboardAvoidingView>
     );
 }
 
+/** The last action's error, where it was pressed (not at the bottom of the page). */
+function PeerError() {
+    const error = usePeerSession(state => state.error);
+    return error ? <Text style={styles.error}>{error}</Text> : null;
+}
+
 function NotEnabled() {
     const busy = usePeerSession(state => state.busy);
+    const [pressed, setPressed] = useState<"join" | "start" | null>(null);
     const pairable = usePeerSession(state => state.pairable);
     const [address, setAddress] = useState("");
     const [code, setCode] = useState("");
@@ -123,7 +127,16 @@ function NotEnabled() {
                     maxLength={9}
                     editable={!busy}
                 />
-                <Button title="Join" busy={busy} disabled={!valid} onPress={() => void joinPeerLibrary(address, code)} />
+                <Button
+                    title="Join"
+                    busy={busy}
+                    disabled={!valid}
+                    onPress={() => {
+                        setPressed("join");
+                        void joinPeerLibrary(address, code);
+                    }}
+                />
+                {pressed === "join" && <PeerError />}
             </Section>
 
             <Section title="Or start here">
@@ -132,8 +145,12 @@ function NotEnabled() {
                     title="Start syncing"
                     kind="secondary"
                     disabled={busy}
-                    onPress={() => void startPeerSync().then(ok => ok && notify("Syncing is on. Add a device next."))}
+                    onPress={() => {
+                        setPressed("start");
+                        void startPeerSync().then(ok => ok && notify("Syncing is on. Add a device next."));
+                    }}
                 />
+                {pressed === "start" && <PeerError />}
             </Section>
         </>
     );
@@ -143,6 +160,7 @@ function Enabled() {
     const status = usePeerSession(state => state.status)!;
     const busy = usePeerSession(state => state.busy);
     const [address, setAddress] = useState("");
+    const [addingAddress, setAddingAddress] = useState(false);
 
     useEffect(() => {
         const timer = setInterval(() => void refreshPeerStatus(), 10_000);
@@ -168,6 +186,7 @@ function Enabled() {
 
     return (
         <>
+            {!addingAddress && <PeerError />}
             {status.movedToServer && (
                 <Section title="Moved to a server">
                     <Text style={styles.note}>
@@ -229,8 +248,15 @@ function Enabled() {
                     title="Add address"
                     kind="secondary"
                     disabled={!address.trim()}
-                    onPress={() => void addPeerAddress(address).then(ok => ok && setAddress(""))}
+                    onPress={() => {
+                        setAddingAddress(true);
+                        void addPeerAddress(address).then(ok => {
+                            if (ok) setAddress("");
+                            setAddingAddress(!ok);
+                        });
+                    }}
                 />
+                {addingAddress && <PeerError />}
             </Section>
 
             <Button title="Stop syncing" kind="danger" onPress={stop} />
@@ -253,7 +279,7 @@ function DeviceRow({ device }: { device: PeerDevice }) {
 
     return (
         <View style={styles.device}>
-            <View style={[styles.dot, { backgroundColor: device.online ? colors.accent : colors.faint }]} />
+            <View style={[styles.dot, { backgroundColor: device.online ? colors.good : colors.faint }]} />
             <View style={{ flex: 1 }}>
                 <Text style={styles.label}>
                     {device.name}

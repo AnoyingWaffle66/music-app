@@ -41,6 +41,8 @@ reqwest.workspace = true
 # Reaching (and setting up) the user's server over SSH (src/ssh/).
 russh = "0.65"
 getrandom = "0.3"
+# Encoding PowerShell scripts (Windows Firewall, src/firewall.rs).
+base64 = "0.22"
 blake3 = "1"
 # Free disk space, to size the song cache.
 fs4 = "0.12"

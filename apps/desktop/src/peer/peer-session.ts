@@ -63,6 +63,16 @@ interface PeerSessionState {
     error: string | null;
     /** Songs coming from the other devices: how many of how many. */
     receiving: { done: number; total: number } | null;
+    /** Windows Firewall, for Settings; null elsewhere or until checked. */
+    firewall: FirewallStatus | null;
+    /** Waiting on Windows' admin prompt. */
+    allowingFirewall: boolean;
+}
+
+/** As `firewall::FirewallStatus` (src-tauri/src/firewall.rs). */
+export interface FirewallStatus {
+    blocked: boolean;
+    publicNetwork: boolean;
 }
 
 export const usePeerSession = create<PeerSessionState>(() => ({
@@ -71,9 +81,36 @@ export const usePeerSession = create<PeerSessionState>(() => ({
     busy: false,
     error: null,
     receiving: null,
+    firewall: null,
+    allowingFirewall: false,
 }));
 
 const set = usePeerSession.setState;
+
+/** Looks whether Windows Firewall keeps the other devices out (nothing to look at elsewhere). */
+export async function checkFirewall(): Promise<void> {
+    try {
+        set({ firewall: await invoke<FirewallStatus | null>("peer_firewall_status") });
+    } catch (error) {
+        console.warn(`Couldn't check the firewall: ${error}`);
+    }
+}
+
+/** Lets the other devices in (Windows asks for admin rights first). */
+export async function allowThroughFirewall(): Promise<boolean> {
+    set({ allowingFirewall: true, error: null });
+    try {
+        await invoke("peer_firewall_allow");
+        await checkFirewall();
+        syncPeersNow();
+        return true;
+    } catch (error) {
+        set({ error: String(error) });
+        return false;
+    } finally {
+        set({ allowingFirewall: false });
+    }
+}
 
 export function isPeerMode(): boolean {
     return loadSettings().peer;

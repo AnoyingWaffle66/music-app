@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
     addPeerAddress,
+    allowThroughFirewall,
+    checkFirewall,
     closePairing,
     finishMove,
     joinPeerLibrary,
@@ -10,7 +12,6 @@ import {
     removePeerAddress,
     removePeerDevice,
     renamePeerDevice,
-    startPeerNode,
     startPeerSync,
     usePeerSession,
     watchPairableDevices,
@@ -29,11 +30,18 @@ export function PeerSection() {
     const hasServer = useServerSession(state => state.connection !== null);
     const status = usePeerSession(state => state.status);
     const error = usePeerSession(state => state.error);
+    const listening = status !== null;
 
-    // Starts the node so nearby devices can be listed (it doesn't sync until set up).
+    // The node only starts once the person starts or joins a library: that's
+    // when Windows asks about the network, so the question makes sense then.
+    // Once it listens, see whether Windows is keeping the others out.
     useEffect(() => {
-        if (!hasServer) void startPeerNode().catch(() => {});
-    }, [hasServer]);
+        if (!listening || hasServer) return;
+        void checkFirewall();
+        const recheck = () => void checkFirewall();
+        window.addEventListener("focus", recheck);
+        return () => window.removeEventListener("focus", recheck);
+    }, [listening, hasServer]);
 
     return (
         <section className="settings-card" id={settingsSectionDomId("devices")}>
@@ -43,6 +51,8 @@ export function PeerSection() {
                 playlists, likes and deleted songs sync whenever they're on the same network. This
                 computer keeps every song; a phone keeps the playlists you download on it.
             </p>
+
+            {!hasServer && <FirewallNotice />}
 
             {hasServer && status?.enabled && status.movedToServer ? (
                 <Moved />
@@ -59,6 +69,48 @@ export function PeerSection() {
 
             {error && <p className="page__error">{error}</p>}
         </section>
+    );
+}
+
+/* ---------- Windows Firewall ---------- */
+
+const ON_WINDOWS = navigator.userAgent.includes("Windows");
+
+/** Windows keeps the other devices out: offer to let them in. */
+function FirewallNotice() {
+    const firewall = usePeerSession(state => state.firewall);
+    const allowing = usePeerSession(state => state.allowingFirewall);
+
+    if (!firewall?.blocked) return null;
+
+    return (
+        <div className="settings-callout">
+            <p className="settings-card__text">
+                Windows Firewall is keeping your other devices from finding and reaching this computer
+                {firewall.publicNetwork ? " on this network (Windows has it set as public)" : ""}. Allow
+                Music Player through it to sync here; Windows asks for permission first.
+            </p>
+            <div className="settings-row">
+                <button
+                    className="button button--primary"
+                    disabled={allowing}
+                    onClick={() => void allowThroughFirewall().then(ok => ok && notify("Your other devices can reach this computer now"))}
+                >
+                    {allowing ? "Waiting for Windows…" : "Allow"}
+                </button>
+            </div>
+        </div>
+    );
+}
+
+/** Before the node first listens: what Windows is about to ask. */
+function FirewallHint() {
+    if (!ON_WINDOWS) return null;
+    return (
+        <p className="settings-card__text settings-card__text--muted">
+            Windows may ask whether Music Player can use the network. Tick both private and public
+            networks so your devices can find each other on any Wi-Fi.
+        </p>
     );
 }
 
@@ -93,9 +145,12 @@ function Moved() {
 
 function NotEnabled() {
     const busy = usePeerSession(state => state.busy);
+    const listening = usePeerSession(state => state.status !== null);
+    const [joining, setJoining] = useState(false);
 
     return (
         <>
+            {!listening && <FirewallHint />}
             <div className="server-group">
                 <h3 className="settings-card__subtitle">Start here</h3>
                 <p className="settings-card__text settings-card__text--muted">
@@ -113,7 +168,21 @@ function NotEnabled() {
                 </div>
             </div>
 
-            <JoinForm />
+            {joining ? (
+                <JoinForm />
+            ) : (
+                <div className="server-group">
+                    <h3 className="settings-card__subtitle">Or join another device</h3>
+                    <p className="settings-card__text settings-card__text--muted">
+                        When another device already syncs, add this computer to its library.
+                    </p>
+                    <div className="settings-row">
+                        <button className="button button--secondary" disabled={busy} onClick={() => setJoining(true)}>
+                            Join another device…
+                        </button>
+                    </div>
+                </div>
+            )}
         </>
     );
 }

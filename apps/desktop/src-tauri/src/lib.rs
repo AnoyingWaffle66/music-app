@@ -1,5 +1,6 @@
 mod audio;
 mod commands;
+mod firewall;
 mod media_controls;
 mod online;
 mod peer;
@@ -202,6 +203,8 @@ pub fn run() {
             ssh::commands::ssh_can_install,
             ssh::commands::ssh_set_library_dir,
             peer::peer_start,
+            firewall::peer_firewall_status,
+            firewall::peer_firewall_allow,
             peer::peer_status,
             peer::peer_create,
             peer::peer_open_pairing,
