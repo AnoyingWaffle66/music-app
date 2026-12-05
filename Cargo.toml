@@ -5,6 +5,7 @@ members = [
     "apps/server",
     "crates/music-core",
     "crates/music-mobile",
+    "crates/music-peer",
 ]
 
 # The desktop app's version; music-core uses it too, so its User-Agent names a real release.
