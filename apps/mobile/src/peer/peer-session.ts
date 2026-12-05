@@ -3,6 +3,7 @@ import { AppState } from "react-native";
 import { create } from "zustand";
 import type { PeerLibrary } from "@music/sync";
 import * as Core from "../../modules/music-core";
+import { peerTrashUris, resetPeerDeleted } from "../library/deleted-songs";
 import { readJson, writeJson } from "../platform/storage";
 import { deviceName } from "../server/session";
 import { settings, updateSettings } from "../settings";
@@ -242,6 +243,7 @@ async function busy<T>(action: () => Promise<T>): Promise<T | null> {
 }
 
 function enterPeerMode(): void {
+    resetPeerDeleted();
     updateSettings({ peer: true });
     Core.setPeerDiscovery(true);
     libraryChanged();
@@ -294,8 +296,16 @@ export async function leavePeerSync(): Promise<boolean> {
                     likedTracks: document.likedTracks,
                 }),
             });
-            writeJson(DELETED_SONGS_KEY, document.deletedSongs);
+            // The phone's own list again, with where its copies sit in the trash.
+            const uris = peerTrashUris();
+            writeJson(
+                DELETED_SONGS_KEY,
+                (document.deletedSongs as { id: string }[]).map(song =>
+                    uris[song.id] ? { ...song, inTrash: true, trashUri: uris[song.id] } : { ...song, inTrash: false },
+                ),
+            );
         }
+        resetPeerDeleted();
 
         set({ status: await Core.call<PeerStatus>("peerLeave") });
         updateSettings({ peer: false });

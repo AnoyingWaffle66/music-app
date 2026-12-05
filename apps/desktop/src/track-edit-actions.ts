@@ -534,6 +534,37 @@ async function deleteServerTrack(track: Track): Promise<void> {
     }
 }
 
+/**
+ * Moves songs deleted on another device (peer sync) to the Recycle Bin, with
+ * no questions: that device already asked. Never deletes permanently: a song
+ * the Recycle Bin won't take stays, and is just left out of the library.
+ * Returns the ids taken out of the library.
+ */
+export async function trashDeletedElsewhere(tracks: Track[]): Promise<string[]> {
+    const musicFolder = useLibraryStore.getState().musicFolder;
+    if (!musicFolder) return [];
+
+    const removed: string[] = [];
+
+    for (const track of tracks) {
+        if (deleting.has(track.id) || isRedownloading(track.id)) continue;
+        deleting.add(track.id);
+
+        try {
+            await removeFile(track.id, () => invoke("delete_track", { path: track.uri, musicFolder, permanent: false }));
+            invalidateTrackArtwork(track.uri, null);
+        } catch (error) {
+            console.warn(`Couldn't move “${track.title}” to the Recycle Bin: ${describeDeleteError(error)}`);
+        } finally {
+            deleting.delete(track.id);
+        }
+        removed.push(track.id);
+    }
+
+    if (removed.length > 0) useLibraryStore.getState().removeTracks(removed);
+    return removed;
+}
+
 /** "Delete from library…", for songs in the library. */
 export function deleteMenuItem(track: Track): ContextMenuItem {
     return {

@@ -1,7 +1,10 @@
 import { create } from "zustand";
 import type { ServerDeletedSong } from "@music/api-client";
 import type { Track } from "@music/shared-types";
+import type { PeerCommand } from "@music/sync";
+import { desktopPeerLibrary } from "../peer/peer-library";
 import { serverClient } from "../server/server-session";
+import { loadSettings } from "../settings";
 import { serverTrackUri, useLibraryStore } from "./library-store";
 
 /**
@@ -24,12 +27,17 @@ export function fromServerDeletedSong(song: ServerDeletedSong): DeletedSong {
 
 const STORAGE_KEY = "music-deleted-songs";
 
+/**
+ * Where the list lives: this device, the server (server mode), or the
+ * change log shared with the person's other devices (peer mode).
+ */
+export type DeletedSongsSource = "local" | "server" | "peer";
+
 interface DeletedSongsState {
     /** Newest first. */
     songs: DeletedSong[];
     byId: Map<string, DeletedSong>;
-    /** Where the list lives: this device, or the server (server mode). */
-    source: "local" | "server";
+    source: DeletedSongsSource;
     add: (track: Track) => void;
     /** Adds a song the server just deleted (it's on the server's list already). */
     addFromServer: (song: DeletedSong) => void;
@@ -74,8 +82,8 @@ function indexed(songs: DeletedSong[]) {
     return { songs, byId: new Map(songs.map(song => [song.id, song])) };
 }
 
-/** The new list; saved on this device unless it's the server's. */
-function withSongs(songs: DeletedSong[], source: "local" | "server") {
+/** The new list; saved on this device unless it lives elsewhere. */
+function withSongs(songs: DeletedSong[], source: DeletedSongsSource) {
     if (source === "local") save(songs);
     return indexed(songs);
 }
@@ -110,6 +118,14 @@ export const useDeletedSongsStore = create<DeletedSongsState>((set, get) => ({
                 deletedAt: new Date().toISOString(),
             };
 
+            if (state.source === "peer") {
+                const handled = peerHandledIds();
+                handled.add(song.id);
+                savePeerHandledIds(handled);
+                const { deletedAt: _, ...listed } = song;
+                runPeer({ type: "deleteSongs", tracks: [listed] });
+            }
+
             return withSongs([song, ...state.songs.filter(s => s.id !== track.id)], state.source);
         }),
 
@@ -122,6 +138,8 @@ export const useDeletedSongsStore = create<DeletedSongsState>((set, get) => ({
 
         set(withSongs(songs, source));
 
+        if (source === "peer") runPeer({ type: "restoreSongs", trackIds: ids });
+
         if (source === "server") {
             void serverClient()
                 .then(client => Promise.all(ids.map(id => client.forgetDeletedSong(id))))
@@ -130,10 +148,55 @@ export const useDeletedSongsStore = create<DeletedSongsState>((set, get) => ({
     },
 }));
 
-/** Loads the list for the library's source: the server's, or this device's. */
-async function loadFor(source: "local" | "server"): Promise<void> {
+/** Peer mode: songs this device has dealt with (trashed its copy of, or never had). */
+const PEER_HANDLED_KEY = "music-peer-deleted-handled";
+
+export function peerHandledIds(): Set<string> {
+    try {
+        const parsed: unknown = JSON.parse(localStorage.getItem(PEER_HANDLED_KEY) ?? "[]");
+        return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
+    } catch {
+        return new Set();
+    }
+}
+
+export function savePeerHandledIds(ids: Set<string>): void {
+    try {
+        localStorage.setItem(PEER_HANDLED_KEY, JSON.stringify([...ids]));
+    } catch {
+        // Unavailable: the worst case is a second, harmless look.
+    }
+}
+
+/** Sends a change to the other devices' shared list. */
+function runPeer(command: PeerCommand): void {
+    void desktopPeerLibrary
+        .run(command)
+        .catch(error => console.error(`Couldn't update the deleted songs shared with other devices: ${error}`));
+}
+
+function sourceFor(librarySource: "local" | "server"): DeletedSongsSource {
+    if (librarySource === "server") return "server";
+    return loadSettings().peer ? "peer" : "local";
+}
+
+/** Loads the list for the library's source: the server's, the shared one, or this device's. */
+async function loadFor(source: DeletedSongsSource): Promise<void> {
     if (source === "local") {
         useDeletedSongsStore.setState({ source, ...indexed(load()) });
+        return;
+    }
+
+    if (source === "peer") {
+        if (useDeletedSongsStore.getState().source !== "peer") {
+            useDeletedSongsStore.setState({ source, ...indexed([]) });
+        }
+        try {
+            const songs = (await desktopPeerLibrary.document()).deletedSongs.filter(isDeletedSong);
+            if (useDeletedSongsStore.getState().source === "peer") useDeletedSongsStore.setState(indexed(songs));
+        } catch (error) {
+            console.error(`Couldn't load the deleted songs shared with other devices: ${error}`);
+        }
         return;
     }
 
@@ -153,16 +216,22 @@ async function loadFor(source: "local" | "server"): Promise<void> {
     }
 }
 
-/** Reloads the server's list (changes made on other devices). */
+/** Reloads the server's or the shared list (changes made on other devices). */
 export function refreshDeletedSongs(): Promise<void> {
     const { source } = useDeletedSongsStore.getState();
-    return source === "server" ? loadFor("server") : Promise.resolve();
+    return source === "local" ? Promise.resolve() : loadFor(source);
+}
+
+/** Loads the list peer mode (turned on or off) says to use. */
+export function switchDeletedSongsToCurrentMode(): Promise<void> {
+    return loadFor(sourceFor(useLibraryStore.getState().source));
 }
 
 useLibraryStore.subscribe((state, previous) => {
     if (state.source !== previous.source || (state.status === "ready" && previous.status !== "ready")) {
-        if (state.source !== useDeletedSongsStore.getState().source || state.source === "server") {
-            void loadFor(state.source);
+        const source = sourceFor(state.source);
+        if (source !== useDeletedSongsStore.getState().source || source !== "local") {
+            void loadFor(source);
         }
     }
 });
@@ -175,7 +244,11 @@ useLibraryStore.subscribe((state, previous) => {
 useLibraryStore.subscribe((state, previous) => {
     if (state.byId === previous.byId) return;
 
-    const back = useDeletedSongsStore.getState().songs.filter(song => state.byId.has(song.id));
+    const { songs, source } = useDeletedSongsStore.getState();
+    // In peer mode a song deleted on another device is still here until
+    // this device trashes its copy: only songs dealt with here count.
+    const handled = source === "peer" ? peerHandledIds() : null;
+    const back = songs.filter(song => state.byId.has(song.id) && (!handled || handled.has(song.id)));
 
     if (back.length > 0) useDeletedSongsStore.getState().remove(back.map(song => song.id));
 });

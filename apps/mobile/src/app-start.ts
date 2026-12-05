@@ -1,6 +1,7 @@
 import "./platform/storage";
 import { reportPlayback } from "@music/sync";
 import { loadCollections } from "./library/collections-store";
+import { loadDeletedSongs, trashSongsDeletedElsewhere } from "./library/deleted-songs";
 import {
     forgetPeerSongs,
     loadPeerSongs,
@@ -37,8 +38,9 @@ export function startApp(): () => void {
     // (and peer mode starting or stopping) reload playlists and likes, their
     // songs show in the library, and downloaded playlists fetch what's new.
     const stopPeer = onPeerLibraryChanged(() => {
-        if (isPeerMode()) void syncPeerSongs();
+        if (isPeerMode()) void syncPeerSongs().then(() => trashSongsDeletedElsewhere());
         else forgetPeerSongs();
+        void loadDeletedSongs();
         void loadCollections().then(() => syncDownloads());
     });
     const stopPeerFiles = onPeerFiles(payload => {

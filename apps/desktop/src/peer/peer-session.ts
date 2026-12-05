@@ -5,6 +5,14 @@ import type { Track } from "@music/shared-types";
 import { loadSettings, mergeSettings } from "../settings";
 import { useLibraryStore } from "../stores/library-store";
 import { refreshCollectionsQuietly, switchCollectionsToCurrentMode } from "../stores/collections-store";
+import {
+    peerHandledIds,
+    refreshDeletedSongs,
+    savePeerHandledIds,
+    switchDeletedSongsToCurrentMode,
+    useDeletedSongsStore,
+} from "../stores/deleted-songs-store";
+import { trashDeletedElsewhere } from "../track-edit-actions";
 import { notify } from "../stores/ui-store";
 import { LOCAL_USER_ID, userLibraryFile } from "../user-library/session";
 
@@ -106,6 +114,11 @@ function listenToNode(): void {
     useLibraryStore.subscribe((state, previous) => {
         if (state.tracks !== previous.tracks || state.musicFolder !== previous.musicFolder) shareSongsSoon();
     });
+
+    // A song deleted on another device: once the list says so, trash the copy here.
+    useDeletedSongsStore.subscribe((state, previous) => {
+        if (state.source === "peer" && state.songs !== previous.songs) void trashSongsDeletedElsewhere();
+    });
 }
 
 type FilesEvent =
@@ -142,8 +155,11 @@ function shareSongsSoon(): void {
 
 async function shareSongs(): Promise<void> {
     if (!isPeerMode()) return;
-    const { tracks, musicFolder, source, status } = useLibraryStore.getState();
+    const { musicFolder, source, status } = useLibraryStore.getState();
     if (source !== "local" || status !== "ready" || !musicFolder) return;
+
+    await trashSongsDeletedElsewhere();
+    const { tracks } = useLibraryStore.getState();
 
     try {
         await invoke("peer_set_songs", { root: musicFolder, tracks });
@@ -163,8 +179,45 @@ export function onPeerLibraryChanged(listener: () => void): () => void {
 
 async function onLibraryChanged(): Promise<void> {
     if (!isPeerMode()) return;
-    await refreshCollectionsQuietly();
+    await Promise.all([refreshCollectionsQuietly(), refreshDeletedSongs()]);
+    await trashSongsDeletedElsewhere();
     for (const listener of changedListeners) listener();
+}
+
+let trashing = false;
+
+/**
+ * Songs another device deleted go to this computer's Recycle Bin too (the
+ * deleted list says which; each song is dealt with once, so one put back
+ * from the Recycle Bin by hand stays).
+ */
+async function trashSongsDeletedElsewhere(): Promise<void> {
+    const { source, status } = useLibraryStore.getState();
+    if (trashing || !isPeerMode() || source !== "local" || status !== "ready") return;
+    if (useDeletedSongsStore.getState().source !== "peer") return;
+
+    trashing = true;
+    try {
+        const { songs } = useDeletedSongsStore.getState();
+        const handled = peerHandledIds();
+        const { byId } = useLibraryStore.getState();
+        const here = songs.flatMap(song => {
+            const track = handled.has(song.id) ? undefined : byId.get(song.id);
+            return track ? [track] : [];
+        });
+
+        const removed = await trashDeletedElsewhere(here);
+
+        // Keep only ids still on the list: a restored song is fair game again.
+        const next = new Set(songs.map(song => song.id));
+        savePeerHandledIds(next);
+
+        if (removed.length > 0) {
+            notify(removed.length === 1 ? "A song deleted on another device was moved to the Recycle Bin" : `${removed.length} songs deleted on other devices were moved to the Recycle Bin`);
+        }
+    } finally {
+        trashing = false;
+    }
 }
 
 async function onRemoved(): Promise<void> {
@@ -204,6 +257,7 @@ export function resumePeerSync(): void {
             if (!status.enabled) {
                 mergeSettings({ peer: false });
                 void switchCollectionsToCurrentMode();
+                void switchDeletedSongsToCurrentMode();
                 return;
             }
             shareSongsSoon();
@@ -255,9 +309,10 @@ async function busy<T>(action: () => Promise<T>): Promise<T | null> {
 
 async function enterPeerMode(): Promise<void> {
     mergeSettings({ peer: true });
-    shareSongsSoon();
+    savePeerHandledIds(new Set());
     await refreshPeerStatus();
-    await switchCollectionsToCurrentMode();
+    await Promise.all([switchCollectionsToCurrentMode(), switchDeletedSongsToCurrentMode()]);
+    shareSongsSoon();
     for (const listener of changedListeners) listener();
 }
 
@@ -326,7 +381,8 @@ export async function leavePeerSync(): Promise<boolean> {
         await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
         set({ status: await invoke<PeerStatus>("peer_leave"), receiving: null });
         mergeSettings({ peer: false });
-        await switchCollectionsToCurrentMode();
+        savePeerHandledIds(new Set());
+        await Promise.all([switchCollectionsToCurrentMode(), switchDeletedSongsToCurrentMode()]);
         for (const listener of changedListeners) listener();
         return true;
     });

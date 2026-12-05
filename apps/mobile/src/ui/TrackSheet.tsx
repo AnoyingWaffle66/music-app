@@ -24,6 +24,7 @@ export function TrackSheet() {
     const playlists = useCollections(state => state.playlists);
     const pinned = useSettings(state => (track ? state.keptSongs.includes(track.id) : false));
     const hasServer = useSettings(state => state.server !== null);
+    const peer = useSettings(state => state.peer);
     // Songs in the music folder are on the phone already.
     const inFolder = useFolder(state => (track ? state.paths.has(track.id) : false));
     const [picking, setPicking] = useState(false);
@@ -147,8 +148,19 @@ export function TrackSheet() {
                                     const song = track;
                                     close();
                                     // Android asks itself before anything goes to its trash.
-                                    if (!hasServer) {
+                                    if (!hasServer && (inFolder || !peer)) {
                                         void deleteSong(song);
+                                        return;
+                                    }
+                                    if (!hasServer) {
+                                        Alert.alert(
+                                            `Delete “${song.title}”?`,
+                                            "It's on your other devices: they move it to their trash. Playlists and Liked keep it under Deleted songs.",
+                                            [
+                                                { text: "Cancel", style: "cancel" },
+                                                { text: "Delete", style: "destructive", onPress: () => void deleteSong(song) },
+                                            ],
+                                        );
                                         return;
                                     }
                                     Alert.alert(
