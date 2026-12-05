@@ -1,13 +1,15 @@
 import { Directory, File, Paths } from "expo-file-system";
 import type { Track } from "@music/shared-types";
 import { fileUri, folderPath } from "../library/folder";
+import { peerSongBase } from "../peer/peer-session";
 import { serverClient } from "../server/session";
 import { settings } from "../settings";
 
 /**
  * Songs on the phone. The player plays files only (it can't sign its own
  * requests to the server), so songs in the music folder play from there,
- * and every other song is fetched here first:
+ * and every other song is fetched here first, from the server or (syncing
+ * with devices directly) from the device that has it:
  *
  * - `document/songs/`: kept for offline playlists, until no longer wanted;
  * - `cache/songs/`: played or prefetched, the oldest downloads removed above
@@ -56,18 +58,26 @@ export function isKept(track: Track): boolean {
 const inFlight = new Map<string, Promise<string>>();
 
 /** Downloads to a `.part` file and moves it into place when complete. */
-async function download(track: Track, target: File, onProgress?: (fraction: number) => void): Promise<void> {
+async function source(track: Track): Promise<{ url: string; headers: Record<string, string> }> {
+    if (!settings().server && settings().peer) {
+        return { url: `${await peerSongBase()}/${fileName(track)}`, headers: {} };
+    }
     const client = await serverClient();
+    return { url: client.trackFileUrl(track.id), headers: client.authHeaders() };
+}
+
+async function download(track: Track, target: File, onProgress?: (fraction: number) => void): Promise<void> {
+    const { url, headers } = await source(track);
     const part = new File(target.parentDirectory, `${target.name}.part`);
     if (part.exists) part.delete();
 
     try {
-        await File.downloadFileAsync(client.trackFileUrl(track.id), part, {
-            headers: client.authHeaders(),
+        await File.downloadFileAsync(url, part, {
+            headers,
             idempotent: true,
             onProgress: onProgress ? ({ bytesWritten, totalBytes }) => totalBytes > 0 && onProgress(bytesWritten / totalBytes) : undefined,
         });
-        if (part.size === 0) throw new Error(`The server sent an empty file for ${track.id}`);
+        if (part.size === 0) throw new Error(`Got an empty file for ${track.id}`);
         if (target.exists) target.delete();
         part.moveSync(target);
     } catch (error) {

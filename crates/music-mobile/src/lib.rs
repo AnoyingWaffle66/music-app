@@ -11,7 +11,6 @@
 //! `onEvent(name, json)`.
 
 mod peer;
-mod peer_files;
 
 use std::{
     path::PathBuf,

@@ -1,7 +1,16 @@
 import "./platform/storage";
 import { reportPlayback } from "@music/sync";
 import { loadCollections } from "./library/collections-store";
-import { loadSavedLibrary, refreshLibrary, rescanFolder, useLibrary } from "./library/library-store";
+import {
+    forgetPeerSongs,
+    loadPeerSongs,
+    loadSavedLibrary,
+    refreshLibrary,
+    rescanFolder,
+    syncPeerSongs,
+    useLibrary,
+} from "./library/library-store";
+import { syncDownloads } from "./offline/downloads";
 import { applySavedDownloadPause } from "./online/download-pause";
 import { startOnline } from "./online/local-online";
 import { player } from "./playback/controller";
@@ -9,7 +18,7 @@ import { events } from "./server/events";
 import { hasServer, onConnected, serverClient, startSession, useSession } from "./server/session";
 import { runSync } from "./server/sync";
 import { resumeImports } from "./spotify/import-store";
-import { onPeerLibraryChanged, resumePeerSync } from "./peer/peer-session";
+import { isPeerMode, onPeerFiles, onPeerLibraryChanged, peerOnline, resumePeerSync, usePeerSession } from "./peer/peer-session";
 
 /**
  * Starts everything that runs for the app's whole life: the phone's own
@@ -25,8 +34,19 @@ export function startApp(): () => void {
     resumeImports();
 
     // Syncing with the person's other devices, if it's on: their changes
-    // (and peer mode starting or stopping) reload playlists and likes.
-    const stopPeer = onPeerLibraryChanged(() => void loadCollections());
+    // (and peer mode starting or stopping) reload playlists and likes, their
+    // songs show in the library, and downloaded playlists fetch what's new.
+    const stopPeer = onPeerLibraryChanged(() => {
+        if (isPeerMode()) void syncPeerSongs();
+        else forgetPeerSongs();
+        void loadCollections().then(() => syncDownloads());
+    });
+    const stopPeerFiles = onPeerFiles(payload => {
+        if ((payload as { kind?: string }).kind === "inventory") void loadPeerSongs().then(() => syncDownloads());
+    });
+    const stopPeerOnline = usePeerSession.subscribe((state, previous) => {
+        if (peerOnline(state.status) && !peerOnline(previous.status)) void syncDownloads();
+    });
     resumePeerSync();
 
     // Without a server the folder is the library; with one, its songs the
@@ -52,6 +72,8 @@ export function startApp(): () => void {
 
     return () => {
         stopPeer();
+        stopPeerFiles();
+        stopPeerOnline();
         stopConnected();
         stopStatus();
         stopReporting();

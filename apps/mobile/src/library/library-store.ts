@@ -2,6 +2,8 @@ import { File, Paths } from "expo-file-system";
 import { create } from "zustand";
 import { ApiError } from "@music/api-client";
 import type { Track } from "@music/shared-types";
+import * as Core from "../../modules/music-core";
+import { isPeerMode } from "../peer/peer-session";
 import { settings } from "../settings";
 import { describeServerError, serverClient } from "../server/session";
 import { dropReturnedSongs } from "./deleted-songs";
@@ -13,7 +15,9 @@ import { scanFolder } from "./folder";
  * - without a server, the phone's music folder (see folder.ts);
  * - with one, the server's songs (fresh when connected, else the copy saved
  *   last time, so the library can be browsed and kept songs played offline)
- *   plus the folder's songs the server doesn't have yet.
+ *   plus the folder's songs the server doesn't have yet;
+ * - syncing with devices directly, the folder's songs plus the other
+ *   devices' (the copy saved last time while none can be reached).
  */
 
 interface LibraryState {
@@ -40,6 +44,10 @@ export const useLibrary = create<LibraryState>(() => ({
 let folderTracks: Track[] = [];
 /** The server's songs last shown, kept to merge with a rescan. */
 let serverTracks: Track[] = [];
+/** Peer mode: the other devices' songs this phone doesn't have. */
+let peerTracks: Track[] = [];
+
+const peerCopy = new File(Paths.document, "library-peer.json");
 
 /** The server's songs, then the folder's that the server lacks. */
 function merged(server: Track[], folder: Track[]): Track[] {
@@ -54,7 +62,7 @@ function savedCopy(serverId: string): File {
 function show(tracks: Track[], offline: boolean): void {
     const server = settings().server !== null;
     if (server) serverTracks = tracks;
-    const all = server ? merged(tracks, folderTracks) : tracks;
+    const all = server ? merged(tracks, folderTracks) : isPeerMode() ? merged(tracks, peerTracks) : tracks;
     useLibrary.setState({
         tracks: all,
         byId: new Map(all.map(track => [track.id, track])),
@@ -97,7 +105,9 @@ function refreshFolder(): Promise<void> {
         if (useLibrary.getState().status === "idle") useLibrary.setState({ status: "loading" });
         try {
             const tracks = await scanFolder();
+            folderTracks = tracks;
             dropReturnedSongs(new Set(tracks.map(track => track.id)));
+            if (isPeerMode()) await shareWithPeers(tracks);
             show(tracks, false);
         } catch (error) {
             useLibrary.setState({ status: "error", error: String(error instanceof Error ? error.message : error) });
@@ -148,6 +158,69 @@ export function refreshLibrary(): Promise<void> {
     });
 
     return loading;
+}
+
+/**
+ * Peer mode: tells the node the folder's songs (it serves them to the other
+ * devices) and picks up theirs.
+ */
+async function shareWithPeers(tracks: Track[]): Promise<void> {
+    const folder = settings().musicFolder;
+    try {
+        if (folder) await Core.call("peerSetSongs", { root: folder, tracks });
+    } catch {
+        // The node isn't up yet: shared on the next scan.
+    }
+    await loadPeerSongs(false);
+}
+
+/**
+ * Peer mode: the other devices' songs, as they last listed them (kept for
+ * when none is reachable). `show`: put them on screen now.
+ */
+export async function loadPeerSongs(show_ = true): Promise<void> {
+    if (!isPeerMode()) {
+        peerTracks = [];
+        return;
+    }
+
+    try {
+        const songs = await Core.call<Track[]>("peerRemoteSongs");
+        if (songs.length > 0 || peerTracks.length === 0) {
+            peerTracks = songs;
+            peerCopy.write(JSON.stringify(songs));
+        }
+    } catch {
+        // The node isn't up: the saved copy, if any.
+    }
+
+    if (peerTracks.length === 0 && peerCopy.exists) {
+        try {
+            peerTracks = JSON.parse(peerCopy.textSync()) as Track[];
+        } catch {
+            peerTracks = [];
+        }
+    }
+
+    // The folder may have the song now.
+    const inFolder = new Set(folderTracks.map(track => track.id));
+    peerTracks = peerTracks.filter(track => !inFolder.has(track.id));
+
+    if (show_ && useLibrary.getState().status === "ready" && !settings().server) show(folderTracks, false);
+}
+
+/** Peer mode: shares the folder's songs again and shows the others' (the node just started, or the library changed). */
+export async function syncPeerSongs(): Promise<void> {
+    if (!isPeerMode()) return;
+    await shareWithPeers(folderTracks);
+    if (useLibrary.getState().status === "ready" && !settings().server) show(folderTracks, false);
+}
+
+/** Forgets the other devices' songs (peer sync stopped). */
+export function forgetPeerSongs(): void {
+    peerTracks = [];
+    if (peerCopy.exists) peerCopy.delete();
+    if (useLibrary.getState().status === "ready" && !settings().server) show(folderTracks, false);
 }
 
 /** Forgets the server's songs (it was left): the folder's own are next. */

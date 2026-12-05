@@ -55,8 +55,6 @@ pub struct Config {
     /// (this device was removed from the library), `peer:moved` (the
     /// library moved to a server).
     pub events: Arc<dyn Fn(&str, Value) + Send + Sync>,
-    /// Serves and fetches songs; none until the app supports it.
-    pub files: Option<Arc<dyn crate::files::Files>>,
     /// Listen here instead of [`DEFAULT_PORT`] (tests use 0).
     pub port: Option<u16>,
     /// Advertise and look for devices on the network (off in tests).
@@ -98,6 +96,7 @@ pub(crate) struct Inner {
     group: Mutex<Option<Group>>,
     pub(crate) store: Mutex<Option<Store>>,
     pub(crate) peers: Mutex<HashMap<String, Peer>>,
+    pub(crate) files: Mutex<crate::files::Files>,
     offer: Mutex<Option<Offer>>,
     discovery: Mutex<Option<Discovery>>,
     kick: Arc<Notify>,
@@ -248,6 +247,7 @@ impl Node {
             group: Mutex::new(group),
             store: Mutex::new(store),
             peers: Mutex::new(HashMap::new()),
+            files: Mutex::new(crate::files::Files::default()),
             offer: Mutex::new(None),
             discovery: Mutex::new(None),
             kick: Arc::new(Notify::new()),
@@ -385,6 +385,11 @@ impl Node {
         *lock(&inner.store) = None;
         *lock(&inner.group) = None;
         *lock(&inner.offer) = None;
+        lock(&inner.peers).clear();
+        {
+            let mut files = lock(&inner.files);
+            files.forget_others();
+        }
         let _ = std::fs::remove_file(inner.config.dir.join("group.json"));
         archive_logs(&inner.config.dir);
         inner.advertise();
@@ -705,10 +710,7 @@ impl Inner {
             }
         }
 
-        if let Some(files) = &self.config.files {
-            let files = files.clone();
-            crate::files::after_sync(&self, files, &client, &reached).await;
-        }
+        crate::files::after_sync(&self, &client, &reached).await;
 
         self.emit_status();
     }

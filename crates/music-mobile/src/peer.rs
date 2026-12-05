@@ -74,6 +74,16 @@ pub(crate) fn dispatch(core: &Core, method: &str, args: &Value) -> Option<Result
             node.rename(&arg::<String>(args, "name")?).map_err(err)?;
             ok(node.status())
         })(),
+        // Songs: the phone's own (after each scan), the others', and where
+        // its player fetches theirs.
+        "peerSetSongs" => (|| {
+            let root: String = arg(args, "root")?;
+            let tracks: Vec<Value> = arg(args, "tracks")?;
+            node(core)?.set_songs(std::path::Path::new(&root), tracks);
+            Ok(Value::Null)
+        })(),
+        "peerRemoteSongs" => node(core).and_then(|node| ok(node.remote_songs())),
+        "peerSongProxy" => node(core).and_then(|node| node.song_proxy().map_err(err)).and_then(ok),
         "peerLeave" => (|| {
             let node = node(core)?;
             node.leave().map_err(err)?;
@@ -102,7 +112,6 @@ fn start(core: &Core, args: &Value) -> Result<Value, Value> {
             identity,
             device_name: device_name.trim().chars().take(64).collect(),
             events: Arc::new(move |name: &str, payload: Value| events.emit(name, &payload)),
-            files: crate::peer_files::files(core),
             port: None,
             discovery: true,
         },

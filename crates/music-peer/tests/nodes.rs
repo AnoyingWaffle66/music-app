@@ -21,7 +21,6 @@ fn device(name: &str) -> Device {
             identity: Identity::generate().unwrap(),
             device_name: name.into(),
             events: Arc::new(move |name: &str, _payload: Value| seen.lock().unwrap().push(name.to_string())),
-            files: None,
             port: Some(0),
             discovery: false,
         },
@@ -141,4 +140,109 @@ async fn strangers_and_used_up_codes() {
     stranger.node.sync_all().await;
     assert_eq!(desktop.node.status().devices.len(), 1);
     assert_eq!(stranger.node.status().devices.len(), 1);
+}
+
+/// A short mono 16-bit WAV whose samples depend on `seed` (so ids differ).
+fn wav(seed: u8) -> Vec<u8> {
+    let samples: Vec<u8> = (0..16_000u32)
+        .flat_map(|i| (((i * (seed as u32 + 3)) % 2000) as i16 - 1000).to_le_bytes())
+        .collect();
+    let mut out = Vec::new();
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&8000u32.to_le_bytes());
+    out.extend_from_slice(&16000u32.to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+    out.extend_from_slice(&samples);
+    out
+}
+
+/// A song file in `folder`, and its `Track` as the apps list it.
+fn song(folder: &std::path::Path, relative: &str, seed: u8, title: &str) -> (String, Value) {
+    let path = folder.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, wav(seed)).unwrap();
+    let id = music_core::library::content_track_id(&path).expect("the test file has audio");
+    let track = json!({ "id": id, "title": title, "sourceId": "local", "uri": path.to_string_lossy() });
+    (id, track)
+}
+
+async fn eventually(mut check: impl FnMut() -> bool) -> bool {
+    for _ in 0..100 {
+        if check() {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn songs_move_between_devices() {
+    let desktop = device("Desktop");
+    let phone = device("Phone");
+    desktop.node.create_library(seed(json!({}))).unwrap();
+    let code = code(&desktop);
+    phone.node.join(&address(&desktop), &code, seed(json!({}))).await.unwrap();
+
+    let desktop_music = tempfile::tempdir().unwrap();
+    let phone_music = tempfile::tempdir().unwrap();
+
+    // The phone has two songs; one is on the deleted list, so it stays put.
+    let (kept_id, kept) = song(phone_music.path(), "Artist/Album/One.wav", 1, "One");
+    let (gone_id, gone) = song(phone_music.path(), "Gone.wav", 2, "Gone");
+    phone.node.set_songs(phone_music.path(), vec![kept, gone.clone()]);
+    phone
+        .node
+        .run(command(json!({ "type": "deleteSongs", "tracks": [gone] })))
+        .unwrap();
+
+    // The desktop has one of its own.
+    let (own_id, own) = song(desktop_music.path(), "Own.wav", 3, "Own");
+    desktop.node.set_songs(desktop_music.path(), vec![own]);
+    desktop.node.set_pull_folder(Some(desktop_music.path().to_path_buf()));
+
+    phone.node.sync_all().await;
+    desktop.node.sync_all().await;
+
+    let arrived = desktop_music.path().join("Artist").join("Album").join("One.wav");
+    assert!(eventually(|| arrived.exists()).await, "the phone's song reaches the desktop");
+    assert_eq!(music_core::library::content_track_id(&arrived).as_deref(), Some(kept_id.as_str()));
+    assert!(!desktop_music.path().join("Gone.wav").exists(), "deleted songs aren't pulled");
+    assert!(desktop.events.lock().unwrap().contains(&"peer:files".to_string()));
+    let _ = gone_id;
+
+    // The phone lists the desktop's own song, and plays it through its proxy.
+    phone.node.sync_all().await;
+    let remote = phone.node.remote_songs();
+    assert_eq!(remote.len(), 1, "{remote:?}");
+    assert_eq!(remote[0]["id"], own_id.as_str());
+    assert_eq!(remote[0]["uri"], "Own.wav");
+
+    let proxy = phone.node.song_proxy().unwrap();
+    let bytes = reqwest::get(format!("{proxy}/{own_id}.wav")).await.unwrap().bytes().await.unwrap();
+    assert_eq!(bytes.as_ref(), wav(3).as_slice());
+
+    // A range, as players ask for.
+    let response = reqwest::Client::new()
+        .get(format!("{proxy}/{own_id}.wav"))
+        .header("Range", "bytes=0-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.bytes().await.unwrap().as_ref(), b"RIFF");
+
+    // Without the token, nothing.
+    let wrong = reqwest::get(format!("http://{}/nottoken/{own_id}.wav", proxy.trim_start_matches("http://").split('/').next().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), 404);
 }

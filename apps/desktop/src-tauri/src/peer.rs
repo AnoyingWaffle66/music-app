@@ -87,7 +87,7 @@ pub async fn peer_start(app: AppHandle, state: State<'_, PeerState>, device_name
             events: std::sync::Arc::new(move |name: &str, payload: Value| {
                 let _ = events.emit(name, payload);
             }),
-            files: None,
+
             port: None,
             discovery: true,
         },
@@ -181,6 +181,35 @@ pub fn peer_rename(app: AppHandle, name: String) -> Result<Status, String> {
     let node = node(&app)?;
     node.rename(&name)?;
     Ok(node.status())
+}
+
+/// This device's songs after a scan (`Track`s whose `uri` is the path),
+/// found in `root`, the music folder.
+#[tauri::command]
+pub fn peer_set_songs(app: AppHandle, root: String, tracks: Vec<Value>) -> Result<(), String> {
+    node(&app)?.set_songs(std::path::Path::new(&root), tracks);
+    Ok(())
+}
+
+/// The computer keeps every song of the library: those it lacks are pulled
+/// into `folder` (the music folder), or none with `None`.
+#[tauri::command]
+pub fn peer_set_pull_folder(app: AppHandle, folder: Option<String>) -> Result<(), String> {
+    node(&app)?.set_pull_folder(folder.map(PathBuf::from));
+    Ok(())
+}
+
+/// The songs that just arrived, as the library lists them.
+#[tauri::command]
+pub async fn peer_tracks(paths: Vec<String>) -> Result<Vec<music_core::track::Track>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths
+            .iter()
+            .filter_map(|path| music_core::library::create_track(std::path::Path::new(path)))
+            .collect()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// Stops syncing; the app saves the library as this device's own first.

@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
+import type { Track } from "@music/shared-types";
 import { loadSettings, mergeSettings } from "../settings";
+import { useLibraryStore } from "../stores/library-store";
 import { refreshCollectionsQuietly, switchCollectionsToCurrentMode } from "../stores/collections-store";
 import { notify } from "../stores/ui-store";
 import { LOCAL_USER_ID, userLibraryFile } from "../user-library/session";
@@ -51,6 +53,8 @@ interface PeerSessionState {
     pairable: PairableDevice[];
     busy: boolean;
     error: string | null;
+    /** Songs coming from the other devices: how many of how many. */
+    receiving: { done: number; total: number } | null;
 }
 
 export const usePeerSession = create<PeerSessionState>(() => ({
@@ -58,6 +62,7 @@ export const usePeerSession = create<PeerSessionState>(() => ({
     pairable: [],
     busy: false,
     error: null,
+    receiving: null,
 }));
 
 const set = usePeerSession.setState;
@@ -94,6 +99,58 @@ function listenToNode(): void {
     void listen("peer:removed", () => void onRemoved());
     void listen("peer:paired", () => notify("A device joined this library"));
     void listen("peer:moved", () => void onMoved());
+    void listen<FilesEvent>("peer:files", event => void onFiles(event.payload));
+
+    // The node serves this computer's songs and pulls the others' into the
+    // music folder: keep it told what's there and where the folder is.
+    useLibraryStore.subscribe((state, previous) => {
+        if (state.tracks !== previous.tracks || state.musicFolder !== previous.musicFolder) shareSongsSoon();
+    });
+}
+
+type FilesEvent =
+    | { kind: "inventory" }
+    | { kind: "progress"; done: number; total: number }
+    | { kind: "received"; paths: string[]; total: number };
+
+async function onFiles(event: FilesEvent): Promise<void> {
+    if (event.kind === "progress") {
+        set({ receiving: { done: event.done, total: event.total } });
+        return;
+    }
+    if (event.kind !== "received") return;
+
+    set({ receiving: null });
+    if (event.paths.length === 0) return;
+
+    try {
+        const tracks = await invoke<Track[]>("peer_tracks", { paths: event.paths });
+        useLibraryStore.getState().addTracks(tracks);
+        notify(tracks.length === 1 ? `“${tracks[0].title}” came from another device` : `${tracks.length} songs came from your other devices`);
+    } catch (error) {
+        console.error(`Couldn't add the songs from other devices: ${error}`);
+    }
+}
+
+let shareTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Tells the node this computer's songs and music folder, once things settle. */
+function shareSongsSoon(): void {
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(() => void shareSongs(), 1000);
+}
+
+async function shareSongs(): Promise<void> {
+    if (!isPeerMode()) return;
+    const { tracks, musicFolder, source, status } = useLibraryStore.getState();
+    if (source !== "local" || status !== "ready" || !musicFolder) return;
+
+    try {
+        await invoke("peer_set_songs", { root: musicFolder, tracks });
+        await invoke("peer_set_pull_folder", { folder: musicFolder });
+    } catch (error) {
+        console.warn(`Couldn't share this computer's songs with the other devices: ${error}`);
+    }
 }
 
 const changedListeners = new Set<() => void>();
@@ -147,7 +204,9 @@ export function resumePeerSync(): void {
             if (!status.enabled) {
                 mergeSettings({ peer: false });
                 void switchCollectionsToCurrentMode();
+                return;
             }
+            shareSongsSoon();
         })
         .catch(error => {
             console.error(`Couldn't start syncing with other devices: ${error}`);
@@ -196,6 +255,7 @@ async function busy<T>(action: () => Promise<T>): Promise<T | null> {
 
 async function enterPeerMode(): Promise<void> {
     mergeSettings({ peer: true });
+    shareSongsSoon();
     await refreshPeerStatus();
     await switchCollectionsToCurrentMode();
     for (const listener of changedListeners) listener();
@@ -263,7 +323,8 @@ export async function leavePeerSync(): Promise<boolean> {
             localStorage.setItem(DELETED_SONGS_KEY, JSON.stringify(document.deletedSongs));
         }
 
-        set({ status: await invoke<PeerStatus>("peer_leave") });
+        await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
+        set({ status: await invoke<PeerStatus>("peer_leave"), receiving: null });
         mergeSettings({ peer: false });
         await switchCollectionsToCurrentMode();
         for (const listener of changedListeners) listener();

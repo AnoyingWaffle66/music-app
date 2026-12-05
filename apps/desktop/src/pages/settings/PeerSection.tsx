@@ -175,6 +175,7 @@ function JoinForm() {
 
 function Enabled() {
     const status = usePeerSession(state => state.status)!;
+    const receiving = usePeerSession(state => state.receiving);
 
     // Online states and sync times age; refresh while Settings is open.
     useEffect(() => {
@@ -189,6 +190,13 @@ function Enabled() {
                     This library moved to a server ({status.movedToServer.host}). Stop syncing here, then
                     set that server up in Server above with your login there.
                 </div>
+            )}
+
+            {receiving && (
+                <p className="settings-row__status">
+                    <span className="spinner" aria-hidden="true" />
+                    Getting songs from your other devices: {receiving.done + 1} of {receiving.total}
+                </p>
             )}
 
             <div className="server-group">

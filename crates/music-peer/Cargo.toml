@@ -9,6 +9,8 @@ publish = false
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+# Checking a song's audio against its id (as the scanner makes them).
+music-core = { path = "../music-core", default-features = false }
 tokio = { workspace = true, features = ["rt", "net", "sync", "time", "macros", "fs", "io-util"] }
 blake3 = "1"
 base64 = "0.22"

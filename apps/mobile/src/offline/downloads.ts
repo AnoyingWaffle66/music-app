@@ -4,7 +4,13 @@ import { useCollections } from "../library/collections-store";
 import { useLibrary } from "../library/library-store";
 import { keepSong, keptSongIds, releaseKeptSongs } from "../playback/song-cache";
 import { settings, updateSettings } from "../settings";
+import { isPeerMode, peerOnline } from "../peer/peer-session";
 import { useSession } from "../server/session";
+
+/** Whether songs can be fetched now: from the server, or from another device. */
+function canFetch(): boolean {
+    return useSession.getState().status.kind === "online" || (isPeerMode() && peerOnline());
+}
 
 /**
  * Playlists (and single songs) kept on the phone to play without the server. "liked" stands
@@ -59,7 +65,7 @@ export function syncDownloads(): Promise<void> {
             releaseKeptSongs(wanted);
             useOffline.setState({ kept: keptSongIds() });
 
-            if (useSession.getState().status.kind !== "online") return;
+            if (!canFetch()) return;
 
             const { byId } = useLibrary.getState();
             const kept = useOffline.getState().kept;
@@ -73,7 +79,7 @@ export function syncDownloads(): Promise<void> {
             useOffline.setState({ progress: { done, total: missing.length } });
 
             for (const track of missing) {
-                if (again || useSession.getState().status.kind !== "online") break;
+                if (again || !canFetch()) break;
                 try {
                     await keepSong(track);
                     useOffline.setState(state => ({

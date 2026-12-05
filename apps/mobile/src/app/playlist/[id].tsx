@@ -38,8 +38,10 @@ export default function CollectionScreen() {
     const likedTracks = useCollections(state => state.likedTracks);
     const plays = useHistory(state => state.plays);
     const downloaded = useSettings(state => state.downloadedPlaylists.includes(id));
-    // Without a server every song is on the phone already.
+    // Without a server every song is on the phone already, unless it syncs
+    // with a computer that has more.
     const hasServer = useSettings(state => state.server !== null);
+    const peer = useSettings(state => state.peer);
     const { kept, progress } = useOffline();
     const currentId = usePlayerSelector(snapshot => snapshot.track?.id);
     const canPlay = useCanPlay();
@@ -275,7 +277,7 @@ export default function CollectionScreen() {
                                     />
                                     <Button title="Play" disabled={shown.length === 0} onPress={() => playFrom(null)} style={{ flex: 1 }} />
                                 </View>
-                                {!isHistory && hasServer && (
+                                {!isHistory && (hasServer || peer) && (
                                     <View style={styles.download}>
                                         <View style={{ flex: 1 }}>
                                             <Text style={styles.downloadTitle}>Download to this phone</Text>
@@ -284,7 +286,9 @@ export default function CollectionScreen() {
                                                     ? progress
                                                         ? `Downloading ${progress.done} of ${progress.total}…`
                                                         : `${keptCount} of ${rows.length} on this phone`
-                                                    : "Play without the server"}
+                                                    : hasServer
+                                                      ? "Play without the server"
+                                                      : "Play without your computer"}
                                             </Text>
                                         </View>
                                         <Switch

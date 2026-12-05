@@ -73,6 +73,22 @@ export function isPeerMode(): boolean {
     return settings().peer;
 }
 
+/** Whether another device of the library is reachable (to fetch songs from). */
+export function peerOnline(status: PeerStatus | null = usePeerSession.getState().status): boolean {
+    return !!status?.enabled && status.devices.some(device => !device.thisDevice && device.online);
+}
+
+let songBase: Promise<string> | null = null;
+
+/** Where the player fetches a song the phone doesn't have: `<base>/<id>.<ext>`. */
+export function peerSongBase(): Promise<string> {
+    songBase ??= Core.call<string>("peerSongProxy").catch(error => {
+        songBase = null;
+        throw error;
+    });
+    return songBase;
+}
+
 const IDENTITY_KEY = "music-peer-identity";
 
 /** This phone's key and certificate, made the first time. */
@@ -180,10 +196,10 @@ export function resumePeerSync(): void {
 
     void startPeerNode()
         .then(status => {
-            if (!status.enabled) {
-                updateSettings({ peer: false });
-                libraryChanged();
-            }
+            if (!status.enabled) updateSettings({ peer: false });
+            // Either way the library needs a look: the folder's songs to
+            // share, the others' to show (or none, if it stopped).
+            libraryChanged();
         })
         .catch(error => set({ error: `Couldn't start syncing with other devices: ${error}` }));
 }
