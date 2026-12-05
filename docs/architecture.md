@@ -386,7 +386,7 @@ flowchart TB
 
 The server is optional for local playback. A desktop or mobile client can play music available on its own device without connecting to a server.
 
-On the desktop and the phone there's no mode to choose: with a server, the library is the server's songs plus this device's music-folder songs the server doesn't have yet, which sync uploads. Without a server, the library is the music folder. The phone follows the desktop's rules below (its sync is `apps/mobile/src/server/sync.ts`; leaving is `apps/mobile/src/server/leave.ts`, which offers copy back or leave, but not wipe). The parts both apps share are in `@music/sync`: the local store, `copyCollectionsOnce` and `copyCollectionsBack`.
+With a server, the desktop and phone show the server's songs plus any songs found only in the device's music folder. Without a server, the library comes from the music folder. When joining, both apps ask whether to copy the device's songs, playlists and likes. The choice is saved with the connection. The phone follows the desktop's sync rules in `apps/mobile/src/server/sync.ts`. When leaving, the phone can copy the library back or simply leave. The local store, `copyCollectionsOnce` and `copyCollectionsBack` are shared through `@music/sync`.
 
 With a server:
 
@@ -440,8 +440,7 @@ The desktop's import store mirrors the server's queue through `spotifyImport` ev
 **Sync is automatic** (`apps/desktop/src/server/sync.ts`) and runs on every (re)connect:
 
 - **Offline changes:** playlist and like changes made offline are queued (`offline-outbox.ts`) and sent in order.
-- **First connection:** this device's own playlists and likes are copied once per server.
-- **Songs:** music-folder songs the server lacks, including those downloaded while offline, are uploaded.
+- **Library copy:** if enabled when joining, this device's own playlists and likes are copied once per server. Music-folder songs the server lacks, including those downloaded while offline, are uploaded on sync.
 
 **Offline playback:** playlists marked for download keep their songs on the device, outside the cache's size limit, so they play offline.
 

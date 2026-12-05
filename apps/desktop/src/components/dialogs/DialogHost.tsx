@@ -48,23 +48,30 @@ function ConfirmDialog({
     title,
     message,
     confirmLabel,
+    declineLabel,
     destructive,
     onDone,
 }: {
     title: string;
     message: string;
     confirmLabel: string;
+    declineLabel?: string;
     destructive?: boolean;
-    onDone: (confirmed: boolean) => void;
+    onDone: (choice: boolean | null) => void;
 }) {
     return (
-        <Modal title={title} onClose={() => onDone(false)}>
+        <Modal title={title} onClose={() => onDone(null)}>
             <p className="modal__message">{message}</p>
 
             <div className="modal__actions">
-                <button className="button button--secondary" onClick={() => onDone(false)}>
+                <button className="button button--secondary" onClick={() => onDone(null)}>
                     Cancel
                 </button>
+                {declineLabel && (
+                    <button className="button button--secondary" onClick={() => onDone(false)}>
+                        {declineLabel}
+                    </button>
+                )}
                 <button
                     className={`button ${destructive ? "button--danger" : "button--primary"}`}
                     onClick={() => onDone(true)}

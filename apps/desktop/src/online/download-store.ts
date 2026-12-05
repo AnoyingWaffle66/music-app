@@ -57,7 +57,7 @@ export const useDownloadStore = create<DownloadStore>((set, get) => ({
         if (existing && !isRestartable(existing)) return;
 
         // Connected to a server: into its library. Otherwise into the music
-        // folder (with a server, it syncs up once connected).
+        // folder (which syncs when the connection has library copying enabled).
         const toServer = isServerLibrary() && isConnected();
 
         if (!toServer && !musicFolder) {

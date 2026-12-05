@@ -105,12 +105,12 @@ pub async fn artwork(
     let track = state.library.track(&id)
         .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))?;
     let cover = track.cover_art.or_else(|| if query.embedded { None } else { track.album_art })
-        .and_then(|name| core_library::artwork_cache_path(&cache_dir, &name))
-        .filter(|path| {
+        .and_then(|name| {
             if query.embedded {
-                path.symlink_metadata().is_ok_and(|metadata| metadata.is_file())
+                core_library::artwork_cache_path(&cache_dir, &name)
+                    .filter(|path| path.symlink_metadata().is_ok_and(|metadata| metadata.is_file()))
             } else {
-                path.is_file()
+                core_library::resolve_artwork_cache_path(&cache_dir, &name).ok().flatten()
             }
         })
         .ok_or_else(|| ApiError::NotFound("This song has no cover.".into()))?;
@@ -125,7 +125,8 @@ pub async fn album_artwork(
     UrlPath(name): UrlPath<String>,
     request: Request,
 ) -> ApiResult<Response> {
-    let path = core_library::artwork_cache_path(&state.config.data_dir.join("artwork"), &name)
+    let path = core_library::resolve_artwork_cache_path(&state.config.data_dir.join("artwork"), &name)
+        .ok().flatten()
         .ok_or_else(|| ApiError::NotFound("No such album cover.".into()))?;
     Ok(serve_artwork(path, request).await)
 }

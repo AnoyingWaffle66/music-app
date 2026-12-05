@@ -12,8 +12,7 @@ import { colors } from "../ui/theme";
 
 /**
  * Joining the user's server: the one the desktop app set up. Opened from
- * Settings; the phone works without one. Once joined, its own playlists,
- * likes and music-folder songs go to the server (see server/sync.ts).
+ * Settings. Joining gives the phone the option to copy its local library.
  */
 export default function SetupScreen() {
     const setup = useSession(state => state.setup);
@@ -41,7 +40,7 @@ export default function SetupScreen() {
                         <MaterialIcons name="desktop-windows" size={22} color={colors.accent} />
                         <Text style={styles.noticeText}>
                             {SETUP_ON_DESKTOP} The phone signs in over SSH (for example through Tailscale), gets its own key, and pairs by
-                            itself. Its playlists, likes and music-folder songs are copied to the server.
+                            itself.
                         </Text>
                     </View>
 

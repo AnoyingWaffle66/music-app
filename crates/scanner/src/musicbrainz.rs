@@ -36,7 +36,7 @@ impl Client {
     pub fn new_with_agent(config: ConfigBuilder<AgentScope>) -> Self {
         let config = config
             .user_agent(concat!(
-                "bplayer/",
+                "music-app/",
                 env!("CARGO_PKG_VERSION"),
                 " (",
                 env!("CARGO_PKG_REPOSITORY"),
@@ -189,7 +189,7 @@ mod tests {
                     .collect();
                 assert!(headers.iter().any(|line| {
                     line.to_ascii_lowercase()
-                        .starts_with("user-agent: bplayer/")
+                        .starts_with("user-agent: music-app/")
                         && line.contains(env!("CARGO_PKG_REPOSITORY"))
                 }));
                 let mbid: Uuid = headers[0]

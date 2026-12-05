@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
-import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
+import { chooseDialog, confirmDialog, notify, promptDialog } from "../stores/ui-store";
 
 /**
  * The connection to the user's server: their account on a Linux machine,
@@ -11,7 +11,6 @@ import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
  * SSH session and a local tunnel to the server; everything else talks to
  * the server through that tunnel's address.
  *
- * There's nothing to choose: with a server, the library is the server's.
  * The app connects at start, reconnects by itself when the connection
  * drops, and pairs this device behind the scenes.
  */
@@ -71,6 +70,7 @@ const STEP_LABELS: Record<string, string> = {
     installing: "Installing the server…",
     starting: "Starting the server…",
     pairing: "Pairing this device…",
+    choosingCopy: "Choosing whether to copy the library…",
     choosingLibrary: "Choosing the music folder…",
     checkingIdentity: "Checking the server's identity…",
     movingLibrary: "Moving the music folder…",
@@ -356,15 +356,28 @@ function askLibraryDir(suggested: string): Promise<string | null> {
  * Sets up a server from the form: connects over SSH with the password (it
  * may be empty; it's used once and never stored), installs and starts the
  * server program, pairs this device, and switches the library to the
- * server's. A new install first asks where the music goes; a second device
- * joins the existing server without asking.
+ * server's. A new install first asks where the music goes. Each join asks
+ * whether to copy this device's own library.
  */
 export async function setUpServer(host: string, user: string, password: string, port = 22): Promise<boolean> {
-    set({ setup: { phase: "working", step: "connecting" } });
+    if (get().connection || get().setup.phase === "working") return false;
+    const onStep = (step: string) => set({ setup: { phase: "working", step } });
+    onStep("choosingCopy");
 
     try {
+        const copyLocalLibrary = await chooseDialog({
+            title: "Copy your music library?",
+            message: "Copy this device's songs, playlists and likes to the server? If you skip, your music folder stays local.",
+            confirmLabel: "Copy and join",
+            declineLabel: "Join without copying",
+        });
+        if (copyLocalLibrary === null) {
+            set({ setup: { phase: "idle" } });
+            return false;
+        }
+
+        onStep("connecting");
         const deviceName = await defaultDeviceName();
-        const onStep = (step: string) => set({ setup: { phase: "working", step } });
         let request: Parameters<typeof sshConnect>[0] = {
             host: host.trim(),
             port,
@@ -414,6 +427,7 @@ export async function setUpServer(host: string, user: string, password: string, 
 
         if (!result.pairingCode) throw new Error("The server didn't give a pairing code.");
 
+        onStep("pairing");
         const paired = await new ApiClient({ baseUrl: result.url }).pair(result.pairingCode, deviceName);
         await saveToken(paired.serverId, paired.token);
 
@@ -425,6 +439,7 @@ export async function setUpServer(host: string, user: string, password: string, 
             serverId: paired.serverId,
             serverName: paired.serverName,
             deviceId: paired.deviceId,
+            copyLocalLibrary,
         };
 
         mergeSettings({ server: connection });

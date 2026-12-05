@@ -41,12 +41,11 @@ To share one library with your other devices, set the server up from the desktop
 
 1. Open Settings → Server → Join a server, and enter the same address, username and password.
 2. The phone adds its own key to the server, so the password is used once and never stored.
-3. It pairs by itself.
-4. It copies its playlists and likes to the server, once. It uploads the songs in its music folder that the server lacks, keeping their folders. A song is the same on every device because its id comes from the audio, so nothing is duplicated.
+3. Choose whether to copy your local songs, playlists and likes. The phone then pairs automatically. If you copy, songs the server already has are skipped and the others keep their folders.
 
 From then on, it reconnects by itself, for example over Tailscale. If the server only accepts SSH keys, the app shows the phone's key and a command to add it.
 
-While the server is joined but can't be reached, downloads land in the music folder and upload later.
+While the server is joined but can't be reached, downloads land in the music folder. They upload when the connection returns if you chose to copy your library.
 
 Playlists and Liked Songs from the server can be downloaded to the phone to play without the server. Changes made offline sync when the server is back.
 

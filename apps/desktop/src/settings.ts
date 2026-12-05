@@ -171,6 +171,8 @@ export interface ServerConnection {
     serverName: string;
     /** This device's id on the server. */
     deviceId: string;
+    /** Whether to sync the device's own collections and music folder. Older connections default to copying. */
+    copyLocalLibrary?: boolean;
 }
 
 function isServerConnection(value: unknown): value is ServerConnection {
@@ -185,7 +187,8 @@ function isServerConnection(value: unknown): value is ServerConnection {
         typeof v.hostKey === 'string' &&
         typeof v.serverId === 'string' &&
         typeof v.serverName === 'string' &&
-        typeof v.deviceId === 'string'
+        typeof v.deviceId === 'string' &&
+        (v.copyLocalLibrary === undefined || typeof v.copyLocalLibrary === 'boolean')
     );
 }
 
@@ -221,8 +224,7 @@ export interface UserSettings {
     visualizer: VisualizerSettings;
     // Whether the sidebar links to the Visualizer page.
     showVisualizerPage: boolean;
-    // The user's server, or null when this device has none. With one, the
-    // library is the server's (and this device's songs sync to it).
+    // The user's server, or null when this device has none.
     server: ServerConnection | null;
     // Playlists (and "liked" for Liked Songs) whose songs are kept on this
     // device, to play without a connection.

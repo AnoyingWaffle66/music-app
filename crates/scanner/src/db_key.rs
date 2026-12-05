@@ -71,7 +71,7 @@ impl<'a> DbKey<'a> {
     pub fn file_entry(path: impl AsRef<Path>) -> Result<Self, io::Error> {
         let path = path.as_ref();
         debug_assert!(!skip_serializing_path(path));
-        let path = Cow::Owned(std::fs::canonicalize(path)?);
+        let path = Cow::Owned(dunce::canonicalize(path)?);
         Ok(Self::FileEntry { path })
     }
 
@@ -107,7 +107,7 @@ impl<'a> DbKey<'a> {
         let path = if path.is_absolute() {
             Cow::Borrowed(path)
         } else {
-            Cow::Owned(std::fs::canonicalize(path)?)
+            Cow::Owned(dunce::canonicalize(path)?)
         };
         Ok(Self::MusicDirUuidEntry { path })
     }

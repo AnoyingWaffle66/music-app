@@ -267,15 +267,19 @@ export function notify(message: string, durationMs = TOAST_DURATION_MS): void {
 
 /* ---------- Dialogs ---------- */
 
+interface ConfirmationOptions {
+    title: string;
+    message: string;
+    confirmLabel: string;
+    declineLabel?: string;
+    destructive?: boolean;
+}
+
 export type DialogRequest =
-    | {
+    | (ConfirmationOptions & {
           type: "confirm";
-          title: string;
-          message: string;
-          confirmLabel: string;
-          destructive?: boolean;
-          resolve: (confirmed: boolean) => void;
-      }
+          resolve: (choice: boolean | null) => void;
+      })
     | {
           type: "prompt";
           title: string;
@@ -307,19 +311,19 @@ export const useDialogStore = create<DialogState>(set => ({
 function openDialog(dialog: DialogRequest) {
     const previous = useDialogStore.getState().dialog;
 
-    if (previous?.type === "confirm") previous.resolve(false);
+    if (previous?.type === "confirm") previous.resolve(null);
     if (previous?.type === "prompt") previous.resolve(null);
 
     useDialogStore.setState({ dialog });
 }
 
-export function confirmDialog(options: {
-    title: string;
-    message: string;
-    confirmLabel: string;
-    destructive?: boolean;
-}): Promise<boolean> {
+/** Resolves to null when the dialog is dismissed without choosing either button. */
+export function chooseDialog(options: ConfirmationOptions): Promise<boolean | null> {
     return new Promise(resolve => openDialog({ type: "confirm", ...options, resolve }));
+}
+
+export async function confirmDialog(options: ConfirmationOptions): Promise<boolean> {
+    return (await chooseDialog(options)) === true;
 }
 
 /** Resolves with the trimmed text, or null if cancelled. */

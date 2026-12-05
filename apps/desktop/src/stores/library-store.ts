@@ -129,7 +129,8 @@ async function fetchServerTracks(): Promise<{ catalog: LibraryData; offline: boo
 
 /**
  * The library with a server: the server's songs, plus this device's
- * music-folder songs the server doesn't have yet (sync uploads them).
+ * music-folder songs the server doesn't have. Sync uploads them if this
+ * device chose to copy its library.
  * Songs on both play from the local file (the native side is told which).
  */
 async function loadServerTracks(): Promise<{ catalog: LibraryData; offline: boolean }> {

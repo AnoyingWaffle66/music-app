@@ -215,8 +215,7 @@ export default function SettingsScreen() {
                 ) : (
                     <>
                         <Text style={styles.note}>
-                            This phone plays its own music. Join the server you set up in the desktop app to share one library,
-                            playlists and likes between your devices; this phone’s songs, playlists and likes are copied to it.
+                            This phone plays its own music. Join the server you set up in the desktop app to share a library across your devices.
                         </Text>
                         <Button title="Join a server" kind="secondary" onPress={() => router.push("/setup")} />
                     </>

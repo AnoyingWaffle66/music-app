@@ -129,7 +129,7 @@ pub(crate) fn probe_media(
 
 impl TrackMetadata<'_> {
     pub fn new(path: &Path) -> Result<Self, symphonia::core::errors::Error> {
-        let path = std::fs::canonicalize(path)?;
+        let path = dunce::canonicalize(path)?;
         let src = File::open(&path)?;
         let (size, last_modified) = {
             let metadata = src.metadata()?;

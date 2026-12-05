@@ -18,6 +18,8 @@ export interface ServerConnection {
     serverName: string;
     /** This phone's id on the server. */
     deviceId: string;
+    /** Whether to sync the phone's own collections and music folder. Older connections default to copying. */
+    copyLocalLibrary?: boolean;
 }
 
 export interface Settings {

@@ -15,7 +15,7 @@ use crate::track::Track;
 pub use scanner::progress;
 pub use scanner::{
     artwork_cache_path, content_track_id, is_album_cover_file, is_supported_audio_file,
-    SUPPORTED_EXTENSIONS,
+    resolve_artwork_cache_path, SUPPORTED_EXTENSIONS,
 };
 
 /// Opening and replacing the on-disk scanner database are serialized with scans

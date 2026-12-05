@@ -21,7 +21,7 @@ const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "webp", "gif", "bmp", "tiff", "tif", "avif",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ImageName {
     id: Uuid,
     extension: &'static str,
@@ -40,6 +40,27 @@ impl ImageName {
 
     fn filename(self) -> String {
         format!("{}.{}", self.id, self.extension)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ArtworkFile {
+    Image(ImageName),
+    Pointer { id: Uuid, target: ImageName },
+}
+
+impl ArtworkFile {
+    fn filename(self) -> String {
+        match self {
+            Self::Image(image) => image.filename(),
+            Self::Pointer { id, .. } => format!("{id}.ptr"),
+        }
+    }
+
+    fn link_target(self) -> ImageName {
+        match self {
+            Self::Image(image) | Self::Pointer { target: image, .. } => image,
+        }
     }
 }
 
@@ -91,7 +112,7 @@ pub(crate) fn refresh_from_tracks(
                 for track in copies {
                     if let Some((extension, data)) = embedded_cover(&track.path)? {
                         let image = ImageName { id, extension };
-                        write_image(directory, image, &data)?;
+                        write_cache_file(&directory.join(image.filename()), &data)?;
                         return Ok(Some(image));
                     }
                 }
@@ -104,7 +125,7 @@ pub(crate) fn refresh_from_tracks(
     let mut images: HashMap<_, _> = embedded
         .into_iter()
         .flatten()
-        .map(|image| (image.id, image))
+        .map(|image| (image.id, ArtworkFile::Image(image)))
         .collect();
 
     // Resolve releases before creating track or artist fallbacks, so a release can
@@ -161,10 +182,10 @@ pub(crate) fn refresh_from_tracks(
                 id,
                 extension: cover.extension,
             };
-            write_image(directory, image, &fs::read(&cover.path)?)?;
-            image
+            write_cache_file(&directory.join(image.filename()), &fs::read(&cover.path)?)?;
+            ArtworkFile::Image(image)
         } else if let Some(target) = album.iter().find_map(|track| images.get(&track.track_mbid)) {
-            link_image(directory, id, *target)?
+            link_image(directory, id, target.link_target())?
         } else {
             continue;
         };
@@ -182,7 +203,7 @@ pub(crate) fn refresh_from_tracks(
         for id in ids {
             managed.insert(id);
             if let (Some(target), Entry::Vacant(entry)) = (cover, images.entry(id)) {
-                entry.insert(link_image(directory, id, target)?);
+                entry.insert(link_image(directory, id, target.link_target())?);
             }
         }
     }
@@ -195,7 +216,7 @@ pub(crate) fn refresh_from_tracks(
         let Some((stem, extension)) = name.to_str().and_then(|name| name.rsplit_once('.')) else {
             continue;
         };
-        if IMAGE_EXTENSIONS.contains(&extension)
+        if (extension == "ptr" || IMAGE_EXTENSIONS.contains(&extension))
             && let Ok(id) = Uuid::parse_str(stem)
             && managed.contains(&id)
             && images
@@ -292,6 +313,56 @@ pub fn artwork_cache_path(directory: &Path, name: &str) -> Option<PathBuf> {
     ((uuid || legacy_hash) && IMAGE_EXTENSIONS.contains(&extension)).then(|| directory.join(name))
 }
 
+// A pointer contains exactly one image filename relative to the cache directory.
+fn read_pointer(path: &Path) -> Option<ImageName> {
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut target = String::new();
+    File::open(path)
+        .ok()?
+        .take(64)
+        .read_to_string(&mut target)
+        .ok()?;
+    let image = ImageName::from_filename(&target)?;
+    (target == image.filename()).then_some(image)
+}
+
+fn resolve_image(directory: &Path, path: PathBuf) -> io::Result<Option<PathBuf>> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    if !path.is_symlink() {
+        return Ok(Some(path));
+    }
+    let root = directory.canonicalize()?;
+    let target = path.canonicalize()?;
+    let relative = target.strip_prefix(root).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "cached artwork points outside the artwork folder",
+        )
+    })?;
+    Ok(Some(directory.join(relative)))
+}
+
+/// Resolves an artwork name to a readable image, including cached fallbacks.
+pub fn resolve_artwork_cache_path(directory: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    let Some(path) = artwork_cache_path(directory, name) else {
+        return Ok(None);
+    };
+    if let Some(image) = resolve_image(directory, path)? {
+        return Ok(Some(image));
+    }
+    if let Some(image) = ImageName::from_filename(name)
+        && let Some(target) = read_pointer(&directory.join(format!("{}.ptr", image.id)))
+        && target.extension == image.extension
+    {
+        return resolve_image(directory, directory.join(target.filename()));
+    }
+    Ok(None)
+}
+
 pub fn artwork_names(directory: &Path) -> io::Result<HashMap<Uuid, String>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -307,18 +378,24 @@ pub fn artwork_names(directory: &Path) -> io::Result<HashMap<Uuid, String>> {
         let Some((id, extension)) = name.rsplit_once('.') else {
             continue;
         };
-        if let Ok(id) = Uuid::parse_str(id)
-            && IMAGE_EXTENSIONS.contains(&extension)
-            && entry.path().is_file()
-        {
+        let Ok(id) = Uuid::parse_str(id) else {
+            continue;
+        };
+        if IMAGE_EXTENSIONS.contains(&extension) && entry.path().is_file() {
             names.insert(id, name);
+        } else if extension == "ptr"
+            && let Entry::Vacant(slot) = names.entry(id)
+            && let Some(target) = read_pointer(&entry.path())
+            && resolve_image(directory, directory.join(target.filename()))
+                .is_ok_and(|image| image.is_some())
+        {
+            slot.insert(format!("{id}.{}", target.extension));
         }
     }
     Ok(names)
 }
 
-/// Finds original cached images. Symlinks are derived from the current release
-/// and artist relationships and are rebuilt independently on every scan.
+/// Finds original cached images. Artwork fallbacks are rebuilt on every scan.
 fn cached_track_images(directory: &Path) -> io::Result<HashMap<Uuid, (ImageName, SystemTime)>> {
     let mut images = HashMap::<Uuid, (ImageName, SystemTime)>::new();
     for entry in fs::read_dir(directory)? {
@@ -371,8 +448,9 @@ pub fn extract_and_cache_artwork(path: &Path, directory: &Path) -> io::Result<Op
         id: track.track_mbid,
         extension,
     };
-    write_image(directory, image, &data)?;
-    Ok(Some(directory.join(image.filename())))
+    let cached = directory.join(image.filename());
+    write_cache_file(&cached, &data)?;
+    Ok(Some(cached))
 }
 
 fn find_folder_cover(folder: &Path) -> io::Result<Option<FolderCover>> {
@@ -423,35 +501,55 @@ fn image_extension(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn write_image(directory: &Path, image: ImageName, data: &[u8]) -> io::Result<()> {
-    let path = directory.join(image.filename());
+fn write_cache_file(path: &Path, data: &[u8]) -> io::Result<()> {
     if path
         .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_file())
-        && fs::read(&path).is_ok_and(|current| current == data)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() == data.len() as u64)
+        && fs::read(path).is_ok_and(|current| current == data)
     {
         return Ok(());
     }
-    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    let mut staged = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     staged.write_all(data)?;
     staged.persist(path)?;
     Ok(())
 }
 
-fn link_image(directory: &Path, id: Uuid, target: ImageName) -> io::Result<ImageName> {
+fn link_image(directory: &Path, id: Uuid, target: ImageName) -> io::Result<ArtworkFile> {
     let image = ImageName {
         id,
         extension: target.extension,
     };
     let path = directory.join(image.filename());
-    let target = PathBuf::from(target.filename());
-    if !path.read_link().is_ok_and(|current| current == target) {
-        let staged = tempfile::tempdir_in(directory)?;
-        let link = staged.path().join("cover");
-        symlink_file(&target, &link)?;
-        fs::rename(link, path)?;
+    let target_name = target.filename();
+    let relative_target = Path::new(&target_name);
+    if path
+        .read_link()
+        .is_ok_and(|current| current == relative_target)
+    {
+        return Ok(ArtworkFile::Image(image));
     }
-    Ok(image)
+
+    let pointer = ArtworkFile::Pointer { id, target };
+    let pointer_path = directory.join(pointer.filename());
+    if read_pointer(&pointer_path) == Some(target) {
+        return Ok(pointer);
+    }
+
+    let linked = tempfile::tempdir_in(directory).and_then(|staged| {
+        let link = staged.path().join("cover");
+        symlink_file(relative_target, &link)?;
+        if path.is_dir() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        fs::rename(link, path)
+    });
+    if linked.is_ok() {
+        Ok(ArtworkFile::Image(image))
+    } else {
+        write_cache_file(&pointer_path, target_name.as_bytes())?;
+        Ok(pointer)
+    }
 }
 
 #[cfg(unix)]
@@ -459,13 +557,14 @@ use std::os::unix::fs::symlink as symlink_file;
 #[cfg(windows)]
 use std::os::windows::fs::symlink_file;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::SongsDb;
 
     const WAVE: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x02\0\0\0\0\0";
     const EMBEDDED_PNG: &[u8] = b"\x89PNG\r\n\x1a\nembedded cover";
+    #[cfg(unix)]
     const FOLDER_JPEG: &[u8] = b"\xff\xd8\xfffolder cover";
 
     fn wave_with_cover() -> Vec<u8> {
@@ -482,6 +581,7 @@ mod tests {
         tag
     }
 
+    #[cfg(unix)]
     #[test]
     fn scan_refreshes_mbid_artwork_and_relative_fallbacks() {
         let temp = tempfile::tempdir().unwrap();
@@ -554,6 +654,82 @@ mod tests {
         assert_eq!(fs::read(unrelated).unwrap(), FOLDER_JPEG);
     }
 
+    #[test]
+    fn scan_writes_and_refreshes_pointers_when_links_fail() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("music");
+        let cache = temp.path().join("cache");
+        let artwork = cache.join("artwork");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&artwork).unwrap();
+        let embedded_track = root.join("embedded.wav");
+        let other_track = root.join("other.wav");
+        fs::write(&embedded_track, WAVE).unwrap();
+        fs::write(&other_track, WAVE).unwrap();
+        let db = SongsDb::open_in(&cache).unwrap();
+        db.scan(&root).unwrap();
+
+        let other = db.get_file_metadata(&other_track).unwrap().unwrap();
+        let other = other.get();
+        let release = other.album_metadata.release_mbid;
+        let ids = HashSet::from([
+            release,
+            other.track_mbid,
+            other.artist_mbids[0],
+            other.album_metadata.album_artist_mbids[0],
+        ]);
+        // Occupied destinations force the fallback even on systems with symlinks.
+        for id in &ids {
+            fs::create_dir(artwork.join(format!("{id}.png"))).unwrap();
+        }
+
+        fs::write(&embedded_track, wave_with_cover()).unwrap();
+        let source = TrackMetadata::new(&embedded_track).unwrap().track_mbid;
+        db.scan(&root).unwrap();
+        let source_name = format!("{source}.png");
+        assert_eq!(fs::read(artwork.join(&source_name)).unwrap(), EMBEDDED_PNG);
+        let names = artwork_names(&artwork).unwrap();
+        for id in &ids {
+            let pointer = artwork.join(format!("{id}.ptr"));
+            assert_eq!(
+                fs::read_to_string(&pointer).unwrap_or_else(|error| panic!(
+                    "could not read {}: {error}",
+                    pointer.display()
+                )),
+                source_name
+            );
+            let name = &names[id];
+            assert_eq!(name, &format!("{id}.png"));
+            let resolved = resolve_artwork_cache_path(&artwork, name).unwrap().unwrap();
+            assert_eq!(fs::read(resolved).unwrap(), EMBEDDED_PNG);
+        }
+
+        // A folder cover replaces the release pointer and redirects its fallbacks.
+        fs::remove_dir(artwork.join(format!("{release}.png"))).unwrap();
+        let folder_cover = root.join("cover.png");
+        let folder_data = b"\x89PNG\r\n\x1a\nfolder cover";
+        fs::write(&folder_cover, folder_data).unwrap();
+        db.scan(&root).unwrap();
+        assert!(!artwork.join(format!("{release}.ptr")).exists());
+        let path = resolve_artwork_cache_path(&artwork, &names[&other.track_mbid])
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read(path).unwrap(), folder_data);
+
+        fs::remove_file(embedded_track).unwrap();
+        fs::remove_file(folder_cover).unwrap();
+        db.scan(&root).unwrap();
+        for id in ids {
+            assert!(!artwork.join(format!("{id}.ptr")).exists());
+            assert!(
+                resolve_artwork_cache_path(&artwork, &names[&id])
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn rebuilds_a_rejected_schema_and_drops_deleted_index_entries() {
         let temp = tempfile::tempdir().unwrap();

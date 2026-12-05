@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import * as Device from "expo-device";
-import { AppState } from "react-native";
+import { Alert, AppState } from "react-native";
 import { create } from "zustand";
 import { ApiClient, ApiError, pairingCodeSchema } from "@music/api-client";
 import * as Ssh from "../../modules/music-ssh";
@@ -198,12 +198,29 @@ export function cancelSetup(): void {
     set({ setup: { phase: "idle" } });
 }
 
+function askLibraryCopy(): Promise<boolean | null> {
+    return new Promise(resolve => {
+        Alert.alert(
+            "Copy your music library?",
+            "Copy this phone's songs, playlists and likes to the server? If you skip, your music folder stays local.",
+            [
+                { text: "Join without copying", onPress: () => resolve(false) },
+                { text: "Cancel", style: "cancel", onPress: () => resolve(null) },
+                { text: "Copy and join", onPress: () => resolve(true) },
+            ],
+            { cancelable: true, onDismiss: () => resolve(null) },
+        );
+    });
+}
+
 /**
  * Joins the server on the user's account: signs in, adds this phone's key,
  * pairs. The first try stops at `confirmHostKey` before anything is sent;
  * `confirmedHostKey` is the fingerprint the user then checked.
  */
 export async function joinServer(form: JoinForm, confirmedHostKey: string | null = null): Promise<void> {
+    if (hasServer() || get().setup.phase === "working") return;
+
     const target = {
         host: form.host.trim(),
         port: form.port,
@@ -252,6 +269,14 @@ export async function joinServer(form: JoinForm, confirmedHostKey: string | null
 
         const reached = await tunnel(port);
 
+        set({ setup: { phase: "working", step: "Choosing whether to copy the library…" } });
+        const copyLocalLibrary = await askLibraryCopy();
+        if (copyLocalLibrary === null) {
+            await Ssh.disconnect();
+            cancelSetup();
+            return;
+        }
+
         set({ setup: { phase: "working", step: "Pairing this phone…" } });
         const paired = await pair(reached.url);
 
@@ -261,6 +286,7 @@ export async function joinServer(form: JoinForm, confirmedHostKey: string | null
             serverId: paired.serverId,
             serverName: paired.serverName,
             deviceId: paired.deviceId,
+            copyLocalLibrary,
         };
 
         updateSettings({ server: connection });

@@ -165,8 +165,8 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
 
         "albumArtwork" => {
             let name: String = arg(&args, "name")?;
-            let path = library::artwork_cache_path(&core.cache_dir.join("artwork"), &name)
-                .filter(|path| path.is_file());
+            let path = library::resolve_artwork_cache_path(&core.cache_dir.join("artwork"), &name)
+                .map_err(|error| err(error.to_string()))?;
             ok(path)
         }
 

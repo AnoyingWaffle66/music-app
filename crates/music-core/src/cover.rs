@@ -312,6 +312,7 @@ fn write_cover(path: &Path, data: Vec<u8>, mime: MimeType) -> Result<(), String>
 fn publish_cover(directory: &Path, mbid: uuid::Uuid, extension: &str, data: &[u8]) -> Result<PathBuf, String> {
     let stem = mbid.to_string();
     let name = format!("{stem}.{extension}");
+    let pointer = format!("{stem}.ptr");
     let path = directory.join(&name);
     atomic_write(&path, data)?;
 
@@ -320,7 +321,7 @@ fn publish_cover(directory: &Path, mbid: uuid::Uuid, extension: &str, data: &[u8
         let filename = entry.file_name();
         let Some(previous) = filename.to_str() else { continue };
         if previous != name && previous.split_once('.').is_some_and(|(id, _)| id == stem)
-            && scanner::artwork_cache_path(directory, previous).is_some()
+            && (previous == pointer || scanner::artwork_cache_path(directory, previous).is_some())
             && !entry.file_type().map_err(|error| error.to_string())?.is_dir()
         {
             fs::remove_file(entry.path()).map_err(|error| error.to_string())?;

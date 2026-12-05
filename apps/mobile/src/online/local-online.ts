@@ -11,8 +11,8 @@ import { settings } from "../settings";
  * Where online search, previews and downloads run, as on the desktop
  * (apps/desktop/src/online/online-api.ts): on the server while it's
  * connected, so songs land in its library; otherwise on the phone, with
- * music-core and the yt-dlp the app ships, into the music folder (uploaded
- * to the server once it's reached).
+ * music-core and the yt-dlp the app ships, into the music folder. The
+ * folder syncs once the server is reachable if library copying is enabled.
  */
 
 /** The server is joined and reachable now. */

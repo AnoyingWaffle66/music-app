@@ -35,6 +35,7 @@ use progress::{MultiProgressBar, NoProgress, ProgressBar, ScanPhase};
 
 pub use artwork::{
     artwork_cache_path, artwork_names, extract_and_cache_artwork, is_album_cover_file,
+    resolve_artwork_cache_path,
 };
 pub use fjall::Error;
 pub use identity::{content_track_id, legacy_track_id, track_id_for};
@@ -225,7 +226,7 @@ impl SongsDb {
             .scan_lock
             .lock()
             .map_err(|_| io::Error::other("scanner lock was poisoned"))?;
-        let root = directory.canonicalize()?;
+        let root = dunce::canonicalize(directory)?;
         if !root.is_dir() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

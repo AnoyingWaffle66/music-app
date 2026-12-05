@@ -340,37 +340,27 @@ impl ServerCache {
         let Some(path) = music_core::library::artwork_cache_path(&self.artwork_dir, name) else {
             return Ok(None);
         };
-        if !path.is_file() {
-            let Ok(active) = self.active() else { return Ok(None) };
-            let response = self.http.get(format!("{}/api/library/artwork/{}", active.url, name))
-                .bearer_auth(&active.token)
-                .send().await.map_err(|error| error.to_string())?;
-            if !response.status().is_success() {
-                return Ok(None);
-            }
-            let bytes = response.bytes().await.map_err(|error| error.to_string())?;
-            if name.split_once('.').is_some_and(|(stem, _)| stem.len() == 64)
-                && !name.starts_with(blake3::hash(&bytes).to_hex().as_str())
-            {
-                return Err("The server returned a different album cover than requested.".into());
-            }
-            music_core::storage::atomic_write(&path, &bytes)?;
-        }
         // Tauri's asset scope checks a relative link target without its parent.
         // Give it the resolved image under the configured artwork directory.
-        let path = if path.is_symlink() {
-            let directory = self
-                .artwork_dir
-                .canonicalize()
-                .map_err(|error| error.to_string())?;
-            let target = path.canonicalize().map_err(|error| error.to_string())?;
-            let relative = target
-                .strip_prefix(directory)
-                .map_err(|_| "The cached artwork points outside the artwork folder.")?;
-            self.artwork_dir.join(relative)
-        } else {
-            path
-        };
+        if let Some(image) = music_core::library::resolve_artwork_cache_path(&self.artwork_dir, name)
+            .map_err(|error| error.to_string())?
+        {
+            return Ok(Some(image.to_string_lossy().into_owned()));
+        }
+        let Ok(active) = self.active() else { return Ok(None) };
+        let response = self.http.get(format!("{}/api/library/artwork/{}", active.url, name))
+            .bearer_auth(&active.token)
+            .send().await.map_err(|error| error.to_string())?;
+        if !response.status().is_success() {
+            return Ok(None);
+        }
+        let bytes = response.bytes().await.map_err(|error| error.to_string())?;
+        if name.split_once('.').is_some_and(|(stem, _)| stem.len() == 64)
+            && !name.starts_with(blake3::hash(&bytes).to_hex().as_str())
+        {
+            return Err("The server returned a different album cover than requested.".into());
+        }
+        music_core::storage::atomic_write(&path, &bytes)?;
         Ok(Some(path.to_string_lossy().into_owned()))
     }
 
@@ -981,15 +971,17 @@ mod tests {
         let artist = "00000000-0000-0000-0000-000000000003.jpg";
         let fallback_track = "00000000-0000-0000-0000-000000000004.jpg";
         let outside = "00000000-0000-0000-0000-000000000005.jpg";
+        let pointer = "00000000-0000-0000-0000-000000000006.jpg";
         fs::write(artwork_dir.join(track), b"cover").unwrap();
         symlink(track, artwork_dir.join(release)).unwrap();
         symlink(release, artwork_dir.join(artist)).unwrap();
         symlink(release, artwork_dir.join(fallback_track)).unwrap();
         fs::write(dir.join("outside.jpg"), b"outside").unwrap();
         symlink("../outside.jpg", artwork_dir.join(outside)).unwrap();
+        fs::write(artwork_dir.join(pointer).with_extension("ptr"), release).unwrap();
 
         tauri::async_runtime::block_on(async {
-            for name in [track, release, artist, fallback_track] {
+            for name in [track, release, artist, fallback_track, pointer] {
                 let resolved = cache.album_artwork(name).await.unwrap().unwrap();
                 assert_eq!(PathBuf::from(resolved), artwork_dir.join(track));
             }

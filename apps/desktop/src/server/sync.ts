@@ -12,11 +12,9 @@ import { describeServerError, isConnected, serverClient } from "./server-session
  * whenever the server (re)connects:
  *
  * 1. Changes to playlists and likes made offline are sent.
- * 2. The first time on a server, this device's own playlists and likes
- *    are copied to it (playlists keep their ids, likes their dates).
- * 3. Songs in this device's music folder that the server lacks are
- *    uploaded (the server skips any it already has).
- * 4. Songs of playlists marked for download are saved on this device.
+ * 2. If library copying is enabled, this device's own playlists and likes
+ *    are copied once and missing music-folder songs are uploaded.
+ * 3. Songs of playlists marked for download are saved on this device.
  */
 
 export interface SyncState {
@@ -81,11 +79,13 @@ async function sync(): Promise<void> {
         set({ step: "Sending changes made offline…" });
         await sendOfflineChanges();
 
-        set({ step: "Copying this device's playlists and likes…" });
-        await copyCollectionsOnce(server.serverId);
+        if (mayCopyLibrary(server.serverId)) {
+            set({ step: "Copying this device's playlists and likes…" });
+            await copyCollectionsOnce(server.serverId);
 
-        set({ step: "Uploading this device's songs…" });
-        await uploadMissingSongs();
+            set({ step: "Uploading this device's songs…" });
+            await uploadMissingSongs(server.serverId);
+        }
 
         set({ step: "Saving downloaded playlists…" });
         const { syncDownloads } = await import("./offline-playlists");
@@ -98,6 +98,11 @@ async function sync(): Promise<void> {
         set({ running: false, step: null, upload: null });
         updatePending();
     }
+}
+
+function mayCopyLibrary(serverId: string): boolean {
+    const server = loadSettings().server;
+    return server?.serverId === serverId && server.copyLocalLibrary !== false;
 }
 
 async function sendOfflineChanges(): Promise<void> {
@@ -115,6 +120,7 @@ async function sendOfflineChanges(): Promise<void> {
 async function copyCollectionsOnce(serverId: string): Promise<void> {
     const { createLocalUserLibraryStore } = await import("../user-library/session");
     const { copyCollectionsOnce: copyOnce } = await import("@music/sync");
+    if (!mayCopyLibrary(serverId)) return;
     const copied = await copyOnce(serverId, createLocalUserLibraryStore(), await serverClient());
 
     if (copied) {
@@ -142,7 +148,8 @@ interface UploadSummary {
 }
 
 /** Uploads the music folder's songs the server doesn't have, keeping their folders. */
-async function uploadMissingSongs(): Promise<void> {
+async function uploadMissingSongs(serverId: string): Promise<void> {
+    if (!mayCopyLibrary(serverId)) return;
     const folder = loadSettings().musicFolder;
     if (!folder) return;
 
@@ -160,6 +167,7 @@ async function uploadMissingSongs(): Promise<void> {
     });
 
     try {
+        if (!mayCopyLibrary(serverId)) return;
         const summary = await invoke<UploadSummary>("server_upload", { files: missing });
 
         if (summary.failures.length > 0) {

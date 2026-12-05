@@ -407,13 +407,19 @@ mod tests {
         assert_eq!(listing["years"][0]["trackIds"][0], id);
         let name = track["albumArt"].as_str().unwrap();
         let cover_uri = format!("/api/library/artwork/{name}");
+        let alias = track["coverArt"].as_str().unwrap();
+        let alias_path = state.config.data_dir.join("artwork").join(alias);
+        if alias_path.is_symlink() {
+            std::fs::remove_file(&alias_path).unwrap();
+        }
+        std::fs::write(alias_path.with_extension("ptr"), name).unwrap();
         let auth_request = |uri: String| Request::get(uri)
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::empty()).unwrap();
 
         let (status, _) = call(&app, Method::GET, &cover_uri, None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-        for uri in [cover_uri, format!("/api/tracks/{id}/artwork")] {
+        for uri in [cover_uri, format!("/api/library/artwork/{alias}"), format!("/api/tracks/{id}/artwork")] {
             let (status, headers, bytes) = raw(&app, auth_request(uri)).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(headers[header::CONTENT_TYPE], "image/png");
