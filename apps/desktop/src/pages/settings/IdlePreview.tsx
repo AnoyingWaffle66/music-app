@@ -16,6 +16,7 @@ import { syntheticFrameSource } from "../../visualizer/audio-frames";
 import { useArtworkColor } from "../../visualizer/use-visualizer-color";
 import { Visualizer } from "../../visualizer/Visualizer";
 import { idleClasses } from "../player/idle-classes";
+import { useBouncingCard } from "../player/use-bouncing-card";
 
 /** Width of the preview on screen; the app window is scaled down to fit it. */
 const PREVIEW_WIDTH = 480;
@@ -148,6 +149,10 @@ export function IdlePreview() {
     );
 
     const classes = idleClasses(true, idleCard, idleVisualizer, visualizer.style);
+    const stageRef = useRef<HTMLDivElement>(null);
+    const cardRef = useRef<HTMLDivElement>(null);
+    // The stage only exists once a song is picked; start then so it's found.
+    useBouncingCard(stageRef, cardRef, classes.bounce && pick.status !== "loading", idleCard.bounceSpeed);
     const scale = PREVIEW_WIDTH / windowSize.width;
     const track = pick.status === "found" ? pick.track : DEFAULT_TRACK;
     const duration = track.duration ?? 0;
@@ -198,8 +203,8 @@ export function IdlePreview() {
                                 </div>
                             )}
 
-                            <div className="player-stage">
-                                <div className={"player" + classes.card}>
+                            <div className="player-stage" ref={stageRef}>
+                                <div ref={cardRef} className={"player" + classes.card}>
                                     <NowPlaying
                                         track={track}
                                         source={ALL_SONGS_SOURCE}

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { PlaybackState } from "../../enums/PlaybackState";
 import { useTrackArtwork } from "../../components/cover-art/CoverArt";
 import { NowPlaying } from "../../components/now-playing/NowPlaying";
@@ -20,6 +20,7 @@ import { useArtworkColor } from "../../visualizer/use-visualizer-color";
 import { useLiveFrames } from "../../visualizer/use-live-frames";
 import { Visualizer } from "../../visualizer/Visualizer";
 import { idleClasses, visualizerLayout } from "./idle-classes";
+import { useBouncingCard } from "./use-bouncing-card";
 
 // Everything this page renders except position/duration, which only the
 // progress bar reads. Excluding them keeps 100 ms ticks from re-rendering it.
@@ -45,6 +46,9 @@ export function PlayerPage() {
     const visualizer = useVisualizerSettingStore(state => state.visualizer);
     const classes = idleClasses(idle, idleCard, idleVisualizer, visualizer.style);
     const frames = useLiveFrames();
+    const stageRef = useRef<HTMLDivElement>(null);
+    const cardRef = useRef<HTMLDivElement>(null);
+    useBouncingCard(stageRef, cardRef, classes.bounce, idleCard.bounceSpeed);
 
     const queue = controller.queue;
     const tracks = queue.getTracks();
@@ -103,9 +107,10 @@ export function PlayerPage() {
                 </div>
             )}
 
-            <div className="player-stage">
+            <div className="player-stage" ref={stageRef}>
                 {/* The "Now Playing" card */}
                 <div
+                    ref={cardRef}
                     className={"player" + classes.card}
                     aria-label="Now Playing"
                     inert={classes.cardHidden}

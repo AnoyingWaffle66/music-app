@@ -4,6 +4,7 @@ import Slider from "rc-slider";
 
 import {
     CARD_POSITIONS,
+    type BounceSpeed,
     IDLE_HIDE_MAX_SECONDS,
     IDLE_HIDE_MIN_SECONDS,
     type CardPosition,
@@ -16,6 +17,7 @@ import {
     setIdleHideSeconds,
     setIdleVisualizerOption,
     useIdleSettingStore,
+    useVisualizerSettingStore,
 } from "../../stores/ui-store";
 import { IdlePreview } from "./IdlePreview";
 import { Segmented } from "./Segmented";
@@ -23,6 +25,12 @@ import { Segmented } from "./Segmented";
 const SIZE_OPTIONS: { value: IdleVisualizerSize; label: string }[] = [
     { value: "small", label: "Small" },
     { value: "large", label: "Large" },
+];
+
+const BOUNCE_SPEED_OPTIONS: { value: BounceSpeed; label: string }[] = [
+    { value: "slow", label: "Slow" },
+    { value: "medium", label: "Medium" },
+    { value: "fast", label: "Fast" },
 ];
 
 const SLIDER_MIN = 5;
@@ -49,7 +57,7 @@ const POSITION_LABELS: Record<CardPosition, string> = {
     "bottom-right": "Bottom right",
 };
 
-type CardToggle = Exclude<keyof IdleCardSettings, "position">;
+type CardToggle = Exclude<keyof IdleCardSettings, "position" | "bounceSpeed">;
 
 const SIMPLIFIED_OPTIONS: { key: CardToggle; label: string }[] = [
     { key: "hideCover", label: "No cover art" },
@@ -88,7 +96,10 @@ function CardCheckbox({
 function IdleCardOptions({ disabled }: { disabled: boolean }) {
     const hideCard = useIdleSettingStore(state => state.idleCard.hideCard);
     const position = useIdleSettingStore(state => state.idleCard.position);
+    const bounce = useIdleSettingStore(state => state.idleCard.bounce);
+    const bounceSpeed = useIdleSettingStore(state => state.idleCard.bounceSpeed);
     const visualizer = useIdleSettingStore(state => state.idleVisualizer);
+    const visualizerStyle = useVisualizerSettingStore(state => state.visualizer.style);
 
     // A large visualizer always hides the card.
     const largeVisualizer = visualizer.enabled && visualizer.size === "large";
@@ -96,6 +107,10 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
     const backgroundDisabled = disabled || visualizer.enabled;
     // Position and the simplified card do nothing while the card is hidden.
     const cardDisabled = disabled || hideCard || largeVisualizer;
+    // Inside the radial ring the card always stays centered.
+    const ring = visualizer.enabled && visualizer.size === "small" && visualizerStyle === "radial";
+    // A bouncing card has no fixed position.
+    const positionDisabled = cardDisabled || bounce;
 
     // Only the innermost disabled group dims, so the opacity doesn't compound.
     const dim = (isDisabled: boolean, className: string) =>
@@ -172,7 +187,7 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
                         Card position
                     </span>
                     <div
-                        className="settings-position"
+                        className={dim(positionDisabled && !cardDisabled, "settings-position")}
                         role="radiogroup"
                         aria-labelledby="idle-card-position"
                     >
@@ -184,7 +199,7 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
                                 aria-checked={position === value}
                                 aria-label={POSITION_LABELS[value]}
                                 title={POSITION_LABELS[value]}
-                                disabled={cardDisabled}
+                                disabled={positionDisabled}
                                 className={
                                     position === value
                                         ? "settings-position__cell settings-position__cell--selected"
@@ -194,6 +209,24 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
                             />
                         ))}
                     </div>
+
+                    <CardCheckbox
+                        option="bounce"
+                        label="Bounce around the screen"
+                        disabled={cardDisabled}
+                    />
+                    <Segmented
+                        label="Bounce speed"
+                        options={BOUNCE_SPEED_OPTIONS}
+                        value={bounceSpeed}
+                        disabled={cardDisabled || !bounce}
+                        onChange={speed => setIdleCardOption({ bounceSpeed: speed })}
+                    />
+                    {bounce && ring && (
+                        <span className="settings-idle-card__note">
+                            The card stays inside the ring.
+                        </span>
+                    )}
                 </div>
 
                 <div className="settings-idle-card__group">

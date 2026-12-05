@@ -34,6 +34,8 @@ export interface IdleClasses {
     inlineMeta: InlineMeta | null;
     /** The card is a square of cover art inside the radial visualizer's ring. */
     square: boolean;
+    /** The card bounces around the page (see use-bouncing-card.ts). */
+    bounce: boolean;
     /** The visualizer to show, or null for none. */
     visualizer: IdleVisualizer | null;
 }
@@ -54,7 +56,7 @@ export function idleClasses(
     visualizerStyle: VisualizerStyle
 ): IdleClasses {
     if (!idle) {
-        return { page: "", card: "", cardHidden: false, inlineMeta: null, square: false, visualizer: null };
+        return { page: "", card: "", cardHidden: false, inlineMeta: null, square: false, bounce: false, visualizer: null };
     }
 
     const visualizer: IdleVisualizer | null = idleVisualizer.enabled
@@ -85,9 +87,13 @@ export function idleClasses(
             ? { title: !card.hideTitle, artist: !card.hideArtist, source: !card.hideSource }
             : null;
 
+    // The ring keeps its card centered, and a hidden card has nothing to move.
+    const bounce = card.bounce && !cardHidden && !square;
+
     const page = [
         "player-page--idle",
-        `player-page--pos-${card.position}`,
+        // While bouncing the card starts from the center and moves from there.
+        bounce ? "player-page--bounce" : `player-page--pos-${card.position}`,
         cardHidden && "player-page--card-hidden",
         // A visualizer keeps the background blurred and dimmed so it stands out.
         !visualizer && card.unblurBackground && "player-page--unblur",
@@ -113,6 +119,7 @@ export function idleClasses(
         cardHidden,
         inlineMeta,
         square,
+        bounce,
         visualizer,
     };
 }

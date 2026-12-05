@@ -244,6 +244,7 @@ textarea,
         translate 400ms ease,
         width 300ms ease,
         opacity 300ms ease,
+        border-color 300ms ease,
         visibility 0s;
     /* Lets width animate to and from fit-content (shrink-to-fit while idle). */
     interpolate-size: allow-keywords;
@@ -318,7 +319,40 @@ textarea,
         translate 400ms ease,
         width 300ms ease,
         opacity 300ms ease,
+        border-color 300ms ease,
         visibility 0s 300ms;
+}
+
+/*
+ * The bouncing idle card (use-bouncing-card.ts). Its position is set every
+ * frame from script, so left/top/translate mustn't be smoothed. Each wall hit
+ * sets --bounce-border; a corner hit sets data-rainbow for a while.
+ */
+.player-page--bounce .player {
+    border-color: var(--bounce-border, #292929);
+    transition:
+        width 300ms ease,
+        opacity 300ms ease,
+        border-color 300ms ease,
+        visibility 0s;
+}
+
+@property --bounce-hue {
+    syntax: "<number>";
+    inherits: false;
+    initial-value: 0;
+}
+
+.player-page--bounce .player[data-rainbow] {
+    border-color: hsl(var(--bounce-hue) 90% 60%);
+    box-shadow: 0 0 24px hsl(var(--bounce-hue) 90% 60% / 0.45);
+    animation: player-rainbow 1.5s linear infinite;
+}
+
+@keyframes player-rainbow {
+    to {
+        --bounce-hue: 360;
+    }
 }
 
 /*

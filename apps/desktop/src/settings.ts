@@ -10,6 +10,9 @@ export const CARD_POSITIONS = [
 
 export type CardPosition = (typeof CARD_POSITIONS)[number];
 
+export const BOUNCE_SPEEDS = ['slow', 'medium', 'fast'] as const;
+export type BounceSpeed = (typeof BOUNCE_SPEEDS)[number];
+
 /** How the "Now Playing" card on the Player page looks while idle. */
 export interface IdleCardSettings {
     hideCard: boolean;
@@ -17,6 +20,9 @@ export interface IdleCardSettings {
     unblurBackground: boolean;
     undimBackground: boolean;
     position: CardPosition;
+    // Bounce around the page like a DVD logo instead of sitting at `position`.
+    bounce: boolean;
+    bounceSpeed: BounceSpeed;
     // The simplified card: each hides one part.
     hideCover: boolean;
     hideTitle: boolean;
@@ -31,6 +37,8 @@ export const DEFAULT_IDLE_CARD: IdleCardSettings = {
     unblurBackground: false,
     undimBackground: false,
     position: 'center',
+    bounce: false,
+    bounceSpeed: 'medium',
     hideCover: false,
     hideTitle: false,
     hideArtist: false,
@@ -45,11 +53,11 @@ function isIdleCardSettings(value: unknown): value is IdleCardSettings {
     const card = value as Record<string, unknown>;
 
     return (
-        (Object.keys(DEFAULT_IDLE_CARD) as (keyof IdleCardSettings)[]).every(key =>
-            key === 'position'
-                ? CARD_POSITIONS.includes(card.position as CardPosition)
-                : typeof card[key] === 'boolean'
-        )
+        (Object.keys(DEFAULT_IDLE_CARD) as (keyof IdleCardSettings)[]).every(key => {
+            if (key === 'position') return CARD_POSITIONS.includes(card.position as CardPosition);
+            if (key === 'bounceSpeed') return BOUNCE_SPEEDS.includes(card.bounceSpeed as BounceSpeed);
+            return typeof card[key] === 'boolean';
+        })
     );
 }
 
