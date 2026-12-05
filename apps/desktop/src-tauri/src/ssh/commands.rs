@@ -89,6 +89,9 @@ pub struct ConnectResult {
     installed: bool,
     /// Set when the server was just updated to the program this app carries.
     updated: Option<Update>,
+    /// The server's version, when it's newer than the program this app
+    /// carries (left as it is; this app should be updated).
+    newer_server: Option<String>,
     pairing_code: Option<String>,
     sign_in: SignIn,
 }
@@ -202,6 +205,7 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
         host_key: live.session.host_key.clone(),
         installed: ready.installed,
         updated: ready.updated,
+        newer_server: ready.newer_server,
         pairing_code,
         sign_in: live.session.sign_in,
     };

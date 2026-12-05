@@ -269,22 +269,35 @@ impl Session {
                 self.upload_program(bytes, hash).await?;
                 self.service("install").await?;
 
-                Ok(Ready { port, installed: true, updated: None })
+                Ok(Ready { port, installed: true, updated: None, newer_server: None })
             }
             Some(installed) => {
-                let outdated = program.filter(|(_, hash)| installed.hash.as_deref() != Some(*hash));
+                let changed = program.filter(|(_, hash)| installed.hash.as_deref() != Some(*hash));
+                let running = match changed {
+                    Some(_) => self.program_version().await,
+                    None => None,
+                };
+                let carried = changed.and_then(|(bytes, _)| version_in_program(bytes));
 
-                if let Some((bytes, hash)) = outdated {
-                    let from = self.program_version().await;
-                    self.upload_program(bytes, hash).await?;
-                    // install restarts it, and refreshes the unit's paths.
-                    self.service("install").await?;
-                    let to = self.program_version().await;
+                match (changed, update_decision(carried.as_deref(), running.as_deref())) {
+                    (Some((bytes, hash)), Decision::Update) => {
+                        self.upload_program(bytes, hash).await?;
+                        // install restarts it, and refreshes the unit's paths.
+                        self.service("install").await?;
+                        let to = self.program_version().await;
 
-                    Ok(Ready { port: installed.port, installed: false, updated: Some(Update { from, to }) })
-                } else {
-                    self.service("start").await?;
-                    Ok(Ready { port: installed.port, installed: false, updated: None })
+                        Ok(Ready {
+                            port: installed.port,
+                            installed: false,
+                            updated: Some(Update { from: running, to }),
+                            newer_server: None,
+                        })
+                    }
+                    (_, decision) => {
+                        self.service("start").await?;
+                        let newer_server = (decision == Decision::KeepNewer).then_some(running).flatten();
+                        Ok(Ready { port: installed.port, installed: false, updated: None, newer_server })
+                    }
                 }
             }
         }
@@ -445,6 +458,70 @@ pub struct Ready {
     pub installed: bool,
     /// The installed server was replaced with the program this app carries.
     pub updated: Option<Update>,
+    /// The server runs a newer version than this app carries (kept as it
+    /// is: this app is the one to update).
+    pub newer_server: Option<String>,
+}
+
+/// What to do with a server whose program isn't the one this app carries.
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    /// Replace it with this app's: it's older (or can't say what it is).
+    Update,
+    /// Leave it: it's the same version (another build of it), or this
+    /// app can't tell which version it carries.
+    Keep,
+    /// Leave it: it's newer than this app's. Never downgraded.
+    KeepNewer,
+}
+
+fn update_decision(carried: Option<&str>, running: Option<&str>) -> Decision {
+    match (carried.and_then(parse_version), running.and_then(parse_version)) {
+        (Some(carried), Some(running)) if carried > running => Decision::Update,
+        (Some(carried), Some(running)) if carried < running => Decision::KeepNewer,
+        (Some(_), Some(_)) => Decision::Keep,
+        // It doesn't answer `--version` (broken, or very old): replace it.
+        (Some(_), None) => Decision::Update,
+        (None, _) => Decision::Keep,
+    }
+}
+
+/// "0.11.0" → (0, 11, 0). Anything after the numbers ("-beta") is ignored.
+fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.trim().split(|c: char| !c.is_ascii_digit()).map(str::parse::<u64>);
+    Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?))
+}
+
+/// The version a server program file says it is: its "music-server X.Y.Z"
+/// text (see the server's `PROGRAM_VERSION`).
+fn version_in_program(bytes: &[u8]) -> Option<String> {
+    const MARK: &[u8] = b"music-server ";
+    let mut from = 0;
+    while let Some(at) = bytes[from..].windows(MARK.len()).position(|window| window == MARK) {
+        let start = from + at + MARK.len();
+        // Exactly three numbers with dots between ("0.11.0").
+        let mut end = start;
+        let mut numbers = 0;
+        while numbers < 3 {
+            let digits = bytes[end..].iter().take_while(|b| b.is_ascii_digit()).count();
+            if digits == 0 {
+                break;
+            }
+            end += digits;
+            numbers += 1;
+            if numbers < 3 {
+                if bytes.get(end) != Some(&b'.') {
+                    break;
+                }
+                end += 1;
+            }
+        }
+        if numbers == 3 {
+            return Some(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+        }
+        from = start;
+    }
+    None
 }
 
 /// The versions before and after an update, where the program told them.
@@ -500,6 +577,24 @@ mod tests {
         assert!(!overlaps("/home/u/.music-server/library", data));
         assert!(!overlaps("/home/u/.music-server/data2", data));
         assert!(!overlaps("/mnt/music", data));
+    }
+
+    #[test]
+    fn never_downgrades_the_server() {
+        assert_eq!(update_decision(Some("0.11.0"), Some("0.10.2")), Decision::Update);
+        assert_eq!(update_decision(Some("0.10.0"), Some("0.9.9")), Decision::Update, "compared as numbers");
+        assert_eq!(update_decision(Some("0.1.0"), Some("0.11.0")), Decision::KeepNewer);
+        assert_eq!(update_decision(Some("0.11.0"), Some("0.11.0")), Decision::Keep);
+        assert_eq!(update_decision(Some("0.11.0"), None), Decision::Update, "a server that can't say is replaced");
+        assert_eq!(update_decision(None, Some("0.11.0")), Decision::Keep);
+        assert_eq!(update_decision(None, None), Decision::Keep);
+    }
+
+    #[test]
+    fn reads_the_version_a_program_carries() {
+        let program = b"\x7fELF...music-server {} \"{}\"...music-server 0.11.0...".to_vec();
+        assert_eq!(version_in_program(&program).as_deref(), Some("0.11.0"));
+        assert_eq!(version_in_program(b"no version here"), None);
     }
 
     #[test]

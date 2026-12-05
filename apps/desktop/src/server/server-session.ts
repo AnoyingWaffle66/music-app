@@ -151,6 +151,8 @@ interface ConnectResult {
     installed: boolean;
     /** Set when the server was just updated to the program this app carries. */
     updated: { from: string | null; to: string | null } | null;
+    /** The server's version, when it's newer than the program this app carries (it's left as is). */
+    newerServer: string | null;
     pairingCode: string | null;
 }
 
@@ -239,7 +241,7 @@ async function connect(): Promise<boolean> {
 
         set({ url: result.url, status: { kind: "online" }, error: null });
         retryDelay = RETRY_MIN_MS;
-        announceUpdate(result.updated);
+        announceUpdate(result);
         await afterConnected();
         return true;
     } catch (error) {
@@ -263,8 +265,15 @@ function updateMessage({ from, to }: NonNullable<ConnectResult["updated"]>): str
     return "Server was updated";
 }
 
-function announceUpdate(updated: ConnectResult["updated"]): void {
+/** Once per app run: it's the same news at every reconnect. */
+let toldNewerServer = false;
+
+function announceUpdate({ updated, newerServer }: Pick<ConnectResult, "updated" | "newerServer">): void {
     if (updated) notify(updateMessage(updated), UPDATE_TOAST_MS);
+    else if (newerServer && !toldNewerServer) {
+        toldNewerServer = true;
+        notify(`The server runs a newer version (v${newerServer}) than this app. Update this app to get its new features.`, UPDATE_TOAST_MS);
+    }
 }
 
 let revokeRetries = 0;
@@ -453,7 +462,7 @@ export async function setUpServer(
             error: null,
         });
 
-        if (result.updated) announceUpdate(result.updated);
+        if (result.updated || result.newerServer) announceUpdate(result);
         else notify("Server set up");
         await switchLibrary();
         await afterConnected();

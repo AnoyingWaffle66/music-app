@@ -120,6 +120,11 @@ impl AppState {
     }
 }
 
+/// "music-server 0.11.0": what `--version` prints, and one piece of text in
+/// the program file, where the desktop app reads which version it carries
+/// (so it never replaces a newer server with an older one).
+pub const PROGRAM_VERSION: &str = concat!("music-server ", env!("CARGO_PKG_VERSION"));
+
 pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -359,7 +364,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Version => {
-            println!("music-server {}", env!("CARGO_PKG_VERSION"));
+            println!("{}", PROGRAM_VERSION);
             Ok(())
         }
         Command::PairingCode { json } => open_state(config).and_then(|state| print_pairing_code(&state, json)),
