@@ -270,3 +270,22 @@ async fn moving_to_a_server_reaches_the_others() {
     let phone_row = desktop.node.status().devices.into_iter().find(|d| !d.this_device).unwrap();
     assert!(phone_row.last_sync_at.unwrap() >= desktop.node.status().moved_to_server.unwrap().at);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_stops_syncing_shows_offline_at_once() {
+    let desktop = device("Desktop");
+    let phone = device("Phone");
+    desktop.node.create_library(seed(json!({}))).unwrap();
+    let phone_code = code(&desktop);
+    phone.node.join(&address(&desktop), &phone_code, seed(json!({}))).await.unwrap();
+    phone.node.sync_all().await;
+
+    let phone_online = |desktop: &Device| {
+        desktop.node.status().devices.into_iter().find(|d| !d.this_device).is_some_and(|d| d.online)
+    };
+    assert!(phone_online(&desktop));
+
+    // Stopping says goodbye: the desktop shows it offline without waiting.
+    phone.node.leave().unwrap();
+    assert!(eventually(|| !phone_online(&desktop)).await, "the desktop heard the goodbye");
+}

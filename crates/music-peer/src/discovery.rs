@@ -89,7 +89,7 @@ fn handle(inner: &Arc<Inner>, event: ServiceEvent) {
                 .get_addresses_v4()
                 .into_iter()
                 .filter(|ip| !ip.is_loopback() && !ip.is_link_local())
-                .map(|ip| SocketAddr::new(IpAddr::V4(*ip), info.get_port()))
+                .map(|ip| SocketAddr::new(IpAddr::V4(ip), info.get_port()))
                 .collect();
 
             let group = info.get_property_val_str("g").unwrap_or("").to_string();

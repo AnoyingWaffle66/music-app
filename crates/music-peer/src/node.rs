@@ -382,6 +382,8 @@ impl Node {
     /// saves [`Node::document`] first) and the logs are set aside.
     pub fn leave(&self) -> Result<(), String> {
         let inner = &self.0;
+        // Told now, while this device can still prove it's a member.
+        let goodbye = inner.goodbye();
         *lock(&inner.store) = None;
         *lock(&inner.group) = None;
         *lock(&inner.offer) = None;
@@ -394,6 +396,9 @@ impl Node {
         archive_logs(&inner.config.dir);
         inner.advertise();
         inner.emit_status();
+        if let Some(goodbye) = goodbye {
+            inner.runtime.spawn(goodbye);
+        }
         Ok(())
     }
 
@@ -649,6 +654,39 @@ impl Inner {
         self.client(Some(trusted))
     }
 
+    /// Tells the other devices this one stopped syncing, so they show it
+    /// offline at once (not when it next fails to answer). Built before
+    /// the library is cleared: the client trusts the members as they were.
+    fn goodbye(self: &Arc<Self>) -> Option<impl std::future::Future<Output = ()> + Send + 'static> {
+        let members: std::collections::HashSet<String> = lock(&self.store)
+            .as_ref()?
+            .state()
+            .devices
+            .keys()
+            .filter(|id| **id != self.device_id)
+            .cloned()
+            .collect();
+        let (known, manual) = self.targets();
+        let addresses: Vec<String> = known
+            .into_iter()
+            .flat_map(|(_, addresses)| addresses.into_iter().map(|address| address.to_string()))
+            .chain(manual)
+            .collect();
+        let trusted: Trusted = Arc::new(move |id: &str| members.contains(id));
+        let client = self.client(Some(trusted)).ok()?;
+
+        Some(async move {
+            for address in addresses {
+                let Ok(base) = base_url(&address) else { continue };
+                let _ = client
+                    .post(format!("{base}/peer/bye"))
+                    .timeout(Duration::from_secs(3))
+                    .send()
+                    .await;
+            }
+        })
+    }
+
     /// The devices to sync with, and where to try them.
     fn targets(&self) -> (Vec<(String, Vec<SocketAddr>)>, Vec<String>) {
         let members: Vec<String> = lock(&self.store)
@@ -700,6 +738,13 @@ impl Inner {
                             peer.error = Some(error);
                         }
                     }
+                }
+            }
+            // Not answering at any address: offline now, not once the
+            // last contact ages out.
+            if !reached.contains(&device) {
+                if let Some(peer) = lock(&self.peers).get_mut(&device) {
+                    peer.last_contact = None;
                 }
             }
         }
@@ -886,6 +931,7 @@ fn router(inner: Arc<Inner>) -> Router {
     Router::new()
         .route("/peer/sync", post(sync_handler))
         .route("/peer/push", post(push_handler))
+        .route("/peer/bye", post(bye_handler))
         .route("/peer/pair/start", post(pair_start))
         .route("/peer/pair/finish", post(pair_finish))
         .merge(files)
@@ -920,6 +966,16 @@ async fn sync_handler(
     let ops = ops.into_iter().take(OPS_PER_MESSAGE).collect();
 
     Ok(Json(SyncResponse { have: store.version_vector(), ops, more }))
+}
+
+/// The caller stopped syncing: show it offline now.
+async fn bye_handler(State(inner): State<Arc<Inner>>, Extension(caller): Extension<Caller>) -> Result<Json<Value>, ApiError> {
+    require_member(&inner, &caller)?;
+    if let Some(peer) = lock(&inner.peers).get_mut(&caller.device) {
+        peer.last_contact = None;
+    }
+    inner.emit_status();
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn push_handler(

@@ -36,7 +36,7 @@ futures-util = { version = "0.3", default-features = false }
 bytes = "1"
 
 # Finding peers on the network.
-mdns-sd = { version = "0.13", features = ["async"] }
+mdns-sd = { version = "0.22", features = ["async"] }
 if-addrs = "0.13"
 
 [dev-dependencies]
