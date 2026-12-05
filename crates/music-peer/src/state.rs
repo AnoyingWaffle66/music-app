@@ -186,9 +186,16 @@ impl State {
             OpKind::RestoreSong { track_id } => {
                 self.deleted_songs.remove(track_id);
             }
+            // Membership is the latest word (in clock order): a device
+            // removed and later paired again by a member is back. Its own
+            // word doesn't count (a rename while it was away, say): only
+            // another device, having checked a code, can let it back in.
             OpKind::AddDevice { device_id, name } => {
                 if self.removed_devices.contains(device_id) {
-                    return;
+                    if op.device.starts_with(device_id.as_str()) {
+                        return;
+                    }
+                    self.removed_devices.remove(device_id);
                 }
 
                 let added_at = self.devices.get(device_id).map_or(at, |device| device.added_at.clone());

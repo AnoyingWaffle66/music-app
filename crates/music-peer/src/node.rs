@@ -70,6 +70,26 @@ struct Group {
     /// can't find each other.
     #[serde(default)]
     addresses: Vec<String>,
+    /// Whose log this device writes in this library: its id plus a random
+    /// part, new each time it starts or joins one. A device that leaves
+    /// and joins again then writes a fresh log, not one numbered from 1
+    /// again that the others (who keep its old one) would take as old news.
+    /// Absent in libraries joined before: the device id itself.
+    #[serde(default)]
+    replica: Option<String>,
+}
+
+impl Group {
+    fn replica<'a>(&'a self, device_id: &'a str) -> &'a str {
+        self.replica.as_deref().unwrap_or(device_id)
+    }
+}
+
+/// A new log name for `device_id` (see [`Group::replica`]).
+fn new_replica(device_id: &str) -> Result<String, String> {
+    let mut bytes = [0u8; 4];
+    getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
+    Ok(format!("{device_id}{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
 /// Another device, as far as this one knows.
@@ -227,7 +247,7 @@ impl Node {
         std::fs::create_dir_all(&config.dir).map_err(|error| error.to_string())?;
         let group = read_group(&config.dir);
         let store = match &group {
-            Some(_) => Some(Store::open(&config.dir, &device_id)?),
+            Some(group) => Some(Store::open(&config.dir, group.replica(&device_id))?),
             None => None,
         };
 
@@ -363,12 +383,13 @@ impl Node {
         // Logs left from an earlier library don't belong to this one.
         archive_logs(&inner.config.dir);
 
-        let mut store = Store::open(&inner.config.dir, &inner.device_id)?;
+        let replica = new_replica(&inner.device_id)?;
+        let mut store = Store::open(&inner.config.dir, &replica)?;
         let name = lock(&inner.name).clone();
         store.record(vec![OpKind::AddDevice { device_id: inner.device_id.clone(), name }])?;
         store.seed(seed)?;
 
-        let new_group = Group { group_id, addresses: Vec::new() };
+        let new_group = Group { group_id, addresses: Vec::new(), replica: Some(replica) };
         write_group(&inner.config.dir, &new_group)?;
         *group = Some(new_group);
         *lock(&inner.store) = Some(store);

@@ -289,3 +289,46 @@ async fn a_device_that_stops_syncing_shows_offline_at_once() {
     phone.node.leave().unwrap();
     assert!(eventually(|| !phone_online(&desktop)).await, "the desktop heard the goodbye");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_leave_be_removed_and_pair_again() {
+    let desktop = device("Desktop");
+    let phone = device("Phone");
+    desktop.node.create_library(seed(json!({}))).unwrap();
+    let first = code(&desktop);
+    phone.node.join(&address(&desktop), &first, seed(json!({}))).await.unwrap();
+    phone.node.run(command(json!({ "type": "createPlaylist", "name": "Before", "id": "before" }))).unwrap();
+    phone.node.sync_all().await;
+    assert_eq!(desktop.node.document().unwrap()["playlists"][0]["name"], "Before");
+
+    // The phone stops; the desktop removes it from its list.
+    phone.node.leave().unwrap();
+    let phone_id = phone.node.device_id().to_string();
+    desktop.node.remove_device(&phone_id).unwrap();
+
+    // Paired again, it's back on the list…
+    let second = code(&desktop);
+    phone.node.join(&address(&desktop), &second, seed(json!({}))).await.unwrap();
+    phone.node.sync_all().await;
+    let listed = desktop.node.status().devices.into_iter().any(|d| d.id == phone_id);
+    assert!(listed, "the phone is a member again");
+
+    // …and what it changes now reaches the desktop (its new log isn't
+    // mistaken for the old one), and the other way.
+    phone.node.run(command(json!({ "type": "createPlaylist", "name": "After", "id": "after" }))).unwrap();
+    phone.node.sync_all().await;
+    let names = |device: &Device| -> Vec<String> {
+        let mut names: Vec<String> = device.node.document().unwrap()["playlists"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&desktop), ["After", "Before"]);
+    desktop.node.run(command(json!({ "type": "renamePlaylist", "playlistId": "after", "name": "Later" }))).unwrap();
+    desktop.node.sync_all().await;
+    assert_eq!(names(&phone), ["Before", "Later"]);
+}

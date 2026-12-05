@@ -260,3 +260,31 @@ fn a_cut_short_log_is_repaired() {
     let a = device(&dir, "aa");
     assert_eq!(a.document()["likedTracks"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn only_another_device_lets_a_removed_one_back() {
+    use crate::ops::OpKind;
+    let add = |id: &str| OpKind::AddDevice { device_id: id.into(), name: id.into() };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut desktop = device(&dir, "aa");
+    // "bb" in its own log, as a device writes it (id plus a random part).
+    let mut phone = device(&dir, "bb01020304");
+    phone.record(vec![add("bb")]).unwrap();
+    sync(&mut desktop, &mut phone);
+
+    desktop.record(vec![OpKind::RemoveDevice { device_id: "bb".into() }]).unwrap();
+    sync(&mut desktop, &mut phone);
+    assert!(desktop.state().device_removed("bb"));
+
+    // Renaming itself while away doesn't bring it back…
+    phone.record(vec![add("bb")]).unwrap();
+    sync(&mut desktop, &mut phone);
+    assert!(desktop.state().device_removed("bb"));
+
+    // …pairing it again from another device does.
+    desktop.record(vec![add("bb")]).unwrap();
+    sync(&mut desktop, &mut phone);
+    assert!(!desktop.state().device_removed("bb"));
+    assert!(phone.state().devices.contains_key("bb"));
+}
