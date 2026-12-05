@@ -330,9 +330,19 @@ export class PlayerController implements SyncedPlayer {
         this.syncNeighbours();
     }
 
+    /**
+     * Drops a song still being fetched (its `loadCurrent` sees the new token
+     * and stops). It no longer counts as loading: left on, the spinner would
+     * stay and the native player's events would go unheard.
+     */
+    private cancelLoad(): void {
+        this.loadToken++;
+        this.loading = false;
+    }
+
     private afterTrackChange(): void {
         this.pendingPosition = null;
-        this.loadToken++;
+        this.cancelLoad();
         this.prefetch();
         void this.updateLockScreen();
         this.saveSoon();
@@ -645,7 +655,7 @@ export class PlayerController implements SyncedPlayer {
         if (next) {
             void this.loadCurrent(this.wantsPlaying);
         } else {
-            this.loadToken++;
+            this.cancelLoad();
             this.playlist?.clear();
             this.windowIds = [];
             this.nativeStatus = null;
@@ -658,7 +668,7 @@ export class PlayerController implements SyncedPlayer {
 
     /** Stops and empties the queue (after signing out). */
     reset(): void {
-        this.loadToken++;
+        this.cancelLoad();
         this.queue.setMain([], 0, null);
         this.playlist?.clear();
         this.windowIds = [];
