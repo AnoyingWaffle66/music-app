@@ -65,6 +65,7 @@ export function PlaylistsPage() {
                     subtitle={pluralize(likedTracks.length, "song")}
                     cover={<LikedSongsCover size={160} />}
                     page={{ name: "liked" }}
+                    showMore
                     onPlay={
                         likedTracks.length > 0 ? () => playLikedSongs(playTracks) : undefined
                     }

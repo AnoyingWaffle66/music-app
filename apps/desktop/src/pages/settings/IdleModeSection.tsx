@@ -119,48 +119,7 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
     return (
         <div className={disabled ? "settings-idle-card settings-idle--disabled" : "settings-idle-card"}>
             <h3 className="settings-card__subtitle">While idle</h3>
-
-            <IdlePreview />
-
             <div className="settings-idle-card__columns">
-                <div className="settings-idle-card__group">
-                    <span className="settings-idle-card__label">Visualizer</span>
-                    <label className="settings-check">
-                        <input
-                            type="checkbox"
-                            checked={visualizer.enabled}
-                            disabled={disabled}
-                            onChange={event =>
-                                setIdleVisualizerOption({ enabled: event.target.checked })
-                            }
-                        />
-                        Show the visualizer (CPU intensive)
-                    </label>
-                    <div className={dim(!visualizer.enabled, "settings-idle-card__group")}>
-                        <Segmented
-                            label="Visualizer size"
-                            options={SIZE_OPTIONS}
-                            value={visualizer.size}
-                            disabled={disabled || !visualizer.enabled}
-                            onChange={size => setIdleVisualizerOption({ size })}
-                        />
-                        <span className="settings-idle-card__note">
-                            {visualizer.size === "small"
-                                ? "The card moves above the visualizer (inside the ring for Radial)."
-                                : "The visualizer fills the page and the card is hidden."}
-                        </span>
-                    </div>
-                </div>
-
-                <div className={dim(largeVisualizer, "settings-idle-card__group")}>
-                    <span className="settings-idle-card__label">Card</span>
-                    <CardCheckbox
-                        option="hideCard"
-                        label="Hide the Now Playing card"
-                        disabled={disabled || largeVisualizer}
-                    />
-                </div>
-
                 <div className={dim(visualizer.enabled, "settings-idle-card__group")}>
                     <span className="settings-idle-card__label">Background</span>
                     <CardCheckbox
@@ -241,6 +200,48 @@ function IdleCardOptions({ disabled }: { disabled: boolean }) {
                             />
                         ))}
                     </div>
+                </div>
+            </div>
+
+            <IdlePreview />
+
+            <div className="settings-idle-card__columns">
+                <div className="settings-idle-card__group">
+                    <span className="settings-idle-card__label">Visualizer</span>
+                    <label className="settings-check">
+                        <input
+                            type="checkbox"
+                            checked={visualizer.enabled}
+                            disabled={disabled}
+                            onChange={event =>
+                                setIdleVisualizerOption({ enabled: event.target.checked })
+                            }
+                        />
+                        Show the visualizer (CPU intensive)
+                    </label>
+                    <div className={dim(!visualizer.enabled, "settings-idle-card__group")}>
+                        <Segmented
+                            label="Visualizer size"
+                            options={SIZE_OPTIONS}
+                            value={visualizer.size}
+                            disabled={disabled || !visualizer.enabled}
+                            onChange={size => setIdleVisualizerOption({ size })}
+                        />
+                        <span className="settings-idle-card__note">
+                            {visualizer.size === "small"
+                                ? "The card moves above the visualizer (inside the ring for Radial)."
+                                : "The visualizer fills the page and the card is hidden."}
+                        </span>
+                    </div>
+                </div>
+
+                <div className={dim(largeVisualizer, "settings-idle-card__group")}>
+                    <span className="settings-idle-card__label">Card</span>
+                    <CardCheckbox
+                        option="hideCard"
+                        label="Hide the Now Playing card"
+                        disabled={disabled || largeVisualizer}
+                    />
                 </div>
             </div>
         </div>

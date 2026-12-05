@@ -21,6 +21,7 @@ import {
     useOfflineStore,
 } from "../../server/offline-playlists";
 import {
+    moveLikedSong,
     movePlaylistEntry,
     removeFromPlaylist,
     renamePlaylist,
@@ -411,6 +412,16 @@ export function CollectionView({
     );
 }
 
+/** "Add to queue" for a collection's header menu: its available songs, in order. */
+function useAddToQueueItem(rows: TrackListRow[]) {
+    const { actions } = usePlayback();
+
+    return {
+        label: "Add to queue",
+        onSelect: () => rows.forEach(row => row.track && actions.library.addToQueue(row.track)),
+    };
+}
+
 export function PlaylistPage({ playlistId }: { playlistId: string }) {
     const playlist = usePlaylist(playlistId);
     const byId = useLibraryStore(state => state.byId);
@@ -426,6 +437,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             ),
         [playlist, byId, deletedById]
     );
+    const addToQueue = useAddToQueueItem(rows);
 
     /**
      * Moves an entry to `to` among the rows shown above "Deleted songs";
@@ -512,6 +524,7 @@ export function PlaylistPage({ playlistId }: { playlistId: string }) {
             mainCount={mainCount}
             filterable
             headerMenu={[
+                addToQueue,
                 { label: "Delete", onSelect: () => void deletePlaylistWithConfirm(playlist) },
             ]}
         />
@@ -532,19 +545,49 @@ export function LikedSongsPage() {
         [likedTracks, byId, deletedById]
     );
 
-    // Available rows already have "Remove from Liked Songs" in the shared
-    // menu; unavailable and deleted ones need a way to clear them too.
+    const addToQueue = useAddToQueueItem(rows);
+
+    /** Moves a song to `to` among the rows shown above "Deleted songs". */
+    const moveVisible = useCallback(
+        (trackId: string, to: number) =>
+            void moveLikedSong(rows.slice(0, mainCount).map(row => row.key), trackId, to),
+        [rows, mainCount]
+    );
+
+    // Menu equivalents of drag-to-reorder, as in playlists. Available rows
+    // already have "Remove from Liked Songs" in the shared menu; unavailable
+    // and deleted ones need a way to clear them too.
     const extraMenuItems = useCallback(
-        (row: TrackListRow) =>
-            row.track || row.heading !== undefined
-                ? []
-                : [
-                      {
-                          label: "Remove from Liked Songs",
-                          onSelect: () => void setLiked(row.key, false),
-                      },
-                  ],
-        []
+        (row: TrackListRow) => {
+            if (row.heading !== undefined) return [];
+
+            const remove = {
+                label: "Remove from Liked Songs",
+                onSelect: () => void setLiked(row.key, false),
+            };
+
+            // Deleted songs aren't reordered; they go back where they were.
+            if (row.deleted) return [remove];
+
+            const index = rows.findIndex(r => r.key === row.key);
+            const move = (to: number) => () => moveVisible(row.key, to);
+
+            return [
+                { label: "Move up", onSelect: move(index - 1), disabled: index <= 0 },
+                { label: "Move down", onSelect: move(index + 1), disabled: index >= mainCount - 1 },
+                ...(row.track ? [] : [remove]),
+            ];
+        },
+        [rows, mainCount, moveVisible]
+    );
+
+    const reorder = useCallback(
+        (from: number, to: number) => {
+            const trackId = from < mainCount ? rows[from]?.key : undefined;
+
+            if (trackId) moveVisible(trackId, to);
+        },
+        [rows, mainCount, moveVisible]
     );
 
     return (
@@ -555,9 +598,11 @@ export function LikedSongsPage() {
             rows={rows}
             source={LIKED_SONGS_SOURCE}
             downloadId={LIKED_DOWNLOAD_ID}
-            emptyMessage="Songs you like will appear here. Tap the heart on any song."
+            emptyMessage="Songs you like will appear here. Click the heart on any song."
             extraMenuItems={extraMenuItems}
+            onReorder={reorder}
             mainCount={mainCount}
+            headerMenu={[addToQueue]}
             filterable
         />
     );

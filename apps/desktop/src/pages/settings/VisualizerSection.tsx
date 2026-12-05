@@ -42,7 +42,13 @@ const SPIN_DIRECTION_OPTIONS: { value: CoverSpinDirection; label: string }[] = [
     { value: "counterclockwise", label: "Counter-clockwise" },
 ];
 
-const SPIN_SPEED_MARKS = { [COVER_SPIN_SECONDS_MAX]: "Slow", [COVER_SPIN_SECONDS_MIN]: "Fast" };
+const SPIN_SPEED_MARKS = { [COVER_SPIN_SECONDS_MIN]: "Slow", [COVER_SPIN_SECONDS_MAX]: "Fast" };
+
+/**
+ * Spin speed is stored as seconds per turn (fewer is faster). The slider shows
+ * the mirror of that so right is faster and the track fills from the left.
+ */
+const mirrorSpinSeconds = (value: number) => COVER_SPIN_SECONDS_MIN + COVER_SPIN_SECONDS_MAX - value;
 
 const SENSITIVITY_MARKS = { 0.25: "Low", 1: "Normal", 2: "High" };
 const SMOOTHING_MARKS = { 0: "Snappy", [VISUALIZER_SMOOTHING_MAX]: "Smooth" };
@@ -134,15 +140,13 @@ export function VisualizerSection() {
                             <div className="settings-idle-card__group">
                                 <span className="settings-idle-card__label">Spin speed</span>
                                 <div className="settings-viz__slider">
-                                    {/* Stored as seconds per turn; reversed so right is faster. */}
                                     <Slider
-                                        reverse
                                         min={COVER_SPIN_SECONDS_MIN}
                                         max={COVER_SPIN_SECONDS_MAX}
                                         step={1}
                                         marks={SPIN_SPEED_MARKS}
-                                        value={settings.spinSeconds}
-                                        onChange={value => setVisualizerOption({ spinSeconds: Number(value) })}
+                                        value={mirrorSpinSeconds(settings.spinSeconds)}
+                                        onChange={value => setVisualizerOption({ spinSeconds: mirrorSpinSeconds(Number(value)) })}
                                         ariaLabelForHandle="Cover spin speed"
                                     />
                                 </div>

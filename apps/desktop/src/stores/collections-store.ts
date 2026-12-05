@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { LikedTrack, Playlist, UserLibraryStore } from "@music/shared-types";
-import { ServerUserLibraryStore, moveEntry } from "@music/sync";
+import { ServerUserLibraryStore, likedAtForOrder, moveEntry } from "@music/sync";
 import { createUserLibraryStore } from "../user-library/session";
 import { confirmDialog, notify } from "./ui-store";
 
@@ -232,6 +232,44 @@ export async function setLiked(trackId: string, liked: boolean): Promise<void> {
 
     // With rapid clicks, an earlier result would briefly undo a later
     // optimistic update; only the last write's result is authoritative.
+    if (likes && pendingLikeWrites === 0) setLikes(likes);
+}
+
+/**
+ * Moves a liked song to `to` among `visibleIds` (the songs shown, newest
+ * first; likes of deleted songs aren't shown and keep their times). Liked
+ * Songs is ordered by when each song was liked, so the moved song gets a new
+ * like time between its new neighbours'. The new order shows immediately.
+ */
+export async function moveLikedSong(visibleIds: string[], trackId: string, to: number): Promise<void> {
+    const from = visibleIds.indexOf(trackId);
+    const target = Math.min(Math.max(to, 0), visibleIds.length - 1);
+
+    if (from < 0 || from === target) return;
+
+    const order = [...visibleIds];
+    order.splice(from, 1);
+    order.splice(target, 0, trackId);
+
+    const { likedTracks } = get();
+    const shown = new Set(visibleIds);
+    const changes = likedAtForOrder(likedTracks.filter(like => shown.has(like.trackId)), order);
+
+    if (changes.length === 0) return;
+
+    const changed = new Map(changes.map(change => [change.trackId, change.likedAt]));
+    setLikes(likedTracks.map(like => ({ ...like, likedAt: changed.get(like.trackId) ?? like.likedAt })));
+
+    pendingLikeWrites++;
+
+    const likes = await run("reorder Liked Songs", async () => {
+        let latest: LikedTrack[] = [];
+        for (const change of changes) latest = await store.setLikedAt(change.trackId, change.likedAt);
+        return latest;
+    });
+
+    pendingLikeWrites--;
+
     if (likes && pendingLikeWrites === 0) setLikes(likes);
 }
 

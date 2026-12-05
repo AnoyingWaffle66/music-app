@@ -1,0 +1,19 @@
+.tabbed-page {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+.tabbed-page__tabs {
+    padding: 20px 28px 0;
+}
+
+.tabbed-page__body {
+    flex: 1;
+    min-height: 0;
+}
+
+/* The tabs take the page's top padding. */
+.tabbed-page__body > .page {
+    padding-top: 16px;
+}

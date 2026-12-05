@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import { usePlayback } from "../../playback-context";
-import { useLibraryStore } from "../../stores/library-store";
 import { useCollectionsStore } from "../../stores/collections-store";
 import {
     samePage,
@@ -11,6 +10,7 @@ import {
     type Page,
 } from "../../stores/ui-store";
 import { SETTINGS_SECTIONS } from "../../pages/settings/settings-sections";
+import { SIDEBAR_GROUPS } from "../page-tabs/PageTabs";
 import {
     createPlaylistWithPrompt,
     getLikedSongsMenuItems,
@@ -19,14 +19,11 @@ import {
 } from "../../playlist-actions";
 import { ContextMenu, useMenuAnchor, type ContextMenuItem } from "../context-menu/ContextMenu";
 import {
-    AlbumIcon,
-    ArtistIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
     DiscIcon,
     DownloadIcon,
     HeartFilledIcon,
-    HistoryIcon,
     LibraryIcon,
     MusicNoteIcon,
     PlusIcon,
@@ -75,12 +72,14 @@ interface NavItemProps {
     badge?: number;
     /** Enables a right-click menu. */
     getContextMenuItems?: () => ContextMenuItem[];
+    /** Other pages that highlight this item, e.g. its tabs. */
+    activeFor?: Page["name"][];
 }
 
-function NavItem({ page, icon, label, badge, getContextMenuItems }: NavItemProps) {
+function NavItem({ page, icon, label, badge, getContextMenuItems, activeFor }: NavItemProps) {
     const current = useNavigationStore(state => state.page);
     const navigate = useNavigationStore(state => state.navigate);
-    const active = samePage(current, page);
+    const active = samePage(current, page) || (activeFor?.includes(current.name) ?? false);
     const menu = useMenuAnchor();
 
     return (
@@ -190,7 +189,6 @@ export function Sidebar() {
     const sectionMenu = useMenuAnchor();
     const showVisualizer = useVisualizerSettingStore(state => state.showVisualizerPage);
     const settingsOpen = useNavigationStore(state => state.page.name === "settings");
-    const fromServer = useLibraryStore(state => state.source === "server");
     const activeDownloadCount = useActiveDownloadCount();
 
     return (
@@ -199,14 +197,19 @@ export function Sidebar() {
                 <HistoryButtons />
 
                 <div className="sidebar__section">
-                    <NavItem page={{ name: "songs" }} icon={<MusicNoteIcon />} label="Songs" />
-                    <NavItem page={{ name: "playlists" }} icon={<LibraryIcon />} label="Playlists" />
-                    <NavItem page={{ name: "albums" }} icon={<AlbumIcon />} label="Albums" />
-                    <NavItem page={{ name: "artists" }} icon={<ArtistIcon />} label="Artists" />
+                    <NavItem
+                        page={{ name: "songs" }}
+                        icon={<MusicNoteIcon />}
+                        label="Songs"
+                        activeFor={SIDEBAR_GROUPS.songs}
+                    />
+                    <NavItem
+                        page={{ name: "playlists" }}
+                        icon={<LibraryIcon />}
+                        label="Playlists"
+                        activeFor={SIDEBAR_GROUPS.playlists}
+                    />
                     <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
-                    {fromServer && (
-                        <NavItem page={{ name: "history" }} icon={<HistoryIcon />} label="Recently played" />
-                    )}
                     {showVisualizer && (
                         <NavItem
                             page={{ name: "visualizer" }}

@@ -4,6 +4,7 @@ import { BottomBar } from "./components/bottom-bar/BottomBar";
 import { DialogHost } from "./components/dialogs/DialogHost";
 import { ErrorBoundary } from "./components/error-boundary/ErrorBoundary";
 import { Sidebar } from "./components/sidebar/Sidebar";
+import { PageTabs } from "./components/page-tabs/PageTabs";
 import { DownloadsPage } from "./pages/downloads/DownloadsPage";
 import { AlbumPage, AlbumsPage, ArtistPage, ArtistsPage } from "./pages/browse/BrowsePages";
 import { PlayerPage } from "./pages/player/PlayerPage";
@@ -42,9 +43,11 @@ function MainView() {
 
     // Keyed by page so going to another page clears an error.
     return (
-        <ErrorBoundary resetKey={page}>
-            <PageView />
-        </ErrorBoundary>
+        <PageTabs page={page}>
+            <ErrorBoundary resetKey={page}>
+                <PageView />
+            </ErrorBoundary>
+        </PageTabs>
     );
 }
 
