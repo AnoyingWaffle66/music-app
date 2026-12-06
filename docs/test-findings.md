@@ -21,3 +21,23 @@ Test: `peer/move-to-server.test.ts` › "leaves the deleted-list warning on scre
 Possible fixes: put the warning into the final toast ("Moved to the server,
 but the deleted songs list didn't arrive…"), or let the toast store queue
 messages.
+
+### "More options" doesn't close its menu on rows that can be dragged
+
+`apps/desktop/src/components/queue/queue.tsx` and
+`apps/desktop/src/components/track-list/TrackList.tsx`: the "More options"
+button is supposed to toggle its menu ("The 'More options' button toggles"),
+and on fixed rows it does. On rows that can be dragged (queued and upcoming
+songs in the queue, and songs in a list you can reorder, like a playlist),
+pressing the button first runs the row's `onPointerDown` drag start, which
+closes the menu (`setOpenMenu(null)`). The click that follows finds no menu
+open and opens it again. Clicking the button a second time therefore leaves
+the menu open. Escape or clicking elsewhere still closes it.
+
+Tests: `components/queue/queue.test.tsx` › "closes a draggable row's menu with
+its More options button", and `components/track-list/TrackList.test.tsx` ›
+"closes a reorderable row's menu with its More options button".
+
+Possible fix: in `handleDragStart`, skip `setOpenMenu(null)` when the press
+lands on a button (the same check `useRowDrag` makes before starting a drag),
+or close the menu only once the drag actually starts.

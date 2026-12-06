@@ -157,6 +157,15 @@ describe("TrackList", () => {
         expect(onReorder).toHaveBeenCalledWith(0, 1);
     });
 
+    // Known bug, see docs/test-findings.md (same as the queue's).
+    it.fails("closes a reorderable row's menu with its More options button", async () => {
+        list({ onReorder: () => {} });
+        const more = screen.getByRole("button", { name: "More options for Alpha" });
+        await userEvent.click(more);
+        await userEvent.click(more);
+        expect(screen.queryByRole("menu")).toBeNull();
+    });
+
     it("scrolls with the page around it", () => {
         function InPage() {
             const ref = useRef<HTMLDivElement>(null);
