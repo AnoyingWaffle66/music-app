@@ -8,6 +8,13 @@ import * as tauri from "./tauri";
 // Settings are cached in memory; each test starts from the defaults.
 const defaultSettings = loadSettings();
 
+// jsdom has no ResizeObserver; components only need it not to crash.
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+};
+
 let uuid = 0;
 configureSync({ storage: localStorage, uuid: () => `uuid-${++uuid}` });
 

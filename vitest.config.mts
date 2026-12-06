@@ -42,7 +42,7 @@ export default defineConfig({
                         optimizer: {
                             client: {
                                 enabled: true,
-                                include: ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom", "react-dom/client", "@testing-library/react", "zustand", "@tanstack/react-query", "@tanstack/react-virtual"],
+                                include: ["react", "react/jsx-runtime", "react/jsx-dev-runtime", "react-dom", "react-dom/client", "@testing-library/react", "zustand", "@tanstack/react-query", "@tanstack/react-virtual", "rc-slider"],
                             },
                         },
                     },
