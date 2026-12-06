@@ -78,7 +78,7 @@ describe("SongsPage", () => {
         expect(screen.getAllByRole("menuitem").map(i => i.textContent)).toEqual(["Download again", "Search online…", "Remove from Deleted songs"]);
         fireEvent.keyDown(document, { key: "Escape" });
         fireEvent.contextMenu(screen.getByText("Alpha"));
-        expect(screen.getByRole("menuitem", { name: "Delete from library" })).toBeInTheDocument();
+        expect(screen.getByRole("menuitem", { name: "Delete from library…" })).toBeInTheDocument();
     });
 
     it("explains an empty list for each situation", () => {
