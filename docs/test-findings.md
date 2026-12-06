@@ -1,9 +1,9 @@
 # Test findings
 
 Problems the frontend tests turned up in the app itself (not in the tests).
-Each one has a test marked `it.fails`: it passes while the bug is there and
-fails once it's fixed. When that happens, change it to a plain `it` and
-delete the entry here.
+Each one has a test marked `it.fails` (Vitest, desktop) or `it.failing`
+(Jest, mobile): it passes while the bug is there and fails once it's fixed.
+When that happens, change it to a plain `it` and delete the entry here.
 
 ## Desktop
 
@@ -41,3 +41,21 @@ its More options button", and `components/track-list/TrackList.test.tsx` ›
 Possible fix: in `handleDragStart`, skip `setOpenMenu(null)` when the press
 lands on a button (the same check `useRowDrag` makes before starting a drag),
 or close the menu only once the drag actually starts.
+
+## Mobile
+
+### The player still shows "playing" for a moment after its last song is deleted
+
+`apps/mobile/src/playback/controller.ts`: when the song that's playing is
+removed (deleted) and nothing comes after it, `removeTrack` clears the
+native playlist and sets `wantsPlaying = false`, but leaves `pendingPlaying`
+(the "playing" shown right after a tap, until the native player confirms it)
+as it was. The snapshot then says `playing: true` with no song, so the play
+button shows Pause for up to 1.5 s, until the pending timer clears it.
+`reset()` clears `pendingPlaying` and `pendingPosition`; this branch doesn't.
+
+Test: `src/playback/controller.test.ts` › "stops showing it as playing at
+once when the last song goes".
+
+Possible fix: in that branch of `removeTrack`, also set `pendingPlaying` and
+`pendingPosition` to null (as `reset()` does).
