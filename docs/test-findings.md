@@ -76,3 +76,20 @@ fetch ahead leaves behind".
 Possible fix: mark `playable` as handled where it's made, e.g.
 `pending.playable.catch(() => {})` before storing it in `inFlight` (callers
 that await it still see the error).
+
+### Closing the pairing screen quickly leaves device discovery on
+
+`apps/mobile/src/peer/peer-session.ts`: `watchPairableDevices` polls for
+devices showing a code. Its returned stop function turns discovery off
+(outside peer mode), but a poll already in flight carries on: once
+`startPeerNode()` resolves, it calls `Core.setPeerDiscovery(true)` and asks
+for the pairable list again. Closing the screen while the node is still
+starting (the first poll) therefore leaves discovery on, which keeps
+Android's multicast lock held and keeps looking for devices until the app
+next goes to the background.
+
+Test: `src/peer/peer-session.test.ts` › "stops looking for devices when
+stopped while the first poll is still starting".
+
+Possible fix: check `stopped` again after `await startPeerNode()` (and
+before setting `pairable`).
