@@ -1,0 +1,33 @@
+// Shared setup for the mobile tests. jest-expo mocks the native side of
+// most Expo modules; the ones the app reads synchronously at import time
+// get working in-memory stand-ins here.
+
+const mockKv = new Map<string, string>();
+
+jest.mock("expo-sqlite/kv-store", () => ({
+    __esModule: true,
+    default: {
+        getItemSync: (key: string) => mockKv.get(key) ?? null,
+        setItemSync: (key: string, value: string) => void mockKv.set(key, value),
+        removeItemSync: (key: string) => void mockKv.delete(key),
+    },
+}));
+
+let mockUuid = 0;
+jest.mock("expo-crypto", () => ({
+    randomUUID: () => `uuid-${++mockUuid}`,
+}));
+
+/** The in-memory key-value store behind `platform/storage`. */
+(globalThis as { __kv?: Map<string, string> }).__kv = mockKv;
+
+afterEach(() => {
+    mockKv.clear();
+    mockUuid = 0;
+});
+
+// The native libraries' own Jest stand-ins.
+jest.mock("react-native-worklets", () => require("react-native-worklets/src/mock"));
+jest.mock("react-native-reanimated", () => require("react-native-reanimated/mock"));
+jest.mock("react-native-safe-area-context", () => require("react-native-safe-area-context/jest/mock").default);
+require("react-native-gesture-handler/jestSetup");
