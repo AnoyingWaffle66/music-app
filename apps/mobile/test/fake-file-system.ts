@@ -32,8 +32,8 @@ export const fs = {
         };
     },
     /** Puts a file in place (and its folders). */
-    put(uri: string, content = "data", modified = ++this.clock) {
-        this.files.set(uri, { content, modified });
+    put(uri: string, content = "data", modified?: number) {
+        this.files.set(uri, { content, modified: modified ?? ++this.clock });
         let dir = uri.slice(0, uri.lastIndexOf("/") + 1);
         while (dir.length > "file:///".length) {
             this.dirs.add(dir);

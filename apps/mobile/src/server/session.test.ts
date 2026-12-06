@@ -62,11 +62,10 @@ function load(saved: Partial<import("../settings").Settings> = {}) {
 
 /** Answers `exec` by matching the command. */
 function execAnswers(answer: (command: string, stdin: string | null) => { status: number | null; stdout?: string; stderr?: string }) {
-    ssh.native.exec.mockImplementation(async (command: string, stdin: string | null) => ({
-        stdout: "",
-        stderr: "",
-        ...answer(command, stdin),
-    }));
+    ssh.native.exec.mockImplementation(
+        async (command: string, stdin: string | null) =>
+            ({ stdout: "", stderr: "", ...answer(command, stdin) }) as { status: number; stdout: string; stderr: string },
+    );
 }
 
 /** A server installed on port 4000 that hands out pairing code "ABC". */
@@ -89,7 +88,7 @@ beforeEach(() => {
     mockDevice.modelName = "Pixel 9";
     fetched.length = 0;
     routes = defaultRoutes();
-    global.fetch = jest.fn(async (url: string, init: RequestInit = {}) => {
+    globalThis.fetch = jest.fn(async (url: string, init: RequestInit = {}) => {
         const path = url.replace(/^http:\/\/127\.0\.0\.1:\d+/, "");
         const method = init.method ?? "GET";
         fetched.push({

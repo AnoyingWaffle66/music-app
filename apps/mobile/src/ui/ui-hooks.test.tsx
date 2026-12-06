@@ -42,7 +42,7 @@ describe("useLatestCallback", () => {
     it("keeps one function that calls the latest one", async () => {
         const first = jest.fn(() => 1);
         const second = jest.fn(() => 2);
-        const { result, rerender } = await renderHook(({ fn }) => useLatestCallback(fn), { initialProps: { fn: first } });
+        const { result, rerender } = await renderHook(({ fn }: { fn: () => number }) => useLatestCallback(fn), { initialProps: { fn: first } });
         const stable = result.current;
         await rerender({ fn: second });
         expect(result.current).toBe(stable);
@@ -92,7 +92,7 @@ describe("useAmbient", () => {
     afterEach(() => jest.useRealTimers());
 
     it("fades the controls after the set time while playing, and a touch brings them back", async () => {
-        const { result, rerender } = await renderHook(({ playing }) => useAmbient(playing), { initialProps: { playing: true } });
+        const { result, rerender } = await renderHook(({ playing }: { playing: boolean }) => useAmbient(playing), { initialProps: { playing: true } });
         expect(result.current.ambient).toBe(false);
         await act(async () => jest.advanceTimersByTime(5000));
         expect(result.current.ambient).toBe(true);
@@ -125,7 +125,7 @@ describe("useAmbient", () => {
 
     it("keeps the screen on while playing, if chosen", async () => {
         updateSettings({ playerKeepAwake: true });
-        const { rerender, unmount } = await renderHook(({ playing }) => useAmbient(playing), { initialProps: { playing: false } });
+        const { rerender, unmount } = await renderHook(({ playing }: { playing: boolean }) => useAmbient(playing), { initialProps: { playing: false } });
         expect(activateKeepAwakeAsync).not.toHaveBeenCalled();
         await rerender({ playing: true });
         expect(activateKeepAwakeAsync).toHaveBeenCalledWith("player");
