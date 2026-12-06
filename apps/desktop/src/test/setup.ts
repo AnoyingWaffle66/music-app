@@ -1,0 +1,21 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup } from "@testing-library/react";
+import { afterEach, vi } from "vitest";
+import { configureSync } from "@music/sync";
+import * as tauri from "./tauri";
+
+let uuid = 0;
+configureSync({ storage: localStorage, uuid: () => `uuid-${++uuid}` });
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke, convertFileSrc: tauri.convertFileSrc }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: tauri.listen }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => tauri.currentWindow }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: tauri.dialogOpen }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: tauri.openUrl }));
+
+afterEach(() => {
+    cleanup();
+    tauri.resetTauri();
+    localStorage.clear();
+    vi.useRealTimers();
+});
