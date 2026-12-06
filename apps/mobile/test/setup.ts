@@ -31,3 +31,22 @@ jest.mock("react-native-worklets", () => require("react-native-worklets/src/mock
 jest.mock("react-native-reanimated", () => require("react-native-reanimated/mock"));
 jest.mock("react-native-safe-area-context", () => require("react-native-safe-area-context/jest/mock").default);
 require("react-native-gesture-handler/jestSetup");
+
+// The app's native modules (see test/fake-native.ts) and expo-file-system (test/fake-fs.ts).
+jest.mock("expo-modules-core", () => {
+    const actual = jest.requireActual("expo-modules-core");
+    const { core, ssh } = require("./fake-native");
+    return {
+        ...actual,
+        requireNativeModule: (name: string) => (name === "MusicCore" ? core.native : name === "MusicSsh" ? ssh.native : actual.requireNativeModule(name)),
+    };
+});
+jest.mock("expo-file-system", () => require("./fake-file-system").expoFileSystemMock);
+
+beforeEach(() => {
+    const { core, ssh } = require("./fake-native");
+    const { fs } = require("./fake-file-system");
+    core.reset();
+    ssh.reset();
+    fs.reset();
+});

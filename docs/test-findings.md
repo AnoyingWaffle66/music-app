@@ -59,3 +59,20 @@ once when the last song goes".
 
 Possible fix: in that branch of `removeTrack`, also set `pendingPlaying` and
 `pendingPosition` to null (as `reset()` does).
+
+### A failed fetch ahead leaves an unhandled promise rejection
+
+`apps/mobile/src/playback/song-cache.ts`: `fetchSong` returns two promises
+for each download, `file` and `playable` (`Promise.race([streaming, file])`,
+what the player can start from). `ensureSong(track, { ahead: true })` hands
+back only `file`, so when a fetch ahead fails (the next or previous song
+while offline, or a song for an offline playlist), `playable` rejects with
+nothing handling it. React Native reports that as an unhandled promise
+rejection (a warning in development builds) every time a prefetch fails.
+
+Test: `src/playback/song-cache.test.ts` › "handles every promise a failed
+fetch ahead leaves behind".
+
+Possible fix: mark `playable` as handled where it's made, e.g.
+`pending.playable.catch(() => {})` before storing it in `inFlight` (callers
+that await it still see the error).
