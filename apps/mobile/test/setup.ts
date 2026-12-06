@@ -42,6 +42,7 @@ jest.mock("expo-modules-core", () => {
     };
 });
 jest.mock("expo-file-system", () => require("./fake-file-system").expoFileSystemMock);
+jest.mock("expo-audio", () => require("./fake-audio").expoAudioMock);
 
 beforeEach(() => {
     const { core, ssh } = require("./fake-native");

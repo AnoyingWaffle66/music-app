@@ -5,7 +5,6 @@ import { settings, updateSettings } from "../settings";
 import { useToast } from "../ui/toast-store";
 import { PlayerController } from "./controller";
 
-jest.mock("expo-audio", () => require("../../test/fake-audio").expoAudioMock);
 
 /** Songs on the phone (play at once) and ones that can't be fetched. */
 const mockSongs = { local: new Set<string>(), failing: new Set<string>(), pending: new Map<string, () => void>() };
