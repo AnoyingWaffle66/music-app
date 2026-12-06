@@ -93,3 +93,19 @@ stopped while the first poll is still starting".
 
 Possible fix: check `stopped` again after `await startPeerNode()` (and
 before setting `pairable`).
+
+### Stopping the app doesn't stop waiting to restore the queue
+
+`apps/mobile/src/app-start.ts`: when the library is empty at start,
+`restoreWhenLibraryLoads` subscribes to the library store and restores the
+saved queue once songs appear. The function `startApp()` returns (the root
+layout's effect cleanup) stops everything else but not this subscription.
+If the effect runs again before the library loads (a remount, Fast Refresh
+in development), each run leaves a listener, and the queue is restored
+once per listener when the songs arrive.
+
+Test: `src/app-start.test.ts` › "stops waiting to restore the queue when
+stopped".
+
+Possible fix: have `restoreWhenLibraryLoads` return its unsubscribe (a no-op
+when it restored at once) and call it in `startApp`'s cleanup.
