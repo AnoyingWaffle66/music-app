@@ -115,6 +115,16 @@ function refreshFolder(): Promise<void> {
     })();
 }
 
+/**
+ * Scans the music folder now, after any load already running (which may
+ * have started before the folder was chosen), so what follows sees every
+ * song in it.
+ */
+export async function scanFolderNow(): Promise<void> {
+    await loading;
+    await rescanFolder();
+}
+
 /** Rescans the music folder only (after a download into it, say). */
 export async function rescanFolder(): Promise<void> {
     if (!settings().server) return refreshLibrary();

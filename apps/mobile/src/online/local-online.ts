@@ -1,7 +1,7 @@
 import type { DownloadUpdate, OnlineTrack, Track } from "@music/shared-types";
 import * as Core from "../../modules/music-core";
 import { replaceTrackId } from "../library/collections-store";
-import { folderPath, chooseDefaultMusicFolder, ensureFolderWritable, unwritableFolderError } from "../library/folder";
+import { confirmMusicFolder, folderPath } from "../library/folder";
 import { rescanFolder } from "../library/library-store";
 import { readJson, writeJson } from "../platform/storage";
 import { serverClient, useSession } from "../server/session";
@@ -42,12 +42,13 @@ export async function onlineMatch(
 }
 
 /**
- * Where downloads made on the phone go: the music folder (the phone's
- * Music folder if none was chosen), once the app may save songs there.
+ * Where downloads made on the phone go: the music folder, once the user
+ * has confirmed it and the app may save songs there.
  */
 async function downloadFolder(): Promise<string> {
-    const folder = settings().musicFolder ?? chooseDefaultMusicFolder();
-    if (!(await ensureFolderWritable(folder))) throw unwritableFolderError(folder);
+    const before = settings().musicFolder;
+    const folder = await confirmMusicFolder();
+    if (folder !== before) await rescanFolder();
     return folder;
 }
 

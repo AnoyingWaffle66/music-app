@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { LikedTrack, OnlineTrack, SpotifyPlaylist, SpotifyTrack, Track } from "@music/shared-types";
 import { appendToPlaylist, createPlaylist, likeTracks, movePlaylistEntry, useCollections } from "../library/collections-store";
-import { useLibrary } from "../library/library-store";
+import { confirmMusicFolder } from "../library/folder";
+import { scanFolderNow, useLibrary } from "../library/library-store";
 import { localDownloadsPaused, onLocalResume } from "../online/download-pause";
 import { onDownloadDone, startDownload, useDownloads } from "../online/download-store";
 import { findInLibrary, findMatchInLibrary } from "../online/library-match";
@@ -276,6 +277,11 @@ export async function importFromSpotify(selection: ImportSelection): Promise<Imp
         return summary;
     }
 
+    // Songs go to the folder the user confirmed, and the songs already in
+    // it must be known first, or they'd all be downloaded again.
+    await confirmMusicFolder();
+    await scanFolderNow();
+
     const library = useLibrary.getState().tracks;
     const added: Record<string, ImportItem> = {};
     let inLibrary = 0;
@@ -337,7 +343,20 @@ async function processQueue(): Promise<void> {
     if (processing) return;
     processing = true;
     const myGeneration = generation;
+    // Without a confirmed folder the songs wait (asked once per run, not per song).
+    let refused = false;
     try {
+        if (generation === myGeneration && get().source === "local" && !localDownloadsPaused() && Object.values(get().items).some(i => i.status === "pending")) {
+            try {
+                const before = settings().musicFolder;
+                const folder = await confirmMusicFolder();
+                if (folder !== before) await scanFolderNow();
+            } catch (error) {
+                refused = true;
+                notify(`Spotify import paused: ${error instanceof Error ? error.message : String(error)}`);
+                return;
+            }
+        }
         for (;;) {
             if (generation !== myGeneration || get().source === "server") return;
             // Paused downloads pause matching too; resuming carries on.
@@ -349,6 +368,7 @@ async function processQueue(): Promise<void> {
     } finally {
         processing = false;
         if (
+            !refused &&
             Object.values(get().items).some(i => i.status === "pending") &&
             generation === myGeneration &&
             get().source === "local" &&

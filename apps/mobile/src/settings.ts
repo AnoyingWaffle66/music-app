@@ -31,6 +31,12 @@ export interface Settings {
     peer: boolean;
     /** The phone's music folder (a path such as /storage/emulated/0/Music), or null before one is chosen. */
     musicFolder: string | null;
+    /**
+     * The user confirmed `musicFolder` as where songs are saved, and the app
+     * may save there. Kept with the settings, so only a reinstall or cleared
+     * app data asks again.
+     */
+    musicFolderConfirmed: boolean;
     /** Playlists (and "liked" for Liked Songs) kept on the phone to play offline. */
     downloadedPlaylists: string[];
     /** Single songs kept on the phone to play offline. */
@@ -63,6 +69,7 @@ const DEFAULTS: Settings = {
     server: null,
     peer: false,
     musicFolder: null,
+    musicFolderConfirmed: false,
     downloadedPlaylists: [],
     keptSongs: [],
     cacheLimitMb: 1024,

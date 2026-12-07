@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { getDocumentAsync, type DocumentPickerAsset } from "expo-document-picker";
 import { File } from "expo-file-system";
 import * as Core from "../../modules/music-core";
-import { ensureFolderPermission, ensureFolderWritable, fileUri, chooseDefaultMusicFolder } from "../library/folder";
+import { confirmMusicFolder, fileUri } from "../library/folder";
 import { refreshLibrary } from "../library/library-store";
 import { connectServer, describeServerError, serverClient } from "../server/session";
 import { settings } from "../settings";
@@ -69,13 +69,11 @@ function errorMessage(body: string): string {
 
 /** Copies picked songs into `<music folder>/Uploads/`. Returns how many were added. */
 async function copyIntoFolder(files: DocumentPickerAsset[], failures: string[]): Promise<number> {
-    if (!(await ensureFolderPermission(true))) {
-        failures.push("The app needs to see your music to add songs to it.");
-        return 0;
-    }
-    const folder = settings().musicFolder ?? chooseDefaultMusicFolder();
-    if (!(await ensureFolderWritable(folder))) {
-        failures.push(`The app can't save songs in ${folder}: allow “All files access”, or choose a folder in Music.`);
+    let folder: string;
+    try {
+        folder = await confirmMusicFolder();
+    } catch (error) {
+        failures.push(String(error instanceof Error ? error.message : error));
         return 0;
     }
     const added: string[] = [];

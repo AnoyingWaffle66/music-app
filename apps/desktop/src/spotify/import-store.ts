@@ -356,6 +356,22 @@ function queue(track: SpotifyTrack, target: ImportTarget, added: Record<string, 
     added[track.spotifyId] = duplicate ? base : { ...base, targets: [...base.targets, target] };
 }
 
+/** The library once any scan running now has finished. */
+async function scannedLibrary(): Promise<ReturnType<typeof useLibraryStore.getState>> {
+    const state = useLibraryStore.getState();
+    if (state.status === "idle") await state.refresh();
+    else if (state.status === "scanning") {
+        await new Promise<void>(resolve => {
+            const stop = useLibraryStore.subscribe(next => {
+                if (next.status === "scanning") return;
+                stop();
+                resolve();
+            });
+        });
+    }
+    return useLibraryStore.getState();
+}
+
 /**
  * Reads the selection from Spotify, fills playlists/likes with songs already
  * in the library, and queues the rest for matching and download.
@@ -371,7 +387,12 @@ export async function importFromSpotify(selection: ImportSelection): Promise<Imp
         }
     }
 
-    const library = useLibraryStore.getState().tracks;
+    if (!useLibraryStore.getState().musicFolder) {
+        throw new Error("Choose a music folder in Settings first: imported songs are saved there.");
+    }
+    // Songs already in the folder must be known first, or they'd all be
+    // downloaded again.
+    const library = (await scannedLibrary()).tracks;
     const added: Record<string, ImportItem> = {};
     let inLibrary = 0;
 

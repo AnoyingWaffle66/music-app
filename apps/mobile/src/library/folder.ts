@@ -131,6 +131,17 @@ export function unwritableFolderError(folder: string): Error {
  * in Music). Returns the path, or null if cancelled or not usable.
  */
 export async function pickMusicFolder(): Promise<string | null> {
+    const path = await pickFolderPath();
+    if (!path) return null;
+    updateSettings({ musicFolder: path, musicFolderConfirmed: false });
+    // Reading needs only "Music and audio"; ask now for saving too, rather
+    // than at the first download. Picking it is the user's confirmation.
+    if (await ensureFolderWritable(path)) updateSettings({ musicFolderConfirmed: true });
+    return path;
+}
+
+/** Android's folder picker, starting in Music: the path, or null if cancelled or not usable. */
+async function pickFolderPath(): Promise<string | null> {
     if (!(await ensureFolderPermission(true))) return null;
 
     let picked: Directory;
@@ -142,20 +153,73 @@ export async function pickMusicFolder(): Promise<string | null> {
         return null; // Cancelled.
     }
 
-    const path = treeUriToPath(picked.uri);
-    if (!path) return null;
-    updateSettings({ musicFolder: path });
-    // Reading needs only "Music and audio"; ask now for saving too, rather
-    // than at the first download.
-    await ensureFolderWritable(path);
+    return treeUriToPath(picked.uri);
+}
+
+/** Uses the phone's Music folder (the default, like the desktop's); `confirmed` when the user chose it. */
+export function chooseDefaultMusicFolder(confirmed = false): string {
+    const path = Core.defaultMusicFolder();
+    updateSettings({ musicFolder: path, musicFolderConfirmed: confirmed });
     return path;
 }
 
-/** Uses the phone's Music folder (the default, like the desktop's). */
-export function chooseDefaultMusicFolder(): string {
-    const path = Core.defaultMusicFolder();
-    updateSettings({ musicFolder: path });
-    return path;
+/** The question in progress, so downloads started together ask once. */
+let confirming: Promise<string> | null = null;
+
+/**
+ * The folder the phone's own downloads, imports and copies save into.
+ * The first time (and again only after a reinstall or cleared app data,
+ * which clear the settings) the user confirms it or chooses another, then
+ * the app asks for the permissions it lacks. After that this asks nothing,
+ * unless a permission was taken away since. Throws, with the reason, when
+ * the user cancels or doesn't allow saving there.
+ */
+export function confirmMusicFolder(): Promise<string> {
+    confirming ??= confirmFolder().finally(() => {
+        confirming = null;
+    });
+    return confirming;
+}
+
+async function confirmFolder(): Promise<string> {
+    const { musicFolder, musicFolderConfirmed } = settings();
+    const folder = musicFolder && musicFolderConfirmed ? musicFolder : await askForFolder(musicFolder ?? Core.defaultMusicFolder());
+    if (!folder) throw new Error("No folder was chosen for your songs, so nothing was saved.");
+
+    if (!(await ensureFolderPermission(true))) {
+        updateSettings({ musicFolderConfirmed: false });
+        throw new Error("The app needs “Music and audio” to save songs: allow it when asked, or in Android’s settings.");
+    }
+    if (!(await ensureFolderWritable(folder))) {
+        updateSettings({ musicFolderConfirmed: false });
+        throw unwritableFolderError(folder);
+    }
+
+    updateSettings({ musicFolder: folder, musicFolderConfirmed: true });
+    return folder;
+}
+
+/** "Save songs in <folder>?", with Choose… to pick another. The folder, or null if cancelled. */
+async function askForFolder(suggested: string): Promise<string | null> {
+    let folder = suggested;
+    for (;;) {
+        const answer = await new Promise<"use" | "choose" | "cancel">(resolve =>
+            Alert.alert(
+                "Where should your songs go?",
+                `Songs you download or import are saved in:\n\n${folder}\n\nThe app also looks there for songs you already have.`,
+                [
+                    { text: "Choose…", onPress: () => resolve("choose") },
+                    { text: "Cancel", style: "cancel", onPress: () => resolve("cancel") },
+                    { text: "Use this folder", onPress: () => resolve("use") },
+                ],
+                { cancelable: true, onDismiss: () => resolve("cancel") },
+            ),
+        );
+        if (answer === "use") return folder;
+        if (answer === "cancel") return null;
+        // A picked folder is shown again to confirm; cancelling the picker keeps the last one.
+        folder = (await pickFolderPath()) ?? folder;
+    }
 }
 
 /**

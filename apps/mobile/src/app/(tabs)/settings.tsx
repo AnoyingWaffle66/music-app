@@ -153,7 +153,7 @@ export default function SettingsScreen() {
                             onPress={() =>
                                 void ensureFolderPermission(true).then(granted => {
                                     if (!granted) return;
-                                    chooseDefaultMusicFolder();
+                                    chooseDefaultMusicFolder(true);
                                     void rescanFolder();
                                 })
                             }
