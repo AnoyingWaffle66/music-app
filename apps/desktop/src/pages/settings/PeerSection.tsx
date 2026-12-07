@@ -88,7 +88,7 @@ function FirewallNotice() {
             <p className="settings-card__text">
                 Windows Firewall is keeping your other devices from finding and reaching this computer
                 {firewall.publicNetwork ? " on this network (Windows has it set as public)" : ""}. Allow
-                Music Player through it to sync here; Windows asks for permission first.
+                Phrog through it to sync here; Windows asks for permission first.
             </p>
             <div className="settings-row">
                 <button
@@ -108,7 +108,7 @@ function FirewallHint() {
     if (!ON_WINDOWS) return null;
     return (
         <p className="settings-card__text settings-card__text--muted">
-            Windows may ask whether Music Player can use the network. Tick both private and public
+            Windows may ask whether Phrog can use the network. Tick both private and public
             networks so your devices can find each other on any Wi-Fi.
         </p>
     );

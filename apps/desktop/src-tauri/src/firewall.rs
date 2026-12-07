@@ -32,7 +32,7 @@ mod imp {
     use super::FirewallStatus;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const RULE_NAME: &str = "Music Player (Sync devices)";
+    const RULE_NAME: &str = "Phrog (Sync devices)";
 
     /// `text` as a single-quoted PowerShell string.
     fn quoted(text: &str) -> String {
@@ -109,7 +109,7 @@ $exe = {exe}
 Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -ieq $exe }} | Get-NetFirewallRule |
     Where-Object {{ $_.Direction -eq 'Inbound' -and $_.Action -eq 'Block' }} | Remove-NetFirewallRule
 Get-NetFirewallRule -DisplayName {rule} -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -DisplayName {rule} -Description 'Lets your other devices sync with Music Player.' -Direction Inbound -Program $exe -Action Allow -Profile Any | Out-Null
+New-NetFirewallRule -DisplayName {rule} -Description 'Lets your other devices sync with Phrog.' -Direction Inbound -Program $exe -Action Allow -Profile Any | Out-Null
 "#
         );
         // Asks Windows for admin rights (its own prompt), and waits.

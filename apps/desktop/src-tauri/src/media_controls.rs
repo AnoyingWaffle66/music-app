@@ -68,7 +68,7 @@ fn create<R: Runtime>(app: &AppHandle<R>) -> Result<MediaControls, String> {
 
     let config = PlatformConfig {
         dbus_name: "com.selfhosted.musicplayer",
-        display_name: "Music Player",
+        display_name: "Phrog",
         hwnd,
     };
 

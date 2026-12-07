@@ -47,7 +47,7 @@ pub fn legacy_track_ids(uris: Vec<String>) -> HashMap<String, String> {
     library::legacy_track_ids(uris)
 }
 
-/// A music folder for this device when it has none: `<Music>/Music Player`
+/// A music folder for this device when it has none: `<Music>/Phrog`
 /// (created). Used to bring a server's songs back to the device.
 #[tauri::command]
 pub fn default_music_folder(app: AppHandle) -> Result<String, String> {
@@ -56,7 +56,7 @@ pub fn default_music_folder(app: AppHandle) -> Result<String, String> {
         .audio_dir()
         .or_else(|_| app.path().home_dir().map(|home| home.join("Music")))
         .map_err(|error| format!("Can't find a folder for music: {}", error))?;
-    let folder = base.join("Music Player");
+    let folder = base.join("Phrog");
 
     std::fs::create_dir_all(&folder).map_err(|error| format!("Couldn't create {}: {}", folder.display(), error))?;
     Ok(folder.to_string_lossy().into_owned())
