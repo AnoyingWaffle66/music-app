@@ -46,6 +46,8 @@ export const OnlineRow = memo(function OnlineRow({
     const previewing = usePreview(state => state.recordingId === track.recordingId);
     const previewLoading = usePreview(state => state.recordingId === track.recordingId && state.loading);
     const [coverFailed, setCoverFailed] = useState(false);
+    // Only Deezer results have a 30-second preview.
+    const hasPreview = track.source === "deezer";
 
     const details = [track.artistCredit, track.disambiguation, track.release?.title, track.release?.date?.slice(0, 4)]
         .filter(Boolean)
@@ -63,7 +65,12 @@ export const OnlineRow = memo(function OnlineRow({
 
     return (
         <Pressable onPress={action} style={({ pressed }) => [styles.row, pressed && { backgroundColor: colors.surface }]}>
-            <Pressable onPress={() => void togglePreview(track)} hitSlop={6} style={styles.cover}>
+            <Pressable
+                onPress={hasPreview ? () => void togglePreview(track) : undefined}
+                disabled={!hasPreview}
+                hitSlop={6}
+                style={styles.cover}
+            >
                 {track.coverUrl && !coverFailed ? (
                     <Image
                         source={{ uri: track.coverUrl }}
@@ -75,13 +82,15 @@ export const OnlineRow = memo(function OnlineRow({
                 ) : (
                     <MaterialIcons name="music-note" size={20} color={colors.faint} />
                 )}
-                <View style={[styles.previewBadge, previewing && styles.previewOn]}>
-                    {previewLoading ? (
-                        <ActivityIndicator size="small" color={colors.text} />
-                    ) : (
-                        <MaterialIcons name={previewing ? "stop" : "play-arrow"} size={18} color={colors.text} />
-                    )}
-                </View>
+                {hasPreview && (
+                    <View style={[styles.previewBadge, previewing && styles.previewOn]}>
+                        {previewLoading ? (
+                            <ActivityIndicator size="small" color={colors.text} />
+                        ) : (
+                            <MaterialIcons name={previewing ? "stop" : "play-arrow"} size={18} color={colors.text} />
+                        )}
+                    </View>
+                )}
             </Pressable>
             <View style={styles.text}>
                 <Text style={styles.title} numberOfLines={1}>

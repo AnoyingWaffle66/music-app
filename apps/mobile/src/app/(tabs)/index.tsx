@@ -6,7 +6,7 @@ import { useOffline } from "../../offline/downloads";
 import { findInLibrary } from "../../online/library-match";
 import { ONLINE_ROW_HEIGHT, OnlineRow } from "../../online/OnlineRow";
 import { MIN_QUERY_LENGTH, useOnlineSearch } from "../../online/online-search";
-import { SourceToggle } from "../../online/SourceToggle";
+import { SourceStatus, SourceToggle } from "../../online/SourceToggle";
 import { player } from "../../playback/controller";
 import { usePlayerSelector } from "../../playback/use-player";
 import { useSession } from "../../server/session";
@@ -107,6 +107,9 @@ export default function SongsScreen() {
                         </Text>
                     </Pressable>
                 ))}
+                {scope === "online" && (
+                    <SourceToggle source={onlineSource} onChange={setOnlineSource} search={search} style={styles.sourceToggle} />
+                )}
             </View>
             {scope === "library" ? (
                 <View style={styles.actions}>
@@ -120,7 +123,7 @@ export default function SongsScreen() {
                     <Button title="Play" disabled={shown.length === 0} onPress={() => void player.playSource(source, shown, 0)} />
                 </View>
             ) : (
-                <SourceToggle source={onlineSource} onChange={setOnlineSource} search={search} />
+                <SourceStatus source={onlineSource} search={search} />
             )}
             {status === "error" && scope === "library" && <Text style={styles.error}>{error}</Text>}
             {scope === "online" && search.error && (
@@ -214,7 +217,8 @@ export default function SongsScreen() {
 const styles = StyleSheet.create({
     fill: { flex: 1 },
     header: { padding: 16, gap: 12 },
-    scopes: { flexDirection: "row", gap: 8 },
+    scopes: { flexDirection: "row", alignItems: "center", gap: 8 },
+    sourceToggle: { marginLeft: "auto" },
     scope: {
         paddingHorizontal: 14,
         paddingVertical: 6,

@@ -10,7 +10,7 @@ import { colors } from "../ui/theme";
 import { findInLibrary } from "./library-match";
 import { ONLINE_ROW_HEIGHT, OnlineRow } from "./OnlineRow";
 import { MIN_QUERY_LENGTH, useOnlineSearch } from "./online-search";
-import { SourceToggle } from "./SourceToggle";
+import { SourceStatus, SourceToggle } from "./SourceToggle";
 import { stopPreview } from "./preview";
 
 const MAX_RESULTS = 25;
@@ -74,8 +74,9 @@ function MatchSearch({ item, onDone }: { item: ImportItem; onDone: () => void })
                     Pick the matching song. Tap a cover to hear it first. It’s then downloaded and added to your imported playlists.
                 </Text>
                 <SearchField value={query} onChangeText={setQuery} placeholder="Search for the song" style={styles.search} />
-                <View style={{ marginTop: 10 }}>
-                    <SourceToggle source={source} onChange={setSource} search={search} />
+                <View style={{ marginTop: 10, gap: 8 }}>
+                    <SourceToggle source={source} onChange={setSource} search={search} style={{ alignSelf: "flex-start" }} />
+                    <SourceStatus source={source} search={search} />
                 </View>
             </View>
             {search.pending && results.length === 0 ? (
