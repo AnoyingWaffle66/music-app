@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ApiError, type ApiClient } from "@music/api-client";
-import type { DownloaderStatus, OnlineError, OnlineTrack } from "@music/shared-types";
+import type { DownloaderStatus, OnlineError, OnlineSource, OnlineTrack } from "@music/shared-types";
 import { hasServer } from "../settings";
 import { isConnected } from "../server/server-session";
 
@@ -36,11 +36,32 @@ export const DOWNLOAD_EVENT = "download:update";
 // Loose check for instant feedback; the backend validates for real.
 export const YOUTUBE_LINK = /^https?:\/\/(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i;
 
-/** Ranked results from Deezer (or MusicBrainz when Deezer fails). Rejects with an `OnlineError`. */
-export function onlineSearch(query: string): Promise<OnlineTrack[]> {
-    if (usingServer()) return onServer(client => client.onlineSearch(query));
-    return invoke<OnlineTrack[]>("online_search", { query });
+/**
+ * Ranked results from `source`, or (null) from Deezer, or MusicBrainz when
+ * Deezer fails or finds nothing. Rejects with an `OnlineError`.
+ */
+export async function onlineSearch(query: string, source: OnlineSource | null = null): Promise<OnlineTrack[]> {
+    const server = usingServer();
+    const results = server
+        ? await onServer(client => client.onlineSearch(query, source))
+        : await invoke<OnlineTrack[]>("online_search", { query, source });
+
+    // A server from before the source could be picked ignores it and answers
+    // from Deezer: say so rather than show those results as the picked source's.
+    if (source && results.some(result => result.source !== source)) {
+        const error: OnlineError = {
+            kind: "other",
+            message: server
+                ? `The server can't search ${SOURCE_NAMES[source]} yet. Update it, then try again.`
+                : `This app can't search ${SOURCE_NAMES[source]} yet. Restart it, then try again.`,
+        };
+        throw error;
+    }
+
+    return results;
 }
+
+const SOURCE_NAMES: Record<OnlineSource, string> = { deezer: "Deezer", musicbrainz: "MusicBrainz" };
 
 /**
  * The online track for a song known by title/artist (ISRC and length help),

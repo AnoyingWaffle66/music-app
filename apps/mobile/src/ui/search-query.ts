@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { OnlineSource } from "@music/shared-types";
 
 export type SearchScope = "library" | "online";
 
@@ -6,18 +7,23 @@ export type SearchScope = "library" | "online";
 interface SearchQueryState {
     query: string;
     scope: SearchScope;
+    /** The online source the user picked; null: Deezer, falling back to MusicBrainz. */
+    onlineSource: OnlineSource | null;
     /** Counts requests to scroll the Songs list to the top. */
     toTop: number;
     setQuery: (query: string) => void;
     setScope: (scope: SearchScope) => void;
+    setOnlineSource: (source: OnlineSource) => void;
 }
 
 export const useSearchQuery = create<SearchQueryState>(set => ({
     query: "",
     scope: "library",
+    onlineSource: null,
     toTop: 0,
     setQuery: query => set({ query }),
     setScope: scope => set({ scope }),
+    setOnlineSource: onlineSource => set({ onlineSource }),
 }));
 
 /** Shows the Songs tab searching for `query`. */

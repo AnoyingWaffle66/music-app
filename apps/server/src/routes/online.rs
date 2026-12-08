@@ -10,7 +10,7 @@ use axum::{
 };
 use music_core::{
     cover::CoverSource,
-    online::{OnlineTrack, ToolsStatus},
+    online::{OnlineSource, OnlineTrack, ToolsStatus},
     track::Track,
 };
 use serde::{Deserialize, Serialize};
@@ -30,12 +30,14 @@ pub const MAX_COVER_BYTES: usize = music_core::cover::MAX_COVER_BYTES;
 #[derive(Deserialize)]
 pub struct SearchQuery {
     q: String,
+    /// Only this source; without it, Deezer then MusicBrainz.
+    source: Option<OnlineSource>,
 }
 
-/// Searches Deezer, then MusicBrainz. A newer search from the same device
+/// Searches `source`, or Deezer then MusicBrainz. A newer search from the same device
 /// makes this one fail with the online error `superseded`.
 pub async fn search(CurrentDevice(device): CurrentDevice, State(state): AppStateRef, Query(query): Query<SearchQuery>) -> ApiResult<Json<Vec<OnlineTrack>>> {
-    Ok(Json(state.online.search(&query.q, &device.id).await?))
+    Ok(Json(state.online.search(&query.q, &device.id, query.source).await?))
 }
 
 #[derive(Deserialize)]

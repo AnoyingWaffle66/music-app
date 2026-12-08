@@ -42,7 +42,9 @@ export function SongsPage() {
     const setQuery = useSearchStore(state => state.setQuery);
     const pickedView = useSearchStore(state => state.view);
     const setView = useSearchStore(state => state.setView);
-    const online = useOnlineSearch(query);
+    const onlineSource = useSearchStore(state => state.onlineSource);
+    const setOnlineSource = useSearchStore(state => state.setOnlineSource);
+    const online = useOnlineSearch(query, onlineSource);
     const searchInputRef = useRef<HTMLInputElement>(null);
     const searchFocusPending = useNavigationStore(state => state.searchFocusPending);
 
@@ -214,7 +216,7 @@ export function SongsPage() {
             {!showOnline && <RedownloadList />}
 
             {showOnline ? (
-                <OnlineResults search={online} />
+                <OnlineResults search={online} source={onlineSource} onSourceChange={setOnlineSource} />
             ) : (
                 <TrackList
                     rows={rows}

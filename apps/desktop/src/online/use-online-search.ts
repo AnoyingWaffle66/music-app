@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { OnlineTrack } from "@music/shared-types";
+import { useQuery } from "@tanstack/react-query";
+import type { OnlineSource, OnlineTrack } from "@music/shared-types";
 import { isOnlineError, onlineSearch } from "./online-api";
 
 /** Wait this long after the last keystroke before searching. The
@@ -31,20 +31,25 @@ export interface OnlineSearch {
     retry: () => void;
 }
 
-export function useOnlineSearch(query: string): OnlineSearch {
+/** `source` null: Deezer, falling back to MusicBrainz. */
+export function useOnlineSearch(query: string, source: OnlineSource | null = null): OnlineSearch {
     const trimmed = query.trim();
     const debounced = useDebouncedValue(trimmed, DEBOUNCE_MS);
     const active = debounced.length >= MIN_QUERY_LENGTH;
 
+    const sourceKey = source ?? "auto";
+
     const result = useQuery({
         // Case and spacing don't change results.
-        queryKey: ["online-search", debounced.toLowerCase().replace(/\s+/g, " ")],
-        queryFn: () => onlineSearch(debounced),
+        queryKey: ["online-search", sourceKey, debounced.toLowerCase().replace(/\s+/g, " ")],
+        queryFn: () => onlineSearch(debounced, source),
         enabled: active,
         staleTime: 10 * 60_000,
         gcTime: 30 * 60_000,
-        // Keep showing the last results while the next search loads.
-        placeholderData: keepPreviousData,
+        // Keep showing the last results while the next search loads, unless
+        // the source changed: those results aren't the new source's.
+        placeholderData: (previous, previousQuery) =>
+            previousQuery?.queryKey[1] === sourceKey ? previous : undefined,
     });
 
     // "Superseded" means a newer search replaced this one: not an error.

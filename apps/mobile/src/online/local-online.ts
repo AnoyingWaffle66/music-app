@@ -1,4 +1,4 @@
-import type { DownloadUpdate, OnlineTrack, Track } from "@music/shared-types";
+import type { DownloadUpdate, OnlineSource, OnlineTrack, Track } from "@music/shared-types";
 import * as Core from "../../modules/music-core";
 import { replaceTrackId } from "../library/collections-store";
 import { confirmMusicFolder, folderPath } from "../library/folder";
@@ -20,10 +20,29 @@ export function usingServer(): boolean {
     return settings().server !== null && useSession.getState().status.kind === "online";
 }
 
-export async function onlineSearch(query: string): Promise<OnlineTrack[]> {
-    if (usingServer()) return (await serverClient()).onlineSearch(query);
-    return Core.call<OnlineTrack[]>("search", { query });
+/** From `source`, or (null) Deezer falling back to MusicBrainz. */
+export async function onlineSearch(query: string, source: OnlineSource | null): Promise<OnlineTrack[]> {
+    const server = usingServer();
+    const results = server
+        ? await (await serverClient()).onlineSearch(query, source)
+        : await Core.call<OnlineTrack[]>("search", { query, source });
+
+    // A server or app build from before the source could be picked ignores it
+    // and answers from Deezer: say so rather than show those as the picked source's.
+    if (source && results.some(result => result.source !== source)) {
+        const name = SOURCE_NAMES[source];
+        throw new Core.CoreError("search", {
+            kind: "other",
+            message: server
+                ? `The server can't search ${name} yet. Update it, then try again.`
+                : `This app can't search ${name} yet. Update it, then try again.`,
+        });
+    }
+
+    return results;
 }
+
+const SOURCE_NAMES: Record<OnlineSource, string> = { deezer: "Deezer", musicbrainz: "MusicBrainz" };
 
 /** A fresh preview link for a search result (they expire). */
 export async function onlinePreviewUrl(recordingId: string): Promise<string | null> {

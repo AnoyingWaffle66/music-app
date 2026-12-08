@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from "react";
-import type { OnlineTrack, Track } from "@music/shared-types";
+import type { OnlineSource, OnlineTrack, Track } from "@music/shared-types";
 import { IconButton } from "../../components/icon-button/IconButton";
 import { CloseIcon, DownloadIcon, PauseIcon, PlayIcon } from "../../components/icons/icons";
 import { formatDuration } from "../../format";
@@ -16,6 +16,7 @@ import { usePlaybackSelector } from "../../use-playback";
 import type { PlaybackSnapshot } from "../../playback-controller";
 import { ProgressRing } from "../../components/progress-ring/ProgressRing";
 import { PreviewCover, useStopPreviewOnUnmount } from "./PreviewCover";
+import { OnlineSourceToggle } from "./OnlineSourceToggle";
 import { SourcePicker } from "./SourcePicker";
 import "./OnlineResults.css";
 
@@ -28,10 +29,13 @@ const selectPlaying = (snapshot: PlaybackSnapshot) => ({
 
 interface OnlineResultsProps {
     search: OnlineSearch;
+    /** The source the user picked; null: Deezer, falling back to MusicBrainz. */
+    source: OnlineSource | null;
+    onSourceChange: (source: OnlineSource) => void;
 }
 
-/** Online search results (Deezer, or MusicBrainz as fallback) with per-row download state and previews. */
-export function OnlineResults({ search }: OnlineResultsProps) {
+/** Online search results (Deezer or MusicBrainz) with per-row download state and previews. */
+export function OnlineResults({ search, source, onSourceChange }: OnlineResultsProps) {
     const { controller, actions } = usePlayback();
     const { state } = usePlaybackSelector(controller, selectPlaying);
     const currentTrackId = controller.queue.getCurrentTrack()?.id;
@@ -67,17 +71,20 @@ export function OnlineResults({ search }: OnlineResultsProps) {
 
     const shown = search.results.slice(0, visible);
 
-    const fromMusicBrainz = search.results[0]?.source === "musicbrainz";
+    const resultsSource = search.results[0]?.source ?? null;
+    const fromMusicBrainz = resultsSource === "musicbrainz";
 
     let status: string;
     if (search.pending) status = "Searching…";
     else if (search.results.length === 0) status = search.error ? "" : "No matches online.";
-    else if (fromMusicBrainz) status = `${search.results.length} results from MusicBrainz (Deezer had none or is unavailable)`;
-    else status = `${search.results.length} results from Deezer · click a cover to preview`;
+    else if (fromMusicBrainz && source === null) status = `${search.results.length} results (Deezer had none or is unavailable)`;
+    else if (fromMusicBrainz) status = `${search.results.length} results`;
+    else status = `${search.results.length} results · click a cover to preview`;
 
     return (
         <div className="online-results">
             <div className="online-results__status" aria-live="polite">
+                <OnlineSourceToggle value={source ?? resultsSource} onChange={onSourceChange} />
                 {search.pending && <span className="spinner" aria-hidden="true" />}
                 {status}
             </div>

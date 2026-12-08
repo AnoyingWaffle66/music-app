@@ -1,0 +1,33 @@
+.online-source {
+    display: inline-flex;
+    flex-shrink: 0;
+    padding: 2px;
+    border-radius: 999px;
+    background: #1c1c1c;
+}
+
+.online-source__option {
+    padding: 3px 10px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: #aaa;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.online-source__option:hover {
+    color: #eee;
+}
+
+.online-source__option[aria-checked="true"] {
+    background: #eee;
+    color: #111;
+}
+
+.online-source__option:focus-visible {
+    outline: 2px solid #ff3232;
+    outline-offset: 1px;
+}

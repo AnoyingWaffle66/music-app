@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { OnlineTrack } from "@music/shared-types";
+import type { OnlineSource, OnlineTrack } from "@music/shared-types";
 import { useLibrary } from "../library/library-store";
 import { chooseImportMatch, coreTitle, type ImportItem } from "../spotify/import-store";
 import { formatTime } from "../ui/format";
@@ -10,6 +10,7 @@ import { colors } from "../ui/theme";
 import { findInLibrary } from "./library-match";
 import { ONLINE_ROW_HEIGHT, OnlineRow } from "./OnlineRow";
 import { MIN_QUERY_LENGTH, useOnlineSearch } from "./online-search";
+import { SourceToggle } from "./SourceToggle";
 import { stopPreview } from "./preview";
 
 const MAX_RESULTS = 25;
@@ -42,7 +43,8 @@ export function MatchSheet({ item, onClose }: { item: ImportItem | null; onClose
 function MatchSearch({ item, onDone }: { item: ImportItem; onDone: () => void }) {
     const { spotify } = item;
     const [query, setQuery] = useState(() => `${spotify.artists[0] ?? ""} ${coreTitle(spotify.title)}`.trim());
-    const search = useOnlineSearch(query, true);
+    const [source, setSource] = useState<OnlineSource | null>(null);
+    const search = useOnlineSearch(query, true, source);
     const tracks = useLibrary(state => state.tracks);
     const expected = spotify.durationMs > 0 ? spotify.durationMs / 1000 : null;
 
@@ -72,6 +74,9 @@ function MatchSearch({ item, onDone }: { item: ImportItem; onDone: () => void })
                     Pick the matching song. Tap a cover to hear it first. It’s then downloaded and added to your imported playlists.
                 </Text>
                 <SearchField value={query} onChangeText={setQuery} placeholder="Search for the song" style={styles.search} />
+                <View style={{ marginTop: 10 }}>
+                    <SourceToggle source={source} onChange={setSource} search={search} />
+                </View>
             </View>
             {search.pending && results.length === 0 ? (
                 <ActivityIndicator style={{ margin: 24 }} color={colors.muted} />

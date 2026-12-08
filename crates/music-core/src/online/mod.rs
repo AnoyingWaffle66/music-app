@@ -24,7 +24,7 @@ use tokio::sync::watch;
 
 pub use download::{render_destination, DownloadState, DownloadUpdate, DEFAULT_NAMING_TEMPLATE};
 pub use musicbrainz::core_title;
-pub use track::OnlineTrack;
+pub use track::{OnlineSource, OnlineTrack};
 pub use tools::{ToolPaths, ToolsStatus};
 
 use download::{download_audio, run_pipeline, DownloadManager, PipelineContext, PipelineResult};
@@ -264,11 +264,23 @@ impl OnlineService {
         self.tools.update_now().await
     }
 
-    /// Ranked results, best first: from Deezer, or from MusicBrainz when
-    /// Deezer fails or finds nothing (MusicBrainz's query tolerates typos).
+    /// Ranked results, best first: from `source` when one is given (the
+    /// user picked it), else from Deezer, or from MusicBrainz when Deezer
+    /// fails or finds nothing (MusicBrainz's query tolerates typos).
     /// Fails with `superseded` when a newer search from the same `scope`
     /// (one per device) started meanwhile.
-    pub async fn search(&self, query: &str, scope: &str) -> Result<Vec<OnlineTrack>, OnlineError> {
+    pub async fn search(
+        &self,
+        query: &str,
+        scope: &str,
+        source: Option<OnlineSource>,
+    ) -> Result<Vec<OnlineTrack>, OnlineError> {
+        match source {
+            Some(OnlineSource::Deezer) => return self.deezer.search(query, scope).await,
+            Some(OnlineSource::Musicbrainz) => return self.musicbrainz.search(query, scope).await,
+            None => {}
+        }
+
         match self.deezer.search(query, scope).await {
             Ok(results) if !results.is_empty() => return Ok(results),
             Ok(_) => {}
@@ -507,6 +519,20 @@ impl OnlineService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cargo test -p music-core search_uses_the_picked_source -- --ignored`
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn search_uses_the_picked_source() {
+        let work = std::env::temp_dir().join("music-core-search-source-test");
+        let service = OnlineService::new(work.join("bin"), work.join("downloads")).unwrap();
+
+        for source in [OnlineSource::Deezer, OnlineSource::Musicbrainz] {
+            let results = service.search("radiohead creep", "test", Some(source)).await.unwrap();
+            assert!(!results.is_empty(), "{source:?} found nothing");
+            assert!(results.iter().all(|track| track.source == source), "{source:?} returned another source's results");
+        }
+    }
 
     #[test]
     fn searches_only_supersede_their_own_scope() {

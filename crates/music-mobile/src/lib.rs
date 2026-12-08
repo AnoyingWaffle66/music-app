@@ -25,7 +25,8 @@ use jni::{
 use music_core::{
     library,
     online::{
-        DownloadUpdate, OnlineService, OnlineTrack, RedownloadUpdate, ToolPaths, DOWNLOAD_EVENT, REDOWNLOAD_EVENT,
+        DownloadUpdate, OnlineService, OnlineSource, OnlineTrack, RedownloadUpdate, ToolPaths, DOWNLOAD_EVENT,
+        REDOWNLOAD_EVENT,
     },
     spotify::{SpotifyClient, TrackSource},
     track::Track,
@@ -190,7 +191,8 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
         }
         "search" => {
             let query: String = arg(&args, "query")?;
-            ok(core.runtime.block_on(online.search(&query, "local")).map_err(err)?)
+            let source: Option<OnlineSource> = arg(&args, "source")?;
+            ok(core.runtime.block_on(online.search(&query, "local", source)).map_err(err)?)
         }
         "match" => {
             let title: String = arg(&args, "title")?;

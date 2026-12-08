@@ -6,6 +6,7 @@ import { useOffline } from "../../offline/downloads";
 import { findInLibrary } from "../../online/library-match";
 import { ONLINE_ROW_HEIGHT, OnlineRow } from "../../online/OnlineRow";
 import { MIN_QUERY_LENGTH, useOnlineSearch } from "../../online/online-search";
+import { SourceToggle } from "../../online/SourceToggle";
 import { player } from "../../playback/controller";
 import { usePlayerSelector } from "../../playback/use-player";
 import { useSession } from "../../server/session";
@@ -44,7 +45,9 @@ export default function SongsScreen() {
     }, [toTop]);
 
     const searchingOnline = scope === "online" && query.trim().length > 0;
-    const search = useOnlineSearch(query, searchingOnline && online);
+    const onlineSource = useSearchQuery(state => state.onlineSource);
+    const setOnlineSource = useSearchQuery(state => state.setOnlineSource);
+    const search = useOnlineSearch(query, searchingOnline && online, onlineSource);
 
     const shown = useMemo(() => {
         const words = searchWords(query);
@@ -117,7 +120,7 @@ export default function SongsScreen() {
                     <Button title="Play" disabled={shown.length === 0} onPress={() => void player.playSource(source, shown, 0)} />
                 </View>
             ) : (
-                search.pending && <ActivityIndicator color={colors.muted} />
+                <SourceToggle source={onlineSource} onChange={setOnlineSource} search={search} />
             )}
             {status === "error" && scope === "library" && <Text style={styles.error}>{error}</Text>}
             {scope === "online" && search.error && (

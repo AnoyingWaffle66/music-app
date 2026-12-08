@@ -1,10 +1,11 @@
 import { useState } from "react";
-import type { OnlineTrack } from "@music/shared-types";
+import type { OnlineSource, OnlineTrack } from "@music/shared-types";
 import { Modal } from "../../components/dialogs/Modal";
 import { formatDuration } from "../../format";
 import { describeOnlineError } from "../../online/online-api";
 import { useOnlineSearch } from "../../online/use-online-search";
 import { coreTitle, type ImportItem } from "../../spotify/import-store";
+import { OnlineSourceToggle } from "../songs/OnlineSourceToggle";
 import { PreviewCover, useStopPreviewOnUnmount } from "../songs/PreviewCover";
 
 interface MatchPickerProps {
@@ -21,7 +22,8 @@ interface MatchPickerProps {
 export function MatchPicker({ item, onPick, onClose }: MatchPickerProps) {
     const { spotify } = item;
     const [query, setQuery] = useState(() => `${spotify.artists[0] ?? ""} ${coreTitle(spotify.title)}`.trim());
-    const search = useOnlineSearch(query);
+    const [source, setSource] = useState<OnlineSource | null>(null);
+    const search = useOnlineSearch(query, source);
     const expected = spotify.durationMs / 1000;
     useStopPreviewOnUnmount();
 
@@ -44,6 +46,7 @@ export function MatchPicker({ item, onPick, onClose }: MatchPickerProps) {
             />
 
             <div className="match-picker__status" aria-live="polite">
+                <OnlineSourceToggle value={source ?? search.results[0]?.source ?? null} onChange={setSource} />
                 {search.pending && <span className="spinner" aria-hidden="true" />}
                 {search.error != null
                     ? describeOnlineError(search.error)

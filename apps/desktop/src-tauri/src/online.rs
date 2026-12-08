@@ -5,7 +5,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use music_core::online::{
-    DownloadUpdate, OnlineError, OnlineService, OnlineTrack, RedownloadResult, RedownloadUpdate,
+    DownloadUpdate, OnlineError, OnlineService, OnlineSource, OnlineTrack, RedownloadResult, RedownloadUpdate,
     ToolsStatus, DOWNLOAD_EVENT, REDOWNLOAD_EVENT,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -25,8 +25,12 @@ pub fn create_service(app: &AppHandle) -> Result<OnlineService, String> {
 }
 
 #[tauri::command]
-pub async fn online_search(query: String, online: Online<'_>) -> Result<Vec<OnlineTrack>, OnlineError> {
-    online.search(&query, "local").await
+pub async fn online_search(
+    query: String,
+    source: Option<OnlineSource>,
+    online: Online<'_>,
+) -> Result<Vec<OnlineTrack>, OnlineError> {
+    online.search(&query, "local", source).await
 }
 
 #[tauri::command]

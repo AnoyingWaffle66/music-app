@@ -9,6 +9,7 @@ import type {
     DownloadUpdate,
     LikedTrack,
     OnlineError,
+    OnlineSource,
     OnlineTrack,
     PlaybackSource,
     Playlist,
@@ -661,11 +662,15 @@ export class ApiClient {
 
     // ---------- Online search and downloads ----------
 
-    /** Ranked results; a newer search from this device supersedes it. */
-    onlineSearch(query: string): Promise<OnlineTrack[]> {
+    /**
+     * Ranked results from `source`, or (null) Deezer falling back to
+     * MusicBrainz; a newer search from this device supersedes it.
+     */
+    onlineSearch(query: string, source: OnlineSource | null = null): Promise<OnlineTrack[]> {
+        const sourceParam = source ? `&source=${source}` : "";
         return this.request(
             "GET",
-            `/api/online/search?q=${encodeURIComponent(query)}`,
+            `/api/online/search?q=${encodeURIComponent(query)}${sourceParam}`,
             z.array(z.looseObject({ recordingId: z.string() })).transform(t => t as unknown as OnlineTrack[])
         );
     }
