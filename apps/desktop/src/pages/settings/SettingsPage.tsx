@@ -134,9 +134,9 @@ export function SettingsPage() {
 
             <IdleModeSection />
 
-            <EqualizerSection />
-
             <VisualizerSection />
+
+            <EqualizerSection />
 
             <SpotifySection />
         </div>

@@ -6,8 +6,8 @@ export const SETTINGS_SECTIONS = [
     { id: "server", label: "Server", icon: ServerIcon },
     { id: "devices", label: "Sync devices", icon: DevicesIcon },
     { id: "player", label: "Player", icon: DiscIcon },
-    { id: "equalizer", label: "Equalizer", icon: EqualizerIcon },
     { id: "visualizer", label: "Visualizer", icon: VisualizerIcon },
+    { id: "equalizer", label: "Equalizer", icon: EqualizerIcon },
     { id: "spotify", label: "Import from Spotify", icon: DownloadIcon },
 ] as const;
 
