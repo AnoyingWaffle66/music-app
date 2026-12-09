@@ -191,6 +191,11 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
     let live = Live { session, tunnel_port, tunnel };
     let url = live.url();
 
+    // Already running (the usual case): leave it be. Otherwise start it.
+    if ready.start_if_down && !answers(&health_client()?, &url).await {
+        live.session.start_server().await?;
+    }
+
     wait_until_up(&url).await?;
 
     let pairing_code = if request.want_pairing_code {
@@ -219,21 +224,27 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
     Ok(result)
 }
 
-async fn wait_until_up(url: &str) -> SshResult<()> {
-    let http = reqwest::Client::builder()
+fn health_client() -> SshResult<reqwest::Client> {
+    reqwest::Client::builder()
         .timeout(Duration::from_secs(3))
         .build()
-        .map_err(|error| SshError::other(error.to_string()))?;
+        .map_err(|error| SshError::other(error.to_string()))
+}
+
+/// Whether the server answers through the tunnel.
+async fn answers(http: &reqwest::Client, url: &str) -> bool {
+    http.get(format!("{}/api/health", url))
+        .send()
+        .await
+        .is_ok_and(|response| response.status().is_success())
+}
+
+async fn wait_until_up(url: &str) -> SshResult<()> {
+    let http = health_client()?;
     let deadline = tokio::time::Instant::now() + START_TIMEOUT;
 
     loop {
-        let answered = http
-            .get(format!("{}/api/health", url))
-            .send()
-            .await
-            .is_ok_and(|response| response.status().is_success());
-
-        if answered {
+        if answers(&http, url).await {
             return Ok(());
         }
 

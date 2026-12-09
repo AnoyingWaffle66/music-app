@@ -232,6 +232,11 @@ impl Session {
         self.run(&format!("{} service {} --config {}", PROGRAM, action, CONFIG), None).await
     }
 
+    /// Starts the installed server (nothing happens if it runs already).
+    pub async fn start_server(&self) -> SshResult<()> {
+        self.service("start").await.map(|_| ())
+    }
+
     /// Installs, updates or just starts the server, so it runs the
     /// program this app carries. Returns the port it listens on and what
     /// happened.
@@ -269,7 +274,7 @@ impl Session {
                 self.upload_program(bytes, hash).await?;
                 self.service("install").await?;
 
-                Ok(Ready { port, installed: true, updated: None, newer_server: None })
+                Ok(Ready { port, installed: true, updated: None, newer_server: None, start_if_down: false })
             }
             Some(installed) => {
                 let changed = program.filter(|(_, hash)| installed.hash.as_deref() != Some(*hash));
@@ -291,12 +296,16 @@ impl Session {
                             installed: false,
                             updated: Some(Update { from: running, to }),
                             newer_server: None,
+                            start_if_down: false,
                         })
                     }
                     (_, decision) => {
-                        self.service("start").await?;
+                        // Not started here: the caller checks first whether
+                        // it answers. Starting one that runs already can fail
+                        // for no good reason (`systemctl --user` can't always
+                        // reach the user's systemd from an SSH session).
                         let newer_server = (decision == Decision::KeepNewer).then_some(running).flatten();
-                        Ok(Ready { port: installed.port, installed: false, updated: None, newer_server })
+                        Ok(Ready { port: installed.port, installed: false, updated: None, newer_server, start_if_down: true })
                     }
                 }
             }
@@ -461,6 +470,9 @@ pub struct Ready {
     /// The server runs a newer version than this app carries (kept as it
     /// is: this app is the one to update).
     pub newer_server: Option<String>,
+    /// Installed and left as it is, so it may already be running: start it
+    /// (with [`Session::start_server`]) only if it doesn't answer.
+    pub start_if_down: bool,
 }
 
 /// What to do with a server whose program isn't the one this app carries.
