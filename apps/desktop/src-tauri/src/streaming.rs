@@ -9,7 +9,7 @@
 use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
@@ -77,6 +77,39 @@ impl Download {
     pub fn fail(&self, error: String) {
         self.state().progress = Progress::Failed(error);
         self.changed.notify_all();
+    }
+
+    /// Where the song is once it's all here.
+    pub fn finished_path(&self) -> &Path {
+        &self.finished
+    }
+
+    /// Waits for the download to end: true once the song is all at
+    /// [`Self::finished_path`], false if it failed.
+    pub fn wait_finished(&self) -> bool {
+        let mut state = self.state();
+        loop {
+            match state.progress {
+                Progress::Done => return true,
+                Progress::Failed(_) => return false,
+                Progress::Running => {}
+            }
+            state = self.changed.wait(state).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+    }
+
+    /// Like [`Self::wait_finished`], but gives up after `timeout`: `None` if
+    /// it's still downloading by then.
+    pub fn wait_finished_for(&self, timeout: Duration) -> Option<bool> {
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(self.state(), timeout, |state| matches!(state.progress, Progress::Running))
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match state.progress {
+            Progress::Done => Some(true),
+            Progress::Failed(_) => Some(false),
+            Progress::Running => None,
+        }
     }
 
     /// A reader of the song from its start. A reader already open keeps

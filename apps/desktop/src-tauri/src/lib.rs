@@ -12,6 +12,7 @@ mod streaming;
 
 use std::sync::Arc;
 
+use audio::effects::EffectsSettings;
 use audio::player::{AudioPlayer, PlaybackStatus};
 use tauri::{Manager, State};
 
@@ -71,6 +72,50 @@ async fn set_volume(
     player: State<'_, AudioPlayer>,
 ) -> Result<(), String> {
     with_player(player, move |player| player.set_volume(volume)).await
+}
+
+/// Settings > Equalizer. Applies to the song playing right away.
+#[tauri::command]
+fn set_audio_effects(settings: EffectsSettings, player: State<'_, AudioPlayer>) {
+    player.set_effects(settings);
+}
+
+/// Measures how loud upcoming songs are ahead of time (for volume
+/// normalization). Songs not on this device yet are measured when they play.
+#[tauri::command]
+fn analyze_loudness(
+    uris: Vec<String>,
+    player: State<'_, AudioPlayer>,
+    cache: State<'_, Arc<server_cache::ServerCache>>,
+) {
+    let paths = uris.iter().filter_map(|uri| cache.local_path(uri)).collect();
+    player.analyze_loudness(paths);
+}
+
+/// Measures the whole library in the background (for volume normalization),
+/// replacing the list sent last time. Server songs are measured once they're
+/// on this device.
+#[tauri::command]
+async fn analyze_library(
+    uris: Vec<String>,
+    player: State<'_, AudioPlayer>,
+    cache: State<'_, Arc<server_cache::ServerCache>>,
+) -> Result<(), String> {
+    let player = player.inner().clone();
+    let cache = Arc::clone(cache.inner());
+    // Thousands of files to look up: kept off the main thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = uris.iter().filter_map(|uri| cache.local_path(uri)).collect();
+        player.analyze_library(paths);
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// How many library songs are left to measure.
+#[tauri::command]
+fn loudness_backlog(player: State<'_, AudioPlayer>) -> usize {
+    player.loudness_backlog()
 }
 
 #[tauri::command]
@@ -142,13 +187,11 @@ pub fn run() {
             app.manage(Arc::new(server_cache::ServerCache::new(app.handle())?));
             app.manage(Arc::new(ssh::SshState::default()));
             app.manage(peer::PeerState::default());
+            let loudness_file = app.path().app_data_dir().ok().map(|dir| dir.join("loudness.json"));
+            app.manage(AudioPlayer::new(loudness_file).expect("Failed to initialize audio output"));
             media_controls::init(app.handle());
             Ok(())
         })
-        .manage(
-            AudioPlayer::new()
-                .expect("Failed to initialize audio output")
-        )
         .invoke_handler(tauri::generate_handler![
             commands::music::scan_music_folder,
             commands::music::get_track_artwork,
@@ -229,6 +272,10 @@ pub fn run() {
             play_file,
             pause_file,
             set_volume,
+            set_audio_effects,
+            analyze_loudness,
+            analyze_library,
+            loudness_backlog,
             resume_file,
             seek_file,
             get_playback_status,

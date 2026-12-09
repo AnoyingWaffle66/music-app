@@ -4,6 +4,7 @@ import type { PlaybackControllerDesktop } from "./playback-controller";
 import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
 import { resolveTracks, useLibraryStore } from "./stores/library-store";
 import { loadCollections } from "./stores/collections-store";
+import { applyAudioEffects } from "./stores/audio-effects-store";
 import { ALL_SONGS_SOURCE } from "./playback-sources";
 import { applyCacheLimit, applySongQuality, connectServer, syncActiveServer } from "./server/server-session";
 
@@ -107,6 +108,12 @@ export async function restorePlayback(
         await controller.setVolume(settings.volume);
     } catch (error) {
         console.error(`Failed to restore volume: ${error}`);
+    }
+
+    try {
+        await applyAudioEffects();
+    } catch (error) {
+        console.error(`Failed to restore equalizer settings: ${error}`);
     }
 
     // With a server, connect first (briefly: offline, the saved copy of its

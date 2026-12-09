@@ -105,39 +105,39 @@
     padding: 8px 12px 26px;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-rail {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-rail {
     background: #303030;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-track {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-track {
     background: #d10000;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-dot {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-dot {
     border-color: #303030;
     background: #0d0d0d;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-dot-active {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-dot-active {
     border-color: #d10000;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-handle {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-handle {
     border: none;
     background: #fff;
     opacity: 1;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-mark-text {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-mark-text {
     color: #888;
     font-size: 12px;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-mark-text-active {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-mark-text-active {
     color: #ccc;
 }
 
-:is(.settings-idle, .settings-viz) .rc-slider-disabled {
+:is(.settings-idle, .settings-viz, .settings-eq) .rc-slider-disabled {
     background: transparent;
 }
 
@@ -539,6 +539,93 @@
     color: #888;
     font-size: 12px;
     max-width: 260px;
+}
+
+/* ---------- Equalizer ---------- */
+
+.settings-eq__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.settings-eq,
+.settings-eq__controls {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+/* These sliders fill from their middle (startPoint), but rc-slider still marks
+   dots and labels "active" from the left end: keep them all alike instead. */
+.settings-eq .rc-slider-dot-active {
+    border-color: #303030;
+}
+
+.settings-eq .rc-slider-mark-text-active {
+    color: #888;
+}
+
+.settings-eq .rc-slider-mark-text {
+    white-space: nowrap;
+}
+
+.settings-eq__value {
+    margin-left: 4px;
+    color: #ddd;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+.settings-eq__bands-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.settings-eq__preset {
+    padding: 5px 8px;
+    border: 1px solid #303030;
+    border-radius: 6px;
+    background: #161616;
+    color: #ddd;
+    font: inherit;
+    font-size: 13px;
+}
+
+.settings-eq__preset:disabled {
+    cursor: default;
+}
+
+.settings-eq__bands {
+    display: grid;
+    grid-template-columns: repeat(10, 1fr);
+    max-width: 560px;
+    padding: 4px 0;
+}
+
+.settings-eq__band {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.settings-eq__band .settings-eq__value {
+    margin: 0;
+    font-size: 11.5px;
+    color: #aaa;
+}
+
+.settings-eq__band-slider {
+    height: 150px;
+}
+
+.settings-eq__hz {
+    color: #888;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Server ---------- */

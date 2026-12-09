@@ -10,7 +10,7 @@ members = [
 
 # The desktop app's version; music-core uses it too, so its User-Agent names a real release.
 [workspace.package]
-version = "0.13.3"
+version = "0.14.0"
 
 # Shared so the desktop app, the core and (later) the server agree on versions.
 [workspace.dependencies]

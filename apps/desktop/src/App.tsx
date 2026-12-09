@@ -27,6 +27,7 @@ import { usePersistPlayback } from "./use-persist-playback";
 import { usePlayerActions } from "./use-player-actions";
 import { useRestorePlayback } from "./use-restore-playback";
 import { useServerPrefetch } from "./use-server-prefetch";
+import { useLoudnessLibrary, useLoudnessPrefetch } from "./use-loudness-prefetch";
 import { refreshCollectionsQuietly } from "./stores/collections-store";
 import { refreshDeletedSongs } from "./stores/deleted-songs-store";
 import { hasServer } from "./settings";
@@ -120,6 +121,8 @@ function App() {
     useKeyboardShortcuts(controller, actions);
     useMediaSession(controller, actions);
     useServerPrefetch(controller);
+    useLoudnessPrefetch(controller);
+    useLoudnessLibrary();
     // Server mode: share what plays here, and take commands from other devices.
     useServerPlaybackSync(controller);
     useEffect(() => handleRemoteCommands(controller, actions.player.togglePlayback), [controller, actions]);

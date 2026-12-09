@@ -264,6 +264,13 @@ export const VisualizerIcon = ({ className }: IconProps) => (
     </svg>
 );
 
+/** Three faders: the equalizer. */
+export const EqualizerIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <path d="M6 4v6M6 14v6M12 4v2M12 10v10M18 4v10M18 18v2M4 12h4M10 8h4M16 16h4" />
+    </svg>
+);
+
 export const VisualizerMirroredIcon = ({ className }: IconProps) => (
     <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
         <path d="M4 10v4M9 5v14M14 8v8M19 3v18" />

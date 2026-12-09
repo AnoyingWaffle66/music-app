@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { FolderIcon } from "../../components/icons/icons";
 import { useLibraryStore } from "../../stores/library-store";
 import { setActiveSettingsSection, useSettingsNavStore } from "../../stores/ui-store";
+import { EqualizerSection } from "./EqualizerSection";
 import { IdleModeSection } from "./IdleModeSection";
 import { SETTINGS_SECTIONS, settingsSectionDomId, type SettingsSectionId } from "./settings-sections";
 import { PeerSection } from "./PeerSection";
@@ -132,6 +133,8 @@ export function SettingsPage() {
             <PeerSection />
 
             <IdleModeSection />
+
+            <EqualizerSection />
 
             <VisualizerSection />
 

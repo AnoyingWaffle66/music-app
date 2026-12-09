@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import type { Track } from "@music/shared-types";
 import type { PlaybackControllerDesktop, PlaybackSnapshot } from "./playback-controller";
 import { isServerTrack } from "./stores/library-store";
 import { usePlaybackSelector } from "./use-playback";
@@ -11,6 +12,15 @@ const PREFETCH_COUNT = 2;
 const PREFETCH_DELAY_MS = 1500;
 
 const selectQueueVersion = (snapshot: PlaybackSnapshot) => ({ queueVersion: snapshot.queueVersion });
+
+/** The songs that play next, in order: "Add to queue" songs first. */
+export function upcomingTracks(controller: PlaybackControllerDesktop): Track[] {
+    const queue = controller.queue;
+    return [
+        ...queue.getPriorityEntries().map(entry => entry.track),
+        ...queue.getTracks().slice(queue.getCurrentIndex() + 1),
+    ];
+}
 
 /**
  * Downloads the next few server songs in the queue ahead of time, so they
@@ -24,12 +34,7 @@ export function useServerPrefetch(controller: PlaybackControllerDesktop): void {
         const timer = setTimeout(() => {
             const count = PREFETCH_COUNT;
 
-            const queue = controller.queue;
-            const upcoming = [
-                ...queue.getPriorityEntries().map(entry => entry.track),
-                ...queue.getTracks().slice(queue.getCurrentIndex() + 1),
-            ];
-            const uris = upcoming
+            const uris = upcomingTracks(controller)
                 .filter(isServerTrack)
                 .slice(0, count)
                 .map(track => track.uri);

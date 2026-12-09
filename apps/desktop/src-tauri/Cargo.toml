@@ -56,3 +56,5 @@ keyring = { version = "3", features = [
     "tokio",
     "crypto-rust",
 ] }
+# Measuring how loud each song is (EBU R128), for volume normalization.
+ebur128 = "0.1.11"

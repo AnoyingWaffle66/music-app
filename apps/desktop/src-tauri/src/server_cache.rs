@@ -269,6 +269,17 @@ impl ServerCache {
         }
     }
 
+    /// Where `uri` is on this device right now, if it is. Never downloads.
+    pub fn local_path(&self, uri: &str) -> Option<PathBuf> {
+        match parse_server_uri(uri) {
+            None => Some(PathBuf::from(uri)).filter(|path| path.is_file()),
+            Some((id, extension)) => self
+                .local_file(id)
+                .or_else(|| Self::saved_in(&self.pinned_dir, id, extension))
+                .or_else(|| Self::saved_in(&self.tracks_dir, id, extension)),
+        }
+    }
+
     /// What the player opens for `uri`: like [`Self::resolve`], but a server
     /// song still downloading is played as it arrives, not after.
     pub async fn resolve_playable(self: &Arc<Self>, uri: &str) -> Result<Playable, String> {
