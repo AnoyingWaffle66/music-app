@@ -3567,6 +3567,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "music-audio"
+version = "0.14.0"
+dependencies = [
+ "blake3",
+ "ebur128",
+ "serde",
+ "serde_json",
+ "symphonia",
+]
+
+[[package]]
 name = "music-core"
 version = "0.14.0"
 dependencies = [
@@ -3591,6 +3602,7 @@ name = "music-mobile"
 version = "0.1.0"
 dependencies = [
  "jni 0.21.1",
+ "music-audio",
  "music-core",
  "music-peer",
  "serde",
@@ -3633,10 +3645,10 @@ version = "0.14.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
- "ebur128",
  "fs4",
  "getrandom 0.3.4",
  "keyring",
+ "music-audio",
  "music-core",
  "music-peer",
  "reqwest",

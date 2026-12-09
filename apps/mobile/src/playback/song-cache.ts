@@ -78,6 +78,24 @@ export function localSong(track: Track): string | null {
     return null;
 }
 
+/**
+ * Every place the song's file may be, there or not: for measuring the whole
+ * library (Settings > Equalizer), which skips the ones that aren't. Made from
+ * the names alone, so thousands of songs cost no disk reads here.
+ */
+export function songFilePlaces(track: Track): string[] {
+    const inFolder = folderPath(track.id);
+    if (inFolder) return [fileUri(inFolder)];
+    const keptDir = kept.uri.endsWith("/") ? kept.uri : `${kept.uri}/`;
+    const cachedDir = cached.uri.endsWith("/") ? cached.uri : `${cached.uri}/`;
+    return COPIES.flatMap(copy => [keptDir + fileName(track, copy), cachedDir + fileName(track, copy)]);
+}
+
+/** The song's file once it's all downloaded, if it's downloading now. */
+export function downloadingFile(track: Track): Promise<string> | null {
+    return inFlight.get(track.id)?.file ?? null;
+}
+
 export function isKept(track: Track): boolean {
     return folderPath(track.id) !== null || COPIES.some(copy => keptFile(track, copy).exists);
 }

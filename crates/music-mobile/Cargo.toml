@@ -17,3 +17,5 @@ tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "s
 jni = "0.21"
 # Syncing with the person's other devices on the same network.
 music-peer.workspace = true
+# Settings > Equalizer, as on the desktop.
+music-audio.workspace = true

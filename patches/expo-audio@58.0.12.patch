@@ -108,3 +108,82 @@ index 6c81fce3dd518d3b82e3280940a001c7be84dd0a..3714522e947c8d32818fcb455151c4ef
 +    private const val UNMUTE_FOCUS_GRACE_MS = 3_000L
    }
  }
+diff --git a/android/src/main/java/expo/modules/audio/AudioPlaylist.kt b/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+index bf3f9c5..80167d6 100644
+--- a/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
++++ b/android/src/main/java/expo/modules/audio/AudioPlaylist.kt
+@@ -5,18 +5,57 @@ import androidx.media3.common.AudioAttributes
+ import androidx.media3.common.MediaItem
+ import androidx.media3.common.PlaybackException
+ import androidx.media3.common.Player
++import androidx.media3.common.audio.AudioProcessor
+ import androidx.media3.common.util.UnstableApi
++import androidx.media3.exoplayer.DefaultRenderersFactory
+ import androidx.media3.exoplayer.ExoPlayer
++import androidx.media3.exoplayer.RenderersFactory
++import androidx.media3.exoplayer.audio.AudioSink
++import androidx.media3.exoplayer.audio.DefaultAudioSink
+ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+ import androidx.media3.datasource.DataSource
+ import androidx.media3.session.MediaSession
+ import expo.modules.audio.service.AudioPlaybackServiceConnection
+ import expo.modules.kotlin.AppContext
+ import java.lang.ref.WeakReference
++import java.util.function.Consumer
++import java.util.function.Supplier
+ 
+ private const val PLAYLIST_STATUS_UPDATE = "playlistStatusUpdate"
+ private const val TRACK_CHANGED = "trackChanged"
+ 
++/**
++ * The app's equalizer (MusicCore's EqualizerHook), if the app has one. It is
++ * found by name, so expo-audio needs nothing of it to build.
++ */
++private val equalizerHook: Any? by lazy {
++  runCatching { Class.forName("expo.modules.musiccore.EqualizerHook").getField("INSTANCE").get(null) }.getOrNull()
++}
++
++/** Players whose sound goes through the equalizer. */
++@UnstableApi
++private fun equalizerRenderers(context: Context): RenderersFactory = object : DefaultRenderersFactory(context) {
++  override fun buildAudioSink(
++    context: Context,
++    enableFloatOutput: Boolean,
++    enableAudioTrackPlaybackParams: Boolean
++  ): AudioSink? {
++    val equalizer = (equalizerHook as? Supplier<*>)?.get() as? AudioProcessor
++      ?: return super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
++    return DefaultAudioSink.Builder(context)
++      .setEnableFloatOutput(enableFloatOutput)
++      .setEnableAudioOutputPlaybackParameters(enableAudioTrackPlaybackParams)
++      .setAudioProcessors(arrayOf(equalizer))
++      .build()
++  }
++}
++
++/** Tells the equalizer the playlist moved to another song. */
++@Suppress("UNCHECKED_CAST")
++private fun equalizerTrackChanged(mediaItem: MediaItem?) {
++  (equalizerHook as? Consumer<String?>)?.accept(mediaItem?.localConfiguration?.uri?.toString())
++}
++
+ @UnstableApi
+ class AudioPlaylist(
+   context: Context,
+@@ -25,7 +64,7 @@ class AudioPlaylist(
+   updateInterval: Double,
+   dataSourceFactory: DataSource.Factory
+ ) : BaseAudioPlayer(
+-  player = ExoPlayer.Builder(context)
++  player = ExoPlayer.Builder(context, equalizerRenderers(context))
+     .setLooper(context.mainLooper)
+     .setAudioAttributes(AudioAttributes.DEFAULT, false)
+     .setHandleAudioBecomingNoisy(true)
+@@ -98,6 +137,7 @@ class AudioPlaylist(
+   }
+ 
+   override fun onMediaItemChanged(mediaItem: MediaItem?, reason: Int) {
++    equalizerTrackChanged(mediaItem)
+     val currentIndex = ref.currentMediaItemIndex
+     if (currentIndex != previousMediaItemIndex) {
+       emitTrackChanged(previousMediaItemIndex, currentIndex)

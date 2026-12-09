@@ -7,6 +7,7 @@ import { readJson, writeJson } from "../platform/storage";
 import { settings, updateSettings } from "../settings";
 import { notify } from "../ui/toast-store";
 import { ensureCover } from "./covers";
+import { measureSoon, readyToPlay } from "./equalizer";
 import { ensureSong, localSong } from "./song-cache";
 
 /**
@@ -316,11 +317,14 @@ export class PlayerController implements SyncedPlayer {
     private prefetch(): void {
         const token = this.loadToken;
         const wanted = [this.peekNext(), this.peekPrevious()].filter((track): track is Track => track !== null);
+        // Measured before they play (volume normalization), the ones here now right away.
+        measureSoon(wanted);
 
         for (const track of wanted) {
             if (localSong(track)) continue;
             void ensureSong(track, { ahead: true })
                 .then(() => {
+                    measureSoon([track]);
                     if (token === this.loadToken) this.syncNeighbours();
                 })
                 .catch(() => {
@@ -403,6 +407,10 @@ export class PlayerController implements SyncedPlayer {
             this.emit();
             return;
         }
+        if (token !== this.loadToken) return;
+
+        // With volume normalization on, measured first so it starts at its level.
+        uri = await readyToPlay(track, uri);
         if (token !== this.loadToken) return;
 
         if (skipped > 0)

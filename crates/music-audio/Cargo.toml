@@ -1,0 +1,26 @@
+[package]
+name = "music-audio"
+version.workspace = true
+description = "Equalizer and volume normalization, shared by the desktop app and the phone"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+blake3 = "1"
+# Measuring how loud each song is (EBU R128).
+ebur128 = "0.1.11"
+# Decoding songs to measure them: the formats the apps play.
+symphonia = { version = "0.5", default-features = false, features = [
+    "aac",
+    "alac",
+    "flac",
+    "isomp4",
+    "mp3",
+    "ogg",
+    "vorbis",
+    "wav",
+    "aiff",
+    "pcm",
+] }

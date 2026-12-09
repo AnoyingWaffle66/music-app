@@ -8,3 +8,5 @@
 # Its unzip (commons-compress) makes zip extra-field classes by reflection.
 -keep class org.apache.commons.compress.** { *; }
 -dontwarn org.apache.commons.compress.**
+# expo-audio's player finds the equalizer by name (see the expo-audio patch).
+-keep class expo.modules.musiccore.EqualizerHook { *; }

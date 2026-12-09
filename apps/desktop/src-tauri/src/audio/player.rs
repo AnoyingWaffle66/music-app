@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::effects::{EffectsHandle, EffectsSettings, EffectsSource};
-use super::loudness::{Loudness, LoudnessAnalyzer};
+use music_audio::loudness::{Loudness, LoudnessAnalyzer};
 use super::tap::{SampleTap, TappedSource};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::thread;

@@ -36,6 +36,9 @@ dependencies {
   implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
   // Android's trash dialog is started for a result (IntentSenderRequest).
   implementation 'androidx.activity:activity:1.8.0'
+  // The equalizer is an audio processor in expo-audio's player (see the
+  // expo-audio patch): the same Media3 as expo-audio.
+  implementation 'androidx.media3:media3-common:1.11.1'
 }
 
 // music-core (Rust) for the phone: library scan, track ids, covers,

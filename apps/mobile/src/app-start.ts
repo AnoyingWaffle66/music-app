@@ -15,6 +15,7 @@ import { syncDownloads } from "./offline/downloads";
 import { applySavedDownloadPause } from "./online/download-pause";
 import { startOnline } from "./online/local-online";
 import { player } from "./playback/controller";
+import { startEqualizer } from "./playback/equalizer";
 import { events } from "./server/events";
 import { hasServer, onConnected, serverClient, startSession, useSession } from "./server/session";
 import { runSync } from "./server/sync";
@@ -32,6 +33,7 @@ export function startApp(): () => void {
     restoreWhenLibraryLoads();
     startOnline();
     void applySavedDownloadPause();
+    const stopEqualizer = startEqualizer();
     resumeImports();
 
     // Syncing with the person's other devices, if it's on: their changes
@@ -73,6 +75,7 @@ export function startApp(): () => void {
     const stopSession = startSession();
 
     return () => {
+        stopEqualizer();
         stopPeer();
         stopPeerFiles();
         stopPeerOnline();

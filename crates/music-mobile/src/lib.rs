@@ -10,6 +10,7 @@
 //! out (opening the Spotify login) reach Kotlin through the listener's
 //! `onEvent(name, json)`.
 
+mod audio;
 mod peer;
 
 use std::{
@@ -120,6 +121,7 @@ fn create(setup: Setup, events: Events) -> Result<Core, String> {
     // Building reqwest clients needs no runtime, but configure() does.
     let online = OnlineService::with_tools(tools, setup.cache_dir.join("downloads"))?;
     let spotify = SpotifyClient::new(setup.data_dir.join("spotify.json"))?;
+    audio::init(&setup.data_dir);
 
     Ok(Core {
         runtime,
@@ -151,6 +153,9 @@ fn dispatch(core: &Core, method: &str, args: Value) -> Result<Value, Value> {
     let spotify = &core.spotify;
 
     if let Some(answer) = peer::dispatch(core, method, &args) {
+        return answer;
+    }
+    if let Some(answer) = audio::dispatch(method, &args) {
         return answer;
     }
 

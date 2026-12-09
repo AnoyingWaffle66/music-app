@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { readJson, writeJson } from "./platform/storage";
 import type { SongQuality } from "@music/api-client";
+import { DEFAULT_AUDIO_EFFECTS, isAudioEffectsSettings, type AudioEffectsSettings } from "@music/shared-types";
 
 /**
  * The server this phone joined: the user's account on a Linux machine,
@@ -62,6 +63,8 @@ export interface Settings {
     spotifyClientId: string | null;
     /** The phone's own downloads (no server connected) are paused. */
     downloadsPaused: boolean;
+    /** Settings > Equalizer, as on the desktop. */
+    audioEffects: AudioEffectsSettings;
 }
 
 const KEY = "music-settings";
@@ -83,12 +86,19 @@ const DEFAULTS: Settings = {
     toastPosition: "top",
     spotifyClientId: null,
     downloadsPaused: false,
+    audioEffects: DEFAULT_AUDIO_EFFECTS,
 };
 
-export const useSettings = create<Settings>(() => ({
-    ...DEFAULTS,
-    ...readJson<Partial<Settings>>(KEY, {}),
-}));
+export const useSettings = create<Settings>(() => {
+    const stored = readJson<Partial<Settings>>(KEY, {});
+    // Equalizer settings that don't make sense are reset on their own.
+    const audioEffects = { ...DEFAULT_AUDIO_EFFECTS, ...stored.audioEffects };
+    return {
+        ...DEFAULTS,
+        ...stored,
+        audioEffects: isAudioEffectsSettings(audioEffects) ? audioEffects : DEFAULT_AUDIO_EFFECTS,
+    };
+});
 
 export function settings(): Settings {
     return useSettings.getState();

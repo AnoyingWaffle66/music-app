@@ -1,11 +1,17 @@
 //! How loud each song is (EBU R128 integrated loudness), for volume
 //! normalization. Songs are measured on a background thread, by decoding the
-//! whole file, and the results are kept in `<app data>/loudness.json` so each
-//! song is measured once.
+//! whole file, and the results are kept in a file (`loudness.json` in the
+//! app's data) so each song is measured once.
 
 use ebur128::{EbuR128, Mode};
-use rodio::{Decoder, Source};
 use serde::{Deserialize, Serialize};
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as DecodeError;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -18,8 +24,6 @@ const MAX_BOOST_DB: f64 = 12.0;
 const MAX_CUT_DB: f64 = 15.0;
 /// Turning a song up stops where its loudest peak reaches this (−1 dBFS).
 const PEAK_CEILING_DB: f64 = -1.0;
-/// Frames decoded before handing them to the meter.
-const CHUNK_FRAMES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,32 +64,71 @@ pub fn normalization_gain_db(loudness: &Loudness, target_lufs: f64) -> f64 {
 
 /// Measures a whole file.
 pub fn measure(path: &Path) -> Result<Loudness, String> {
+    let text = |error: DecodeError| error.to_string();
     let file = File::open(path).map_err(|error| error.to_string())?;
-    let mut decoder = Decoder::try_from(file).map_err(|error| error.to_string())?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        hint.with_extension(extension);
+    }
+    let mut format = symphonia::default::get_probe()
+        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+        .map_err(text)?
+        .format;
+    let track = format
+        .tracks()
+        .iter()
+        .find(|track| track.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or("The file has no audio")?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(text)?;
 
-    let channels = decoder.channels().get();
-    let rate = decoder.sample_rate().get();
-    let mut meter = EbuR128::new(u32::from(channels), rate, Mode::I | Mode::SAMPLE_PEAK)
-        .map_err(|error| error.to_string())?;
-
-    let chunk = CHUNK_FRAMES * usize::from(channels);
-    let mut samples: Vec<f32> = Vec::with_capacity(chunk);
+    let mut meter: Option<(EbuR128, usize)> = None;
+    let mut samples: Option<SampleBuffer<f32>> = None;
     loop {
-        samples.clear();
-        samples.extend(decoder.by_ref().take(chunk).map(|sample| sample as f32));
-        // The meter only takes whole frames.
-        let whole = samples.len() - samples.len() % usize::from(channels);
-        if whole > 0 {
-            meter.add_frames_f32(&samples[..whole]).map_err(|error| error.to_string())?;
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            // The end of the file.
+            Err(DecodeError::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(DecodeError::ResetRequired) => break,
+            Err(error) => return Err(error.to_string()),
+        };
+        if packet.track_id() != track_id {
+            continue;
         }
-        if samples.len() < chunk {
-            break;
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            // A damaged packet: skipped, as a player would.
+            Err(DecodeError::DecodeError(_)) => continue,
+            Err(error) => return Err(error.to_string()),
+        };
+
+        let spec = *decoded.spec();
+        let channels = spec.channels.count();
+        if meter.is_none() {
+            let created = EbuR128::new(channels as u32, spec.rate, Mode::I | Mode::SAMPLE_PEAK)
+                .map_err(|error| error.to_string())?;
+            meter = Some((created, channels));
         }
+        let Some((meter, meter_channels)) = meter.as_mut() else { continue };
+        // A change of channel count mid-file (rare) can't be measured on: skipped.
+        if channels != *meter_channels {
+            continue;
+        }
+        if samples.as_ref().is_none_or(|buffer| buffer.capacity() < decoded.capacity() * channels) {
+            samples = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+        }
+        let Some(buffer) = samples.as_mut() else { continue };
+        buffer.copy_interleaved_ref(decoded);
+        meter.add_frames_f32(buffer.samples()).map_err(|error| error.to_string())?;
     }
 
+    let (meter, channels) = meter.ok_or("The file has no audio")?;
     let integrated_lufs = meter.loudness_global().map_err(|error| error.to_string())?;
     let mut sample_peak = 0f64;
-    for channel in 0..u32::from(channels) {
+    for channel in 0..channels as u32 {
         sample_peak = sample_peak.max(meter.sample_peak(channel).map_err(|error| error.to_string())?);
     }
     Ok(Loudness { integrated_lufs, sample_peak })

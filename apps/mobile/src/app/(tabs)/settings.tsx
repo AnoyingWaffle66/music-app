@@ -14,6 +14,7 @@ import { deviceName, serverClient, useSession } from "../../server/session";
 import { usePeerSession } from "../../peer/peer-session";
 import { settings, updateSettings, useSettings } from "../../settings";
 import { Button } from "../../ui/Button";
+import { EqualizerSettings } from "../../ui/EqualizerSettings";
 import { formatBytes, songCount } from "../../ui/format";
 import { promptText } from "../../ui/prompt-store";
 import { notify, previewToast } from "../../ui/toast-store";
@@ -365,6 +366,10 @@ export default function SettingsScreen() {
                     With no touch for that long while a song plays, the player shows just the artwork, title and progress. Touch to bring the
                     controls back.
                 </Text>
+            </Section>
+
+            <Section title="Equalizer">
+                <EqualizerSettings />
             </Section>
 
             <Section title="Messages">
