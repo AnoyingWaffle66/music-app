@@ -7,6 +7,7 @@ import { LOCAL_USER_ID, switchCollections, userLibraryFile } from "../library/co
 import { forgetDeletedSongs, type DeletedSong } from "../library/deleted-songs";
 import { confirmMusicFolder, fileUri, folderPath, safeRelativePath } from "../library/folder";
 import { forgetLibrary, refreshLibrary } from "../library/library-store";
+import { forgetLibraryStatus } from "./library-status";
 import { player } from "../playback/controller";
 import { localSong, removeAllSongs } from "../playback/song-cache";
 import { readJson, storage, writeJson } from "../platform/storage";
@@ -113,6 +114,7 @@ export async function forgetServerData(serverId: string): Promise<void> {
 
     switchCollections();
     forgetLibrary();
+    forgetLibraryStatus();
     await refreshLibrary();
 }
 

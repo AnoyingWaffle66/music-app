@@ -122,6 +122,11 @@ export const libraryStatusSchema = z.object({
     /** Unix ms of the last finished scan. */
     scannedAt: z.number().nullable(),
     error: z.string().nullable(),
+    /**
+     * Why the music folder can't be read right now (e.g. a network drive
+     * that dropped out). Absent from servers before 0.12.2.
+     */
+    folderProblem: z.string().nullish(),
 });
 export type LibraryStatus = z.infer<typeof libraryStatusSchema>;
 

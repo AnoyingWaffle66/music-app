@@ -11,6 +11,7 @@ import {
     setSongQuality,
     refreshServer,
     removeOtherDevice,
+    restartServer,
     renameThisDevice,
     setUpServer,
     stepLabel,
@@ -226,6 +227,7 @@ function ConnectedServer() {
     const status = useServerSession(state => state.status);
     const error = useServerSession(state => state.error);
     const version = useServerSession(state => state.info?.version);
+    const folderProblem = useServerSession(state => state.library?.folderProblem ?? null);
 
     useEffect(() => {
         void refreshServer();
@@ -268,9 +270,23 @@ function ConnectedServer() {
                         Try again
                     </button>
                 )}
+                {status.kind === "online" && (
+                    <button
+                        className="button button--secondary"
+                        onClick={() => void restartServer().then(ok => ok && notify("Server restarted"))}
+                    >
+                        Restart server
+                    </button>
+                )}
             </div>
 
             {error && <p className="page__error">{error}</p>}
+
+            {folderProblem && status.kind === "online" && (
+                <p className="page__error">
+                    {folderProblem} If the songs don't come back once the drive is remounted, restart the server.
+                </p>
+            )}
 
             <SyncStatus />
 

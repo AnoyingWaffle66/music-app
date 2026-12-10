@@ -309,18 +309,59 @@ fn save_library_index(
 /// Scans `path` for supported audio files and returns their tracks, sorted
 /// by title. `index_path` caches each file's track by mtime and size, so
 /// unchanged files aren't read again. Blocking: reads every new file.
+/// Why the music folder at `path` can't be read right now, in words for
+/// the user, or None when it can. A network drive that dropped out shows up
+/// here as a stale file handle or a lost connection.
+pub fn folder_problem(path: &Path) -> Option<String> {
+    match std::fs::read_dir(path) {
+        Ok(_) => None,
+        Err(error) => Some(describe_folder_error(path, &error)),
+    }
+}
+
+/// `ESTALE` and `ENOTCONN`: a network drive (NFS, SMB, sshfs) that lost
+/// its connection to the machine sharing it.
+fn is_lost_mount(error: &std::io::Error) -> bool {
+    let Some(code) = error.raw_os_error() else { return false };
+
+    if cfg!(target_os = "linux") || cfg!(target_os = "android") {
+        code == 116 || code == 107
+    } else if cfg!(target_os = "macos") {
+        code == 70 || code == 57
+    } else {
+        false
+    }
+}
+
+fn describe_folder_error(path: &Path, error: &std::io::Error) -> String {
+    let folder = path.display();
+
+    if is_lost_mount(error) {
+        return format!(
+            "The music folder {} is on a network drive that stopped responding ({}).              Remount the drive on the server; the songs come back by themselves once it's reachable.",
+            folder, error
+        );
+    }
+
+    match error.kind() {
+        std::io::ErrorKind::NotFound => format!(
+            "The music folder {} doesn't exist. If it's on a drive, check that the drive is mounted.",
+            folder
+        ),
+        std::io::ErrorKind::PermissionDenied => format!("No permission to read the music folder {}.", folder),
+        _ if path.exists() && !path.is_dir() => format!("The music folder {} isn't a folder.", folder),
+        _ => format!("Can't read the music folder {}: {}", folder, error),
+    }
+}
+
 pub fn scan_music_folder(
     path: String,
     index_path: PathBuf,
 ) -> Result<Vec<Track>, String> {
     let root = PathBuf::from(&path);
 
-    if !root.exists() {
-        return Err(format!("Directory does not exist: {}", path));
-    }
-
-    if !root.is_dir() {
-        return Err(format!("Path is not a directory: {}", path));
+    if let Some(problem) = folder_problem(&root) {
+        return Err(problem);
     }
 
     // Walking is cheap (directory reads + stat); tag parsing is the

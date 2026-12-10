@@ -69,13 +69,16 @@ impl AppState {
             self.library.set_problem(Some(conflict));
             self.library.configure(None, false);
         } else if let Err(error) = std::fs::create_dir_all(library) {
-            let problem = format!("Couldn't create the library folder {}: {}", library.display(), error);
-            eprintln!("{}", problem);
-            self.library.set_problem(Some(problem));
+            // E.g. a network drive that's down: use the folder anyway, so the
+            // folder checks report it and pick it up once it's back.
+            eprintln!("Couldn't create the library folder {}: {}", library.display(), error);
+            self.library.configure(Some(library.clone()), true);
         } else {
             self.library.set_problem(None);
             self.library.configure(Some(library.clone()), true);
         }
+
+        self.library.start_folder_checks();
 
         self.online.configure(
             Some(settings::NAMING_TEMPLATE.to_string()),

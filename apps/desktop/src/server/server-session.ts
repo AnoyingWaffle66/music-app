@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
-import { ApiClient, ApiError, type LibraryStatus, type ServerDevice, type ServerInfo, type SongQuality } from "@music/api-client";
+import { ApiClient, ApiError, libraryStatusSchema, type LibraryStatus, type ServerDevice, type ServerInfo, type SongQuality } from "@music/api-client";
 import { loadSettings, mergeSettings, type ServerConnection } from "../settings";
 import { confirmDialog, notify, promptDialog } from "../stores/ui-store";
 
@@ -69,11 +69,13 @@ const get = useServerSession.getState;
 const STEP_LABELS: Record<string, string> = {
     connecting: "Connecting…",
     installing: "Installing the server…",
+    updating: "Updating the server…",
     starting: "Starting the server…",
     pairing: "Pairing this device…",
     choosingLibrary: "Choosing the music folder…",
     checkingIdentity: "Checking the server's identity…",
     movingLibrary: "Moving the music folder…",
+    restarting: "Restarting the server…",
 };
 
 export function stepLabel(step: string): string {
@@ -568,7 +570,8 @@ export async function refreshServer(): Promise<void> {
     try {
         const client = await serverClient();
         const [info, devices, library] = await Promise.all([client.info(), client.devices(), client.libraryStatus()]);
-        set({ info, devices, library, error: null });
+        set({ info, devices, error: null });
+        applyLibraryStatus(library);
 
         if (library.scanning) void waitForScan();
     } catch (error) {
@@ -682,6 +685,49 @@ export async function changeServerLibraryDir(): Promise<boolean> {
         }
         return false;
     }
+}
+
+/** Restarts the server over SSH (e.g. after its music drive was remounted). */
+export async function restartServer(): Promise<boolean> {
+    set({ status: { kind: "connecting", step: "restarting" } });
+
+    try {
+        await invoke("ssh_restart_server");
+        set({ status: { kind: "online" }, error: null });
+        restartEvents();
+        await refreshServer();
+        await reloadLibrary();
+        return true;
+    } catch (error) {
+        const connected = await invoke<boolean>("ssh_connected").catch(() => false);
+        if (connected) {
+            set({ status: { kind: "online" }, error: `Couldn't restart the server: ${describeServerError(error)}` });
+            restartEvents();
+        } else {
+            set({ status: { kind: "online" } });
+            connectionLost(describeServerError(error));
+        }
+        return false;
+    }
+}
+
+/** How long a warning that the music folder dropped out stays up. */
+const FOLDER_PROBLEM_TOAST_MS = 12_000;
+
+/**
+ * A `library` event: the server's library status. Warns once when its
+ * music folder stops being readable (e.g. a network drive dropped out).
+ */
+export function applyLibraryStatus(payload: unknown): void {
+    const parsed = libraryStatusSchema.safeParse(payload);
+    if (!parsed.success) return;
+
+    const library = parsed.data;
+    const before = get().library?.folderProblem ?? null;
+
+    set({ library });
+
+    if (library.folderProblem && !before) notify(library.folderProblem, FOLDER_PROBLEM_TOAST_MS);
 }
 
 // ---------- Songs saved on this device ----------

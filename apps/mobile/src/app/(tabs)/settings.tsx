@@ -10,6 +10,7 @@ import { leaveServer, resetLeaving, useLeaving, type LeaveChoice } from "../../s
 import { runSync, useSync } from "../../server/sync";
 import { uploadFromPhone, useUploads } from "../../online/upload";
 import { CACHE_LIMITS_MB, clearCache, storageUse, trimCache, type StorageUse } from "../../playback/song-cache";
+import { useServerFolderProblem } from "../../server/library-status";
 import { deviceName, serverClient, useSession } from "../../server/session";
 import { usePeerSession } from "../../peer/peer-session";
 import { settings, updateSettings, useSettings } from "../../settings";
@@ -48,6 +49,7 @@ export default function SettingsScreen() {
     const folderSongs = useFolder(state => state.paths.size);
     const permission = useFolder(state => state.permission);
     const sync = useSync();
+    const folderProblem = useServerFolderProblem(state => state.problem);
     const leaving = useLeaving();
     const peer = useSettings(state => state.peer);
     // A number, not a list: a new `[]` each time would re-render forever.
@@ -209,6 +211,12 @@ export default function SettingsScreen() {
                         <Line label="Address" value={`${server.user}@${server.host}`} />
                         {serverVersion && <Line label="Version" value={`v${serverVersion}`} />}
                         <Line label="Status" value={statusText} />
+                        {folderProblem && (
+                            <Text style={[styles.note, { color: colors.warning }]}>
+                                {folderProblem} If the songs don&apos;t come back once the drive is remounted, restart the
+                                server from the computer (Settings → Server).
+                            </Text>
+                        )}
                         {sync.running && (
                             <Line
                                 label="Syncing"

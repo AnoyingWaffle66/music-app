@@ -14,6 +14,7 @@ import { player } from "../playback/controller";
 import { notify } from "../ui/toast-store";
 import { applyPlaybackEvent, applyPresenceEvent, loadDevices, runRemoteCommand } from "./devices";
 import { refreshHistory } from "./history";
+import { applyLibraryStatus, loadLibraryStatus } from "./library-status";
 import { settings } from "../settings";
 import { forgetServerData } from "./leave";
 import { connectionLost, hasServer, serverClient, useSession } from "./session";
@@ -33,6 +34,7 @@ function reloadLibrarySoon(): void {
 /** Everything that may have changed while not listening. */
 function catchUp(): void {
     reloadLibrarySoon();
+    void loadLibraryStatus();
     void loadCollections().then(() => syncDownloads());
     void loadDevices();
     void syncServerDownloads();
@@ -49,6 +51,7 @@ async function handle(event: ServerEvent): Promise<void> {
             catchUp();
             return;
         case "library":
+            applyLibraryStatus(event.payload);
             reloadLibrarySoon();
             return;
         case "collections": {

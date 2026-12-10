@@ -173,18 +173,17 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
         }
     }
 
-    progress(&app, "installing");
-
+    // Still "connecting" while checking the installed server: "installing"
+    // or "updating" only shows when the program is actually replaced.
     let program = program(&app);
     let ready = session
         .ensure_server(
             program.as_ref().map(|(bytes, hash)| (bytes.as_slice(), hash.as_str())),
             request.library_dir.as_deref(),
             setting_up,
+            |step| progress(&app, step),
         )
         .await?;
-
-    progress(&app, "starting");
 
     let handle = session.handle.clone();
     let (tunnel_port, tunnel) = open_tunnel(handle, ready.port).await?;
@@ -192,8 +191,14 @@ pub async fn ssh_connect(app: AppHandle, request: ConnectRequest, state: State<'
     let url = live.url();
 
     // Already running (the usual case): leave it be. Otherwise start it.
-    if ready.start_if_down && !answers(&health_client()?, &url).await {
-        live.session.start_server().await?;
+    let up = answers(&health_client()?, &url).await;
+
+    if !up {
+        progress(&app, "starting");
+
+        if ready.start_if_down {
+            live.session.start_server().await?;
+        }
     }
 
     wait_until_up(&url).await?;
@@ -269,6 +274,16 @@ pub async fn ssh_set_library_dir(path: String, state: State<'_, Arc<SshState>>) 
     wait_until_up(&live.url()).await?;
 
     Ok(library.path)
+}
+
+/// Restarts the server over SSH and waits until it answers again.
+#[tauri::command]
+pub async fn ssh_restart_server(state: State<'_, Arc<SshState>>) -> Result<(), SshError> {
+    let current = state.current.lock().await;
+    let live = current.as_ref().ok_or_else(|| SshError::other("Not connected to the server."))?;
+
+    live.session.restart_server().await?;
+    wait_until_up(&live.url()).await
 }
 
 /// Whether the connection (and so the tunnel) is up.

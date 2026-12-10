@@ -25,6 +25,12 @@ use crate::now_ms;
 /// is many events).
 const WATCH_DEBOUNCE: Duration = Duration::from_secs(3);
 
+/// How often the library folder is checked: a network drive can drop out
+/// (a stale NFS mount) while the server runs.
+const FOLDER_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// A check taking longer than this means the drive stopped answering.
+const FOLDER_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Files the server writes while receiving an upload; never scanned.
 pub const UPLOAD_TEMP_PREFIX: &str = ".upload-";
 
@@ -38,6 +44,9 @@ pub struct LibraryStatus {
     pub scanned_at: Option<i64>,
     /// Why the last scan failed, if it did.
     pub error: Option<String>,
+    /// Why the library folder can't be read right now (e.g. a network drive
+    /// that dropped out), if it can't. The songs found before stay listed.
+    pub folder_problem: Option<String>,
 }
 
 #[derive(Default)]
@@ -50,6 +59,7 @@ struct Snapshot {
     scanning: bool,
     scanned_at: Option<i64>,
     error: Option<String>,
+    folder_problem: Option<String>,
 }
 
 pub struct Library {
@@ -59,6 +69,10 @@ pub struct Library {
     /// Set when another scan is wanted while one runs; it runs once more.
     rescan: AtomicBool,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    /// Whether the folder is to be watched (see `configure`).
+    watching: AtomicBool,
+    /// A folder check is running (it may hang on a drive that stopped answering).
+    checking: Arc<AtomicBool>,
     /// Told whenever the songs change (scan, upload, removal).
     on_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -79,6 +93,8 @@ impl Library {
             index_path,
             rescan: AtomicBool::new(false),
             watcher: Mutex::new(None),
+            watching: AtomicBool::new(false),
+            checking: Arc::new(AtomicBool::new(false)),
             on_change: Mutex::new(None),
         })
     }
@@ -112,6 +128,7 @@ impl Library {
             track_count: snapshot.tracks.len(),
             scanned_at: snapshot.scanned_at,
             error: snapshot.error.clone(),
+            folder_problem: snapshot.folder_problem.clone(),
         }
     }
 
@@ -149,11 +166,95 @@ impl Library {
             changed
         };
 
+        self.watching.store(watch, Ordering::SeqCst);
         self.set_watch(if watch { root.clone() } else { None });
 
         if changed && root.is_some() {
             self.scan();
         }
+    }
+
+    /// Checks the library folder now and then from here on, so a drive that
+    /// drops out is reported, and picked up again once it's back. Call
+    /// within a Tokio runtime.
+    pub fn start_folder_checks(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+
+        tokio::spawn(async move {
+            loop {
+                let Some(library) = weak.upgrade() else { return };
+                library.check_folder().await;
+                drop(library);
+
+                tokio::time::sleep(FOLDER_CHECK_INTERVAL).await;
+            }
+        });
+    }
+
+    /// Whether the library folder can be read; follows it dropping out and
+    /// coming back.
+    pub async fn check_folder(self: &Arc<Self>) {
+        let Some(root) = self.root() else { return };
+        let not_answering = || {
+            format!(
+                "The music folder {} isn't answering. If it's on a network drive, check the drive on the server.",
+                root.display()
+            )
+        };
+
+        // A hung drive keeps its check's thread stuck: don't pile up more.
+        if self.checking.swap(true, Ordering::SeqCst) {
+            self.set_folder_problem(&root, Some(not_answering()));
+            return;
+        }
+
+        let checking = Arc::clone(&self.checking);
+        let path = root.clone();
+        let check = tokio::task::spawn_blocking(move || {
+            let problem = core_library::folder_problem(&path);
+            checking.store(false, Ordering::SeqCst);
+            problem
+        });
+
+        let problem = match tokio::time::timeout(FOLDER_CHECK_TIMEOUT, check).await {
+            Ok(Ok(problem)) => problem,
+            Ok(Err(_)) => {
+                self.checking.store(false, Ordering::SeqCst);
+                return;
+            }
+            Err(_) => Some(not_answering()),
+        };
+
+        self.set_folder_problem(&root, problem);
+    }
+
+    fn set_folder_problem(self: &Arc<Self>, root: &Path, problem: Option<String>) {
+        let recovered = {
+            let mut snapshot = self.write();
+
+            if snapshot.root.as_deref() != Some(root) || snapshot.folder_problem == problem {
+                return;
+            }
+
+            match &problem {
+                Some(problem) => eprintln!("Library folder unreachable: {}", problem),
+                None => println!("Library folder reachable again: {}", root.display()),
+            }
+
+            let recovered = snapshot.folder_problem.is_some() && problem.is_none();
+            snapshot.folder_problem = problem;
+            recovered
+        };
+
+        if recovered {
+            // The old watch was on the drive that dropped out.
+            if self.watching.load(Ordering::SeqCst) {
+                self.set_watch(Some(root.to_path_buf()));
+            }
+            self.scan();
+        }
+
+        self.changed();
     }
 
     /// Rescans in the background. A scan asked for while one runs makes it

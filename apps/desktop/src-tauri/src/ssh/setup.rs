@@ -245,7 +245,16 @@ impl Session {
     /// makes it stop (before changing anything) with
     /// [`SshError::NeedsLibraryDir`], so the user can choose; otherwise it
     /// uses the suggested folder.
-    pub async fn ensure_server(&self, program: Option<(&[u8], &str)>, library_dir: Option<&str>, ask: bool) -> SshResult<Ready> {
+    ///
+    /// `step` hears "installing" or "updating" only when that happens; a
+    /// server that's already up to date takes neither.
+    pub async fn ensure_server(
+        &self,
+        program: Option<(&[u8], &str)>,
+        library_dir: Option<&str>,
+        ask: bool,
+        step: impl Fn(&str),
+    ) -> SshResult<Ready> {
         self.check_platform().await?;
 
         match self.installed().await? {
@@ -263,6 +272,7 @@ impl Session {
                     None => self.prepare_library(&format!("~/{}", DEFAULT_LIBRARY)).await?,
                 };
 
+                step("installing");
                 let port = self.free_port().await?;
                 let name = self.run("hostname", None).await.unwrap_or_else(|_| "Music server".into());
 
@@ -286,6 +296,7 @@ impl Session {
 
                 match (changed, update_decision(carried.as_deref(), running.as_deref())) {
                     (Some((bytes, hash)), Decision::Update) => {
+                        step("updating");
                         self.upload_program(bytes, hash).await?;
                         // install restarts it, and refreshes the unit's paths.
                         self.service("install").await?;
@@ -393,6 +404,11 @@ impl Session {
         self.service("install").await?;
 
         Ok(library)
+    }
+
+    /// Restarts the server (e.g. once its music drive is back).
+    pub async fn restart_server(&self) -> SshResult<()> {
+        self.service("install").await.map(|_| ())
     }
 
     /// A one-time code for this device to pair with.

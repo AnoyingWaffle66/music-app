@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { DownloadUpdate, Track } from "@music/shared-types";
 import { ServerEvents, type ServerEvent } from "@music/sync";
 import { hasServer } from "../settings";
-import { connectionLost, serverClient, useServerSession } from "./server-session";
+import { applyLibraryStatus, connectionLost, serverClient, useServerSession } from "./server-session";
 
 /**
  * Live updates from the paired server (see apps/server/src/events.rs):
@@ -103,6 +103,7 @@ async function handle(event: ServerEvent): Promise<void> {
         }
 
         case "library":
+            applyLibraryStatus(event.payload);
             reloadLibrarySoon();
             return;
 

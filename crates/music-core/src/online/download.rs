@@ -221,11 +221,8 @@ pub async fn run_pipeline(
     cancel: &mut Cancel,
     emit: &(dyn Fn(DownloadState) + Send + Sync),
 ) -> Result<PipelineResult, OnlineError> {
-    if !context.music_folder.is_dir() {
-        return Err(OnlineError::Other(format!(
-            "Music folder not found: {}",
-            context.music_folder.display()
-        )));
+    if let Some(problem) = crate::library::folder_problem(&context.music_folder) {
+        return Err(OnlineError::Other(problem));
     }
 
     emit(DownloadState::Preparing);

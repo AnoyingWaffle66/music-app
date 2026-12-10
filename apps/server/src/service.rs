@@ -99,8 +99,44 @@ pub fn crontab_without(current: &str) -> String {
     if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" }
 }
 
+/// This process's user id, from `/proc` (Linux only).
+fn current_uid() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("Uid:"))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Points `command` at this user's systemd when the shell didn't say where
+/// it is. Sessions started with `su`, `sudo -u` or some SSH setups leave out
+/// `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`; `systemctl --user` then
+/// fails with "Failed to connect to bus" although the user's systemd runs.
+fn with_user_bus(command: &mut Command) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.join("bus").exists())
+        .or_else(|| current_uid().map(|uid| PathBuf::from(format!("/run/user/{}", uid))));
+
+    let Some(runtime) = runtime else { return };
+
+    command.env("XDG_RUNTIME_DIR", &runtime);
+
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() && runtime.join("bus").exists() {
+        command.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", runtime.join("bus").display()));
+    }
+}
+
 fn run(program: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new(program)
+    let mut command = Command::new(program);
+
+    if program == "systemctl" || program == "loginctl" {
+        with_user_bus(&mut command);
+    }
+
+    let output = command
         .args(args)
         .stdin(Stdio::null())
         .output()

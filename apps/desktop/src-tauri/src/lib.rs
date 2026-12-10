@@ -247,6 +247,7 @@ pub fn run() {
             ssh::commands::ssh_forget,
             ssh::commands::ssh_can_install,
             ssh::commands::ssh_set_library_dir,
+            ssh::commands::ssh_restart_server,
             peer::peer_start,
             firewall::peer_firewall_status,
             firewall::peer_firewall_allow,
