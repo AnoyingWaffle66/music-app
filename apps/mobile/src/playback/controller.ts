@@ -1,7 +1,7 @@
 import { createAudioPlaylist, setAudioModeAsync, type AudioPlaylist, type AudioPlaylistStatus } from "expo-audio";
 import type { PlaybackReport } from "@music/api-client";
-import { PlaybackQueue } from "@music/queue";
-import type { PlaybackSource, Track } from "@music/shared-types";
+import { dropFromRecipe, isShuffleRecipe, PlaybackQueue, reportQueue, type RebuiltQueue } from "@music/queue";
+import type { PlaybackSource, ShuffleRecipe, Track } from "@music/shared-types";
 import type { SyncedPlayer } from "@music/sync";
 import { readJson, writeJson } from "../platform/storage";
 import { settings, updateSettings } from "../settings";
@@ -58,6 +58,8 @@ interface SavedPlayback {
     index: number;
     source: PlaybackSource | null;
     shuffleOrder: number[] | null;
+    /** How the shuffle was made, to hand it to another device (absent in older saves). */
+    shuffleRecipe?: ShuffleRecipe | null;
     priorityIds: string[];
     currentPriorityId: string | null;
     position: number;
@@ -442,6 +444,26 @@ export class PlayerController implements SyncedPlayer {
         await this.loadCurrent(true);
     }
 
+    /**
+     * Takes over another device's queue ("Play here"), exactly as it was
+     * (order, shuffle and queued songs), and plays on from `position`.
+     */
+    async takeOver(rebuilt: RebuiltQueue, position: number): Promise<void> {
+        this.queue.restore(
+            rebuilt.tracks,
+            rebuilt.mainIndex,
+            rebuilt.source,
+            rebuilt.priority,
+            rebuilt.current,
+            rebuilt.shuffleEnabled,
+            rebuilt.shuffleOrder,
+            rebuilt.recipe,
+        );
+        updateSettings({ shuffle: rebuilt.shuffleEnabled });
+        this.saveSoon();
+        await this.loadCurrent(true, position > 1 ? position : 0);
+    }
+
     async playShuffled(source: PlaybackSource | null, tracks: Track[]): Promise<void> {
         this.setShuffle(true);
         await this.playSource(source, tracks, Math.floor(Math.random() * tracks.length));
@@ -709,6 +731,7 @@ export class PlayerController implements SyncedPlayer {
             index: queue.getCurrentIndex(),
             source: queue.getSource(),
             shuffleOrder: queue.getShuffleOrder(),
+            shuffleRecipe: queue.getShuffleRecipe(),
             priorityIds: queue.getPriorityEntries().map(entry => entry.track.id),
             currentPriorityId: queue.getPriorityCurrent()?.track.id ?? null,
             position: this.nativeStatus?.currentTime ?? this.restorePosition,
@@ -727,6 +750,7 @@ export class PlayerController implements SyncedPlayer {
         if (tracks.some(track => !track)) return;
 
         const find = (id: string) => byId.get(id) ?? null;
+        const recipe = isShuffleRecipe(saved.shuffleRecipe) ? saved.shuffleRecipe : null;
         this.queue.restore(
             tracks as Track[],
             saved.index,
@@ -735,6 +759,7 @@ export class PlayerController implements SyncedPlayer {
             saved.currentPriorityId ? find(saved.currentPriorityId) : null,
             settings().shuffle,
             saved.shuffleOrder,
+            recipe ? dropFromRecipe(recipe, id => !byId.has(id)) : null,
         );
         this.restorePosition = saved.position;
         this.emit();
@@ -810,11 +835,7 @@ export class PlayerController implements SyncedPlayer {
             position,
             positionAt,
             duration,
-            queue: {
-                source: this.queue.getSource(),
-                trackIds: this.queue.getTracks().map(t => t.id),
-                index: this.queue.getCurrentIndex(),
-            },
+            queue: reportQueue(this.queue),
         };
     }
 

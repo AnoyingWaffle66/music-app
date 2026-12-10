@@ -11,8 +11,8 @@ import type {
     OnlineError,
     OnlineSource,
     OnlineTrack,
-    PlaybackSource,
     Playlist,
+    ReportedQueue,
     SpotifyError,
     SpotifyLibrary,
     SpotifyPlaylist,
@@ -190,12 +190,8 @@ export interface PlaybackReport {
     /** Unix ms when `position` was read, to work out where it is now. */
     positionAt: number;
     duration: number;
-    /** The main queue in play order, and where in it the song is. */
-    queue: {
-        source: PlaybackSource | null;
-        trackIds: string[];
-        index: number;
-    };
+    /** The queue: main queue in play order, where in it the song is, the queued songs and the shuffle. */
+    queue: ReportedQueue;
 }
 
 export interface DevicePlayback {

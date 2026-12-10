@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import type { PlaybackSource, Track } from "@music/shared-types";
+import type { PlaybackSource, ShuffleRecipe, Track } from "@music/shared-types";
+import { dropFromRecipe } from "@music/queue";
 import type { PlaybackControllerDesktop } from "./playback-controller";
 import { loadQueueSnapshot, loadSettings, type UserSettings } from "./settings";
 import { resolveTracks, useLibraryStore } from "./stores/library-store";
@@ -21,11 +22,16 @@ const STARTUP_CONNECT_WAIT_MS = 4000;
 function restoreMainQueue(
     library: Track[],
     byId: Map<string, Track>
-): { tracks: Track[]; source: PlaybackSource | null; shuffleOrder: number[] | null } {
+): {
+    tracks: Track[];
+    source: PlaybackSource | null;
+    shuffleOrder: number[] | null;
+    shuffleRecipe: ShuffleRecipe | null;
+} {
     const snapshot = loadQueueSnapshot();
 
     if (!snapshot) {
-        return { tracks: library, source: ALL_SONGS_SOURCE, shuffleOrder: null };
+        return { tracks: library, source: ALL_SONGS_SOURCE, shuffleOrder: null, shuffleRecipe: null };
     }
 
     if (!snapshot.shuffleOrder) {
@@ -33,6 +39,7 @@ function restoreMainQueue(
             tracks: resolveTracks(snapshot.trackIds, byId),
             source: snapshot.source,
             shuffleOrder: null,
+            shuffleRecipe: null,
         };
     }
 
@@ -52,10 +59,16 @@ function restoreMainQueue(
 
     const shuffleOrder = snapshot.shuffleOrder.flatMap(i => newIndex.get(i) ?? []);
 
+    // The recipe drops the same tracks, so it still recreates the order.
+    const shuffleRecipe = snapshot.shuffleRecipe
+        ? dropFromRecipe(snapshot.shuffleRecipe, id => !byId.has(id))
+        : null;
+
     return {
         tracks,
         source: snapshot.source,
         shuffleOrder,
+        shuffleRecipe,
     };
 }
 
@@ -130,7 +143,7 @@ export async function restorePlayback(
             const library = await useLibraryStore.getState().refresh();
             const byUri = new Map(library.map(track => [track.uri, track]));
             const { byId } = useLibraryStore.getState();
-            const { tracks, source, shuffleOrder } = restoreMainQueue(library, byId);
+            const { tracks, source, shuffleOrder, shuffleRecipe } = restoreMainQueue(library, byId);
 
             // Priority tracks no longer in the library are dropped.
             const priorityTracks = settings.priorityQueueUris.flatMap(
@@ -164,7 +177,8 @@ export async function restorePlayback(
                 priorityTracks,
                 priorityCurrent,
                 settings.shuffle,
-                shuffleOrder
+                shuffleOrder,
+                shuffleRecipe
             );
 
             if (hasSavedPosition) {

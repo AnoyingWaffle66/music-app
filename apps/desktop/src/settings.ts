@@ -1,9 +1,11 @@
 import type { SongQuality } from '@music/api-client';
+import { isShuffleRecipe } from '@music/queue';
 import {
     DEFAULT_AUDIO_EFFECTS,
     isAudioEffectsSettings,
     type AudioEffectsSettings,
     type PlaybackSource,
+    type ShuffleRecipe,
 } from '@music/shared-types';
 
 export {
@@ -466,6 +468,8 @@ export interface QueueSnapshot {
      * not shuffled (absent in snapshots saved before shuffle existed).
      */
     shuffleOrder?: number[] | null;
+    /** How the shuffle was made, so it can be handed to another device ("Play here"). */
+    shuffleRecipe?: ShuffleRecipe | null;
 }
 
 const SOURCE_KINDS = new Set(['library', 'search', 'playlist', 'liked', 'history']);
@@ -495,7 +499,10 @@ function isQueueSnapshot(value: unknown): value is QueueSnapshot {
         (snapshot.shuffleOrder === undefined ||
             snapshot.shuffleOrder === null ||
             (Array.isArray(snapshot.shuffleOrder) &&
-                snapshot.shuffleOrder.every(i => Number.isInteger(i))))
+                snapshot.shuffleOrder.every(i => Number.isInteger(i)))) &&
+        (snapshot.shuffleRecipe === undefined ||
+            snapshot.shuffleRecipe === null ||
+            isShuffleRecipe(snapshot.shuffleRecipe))
     );
 }
 

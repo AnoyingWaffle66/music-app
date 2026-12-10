@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { DevicePlayback, PlaybackReport, RemoteCommand } from "@music/api-client";
-import type { Track } from "@music/shared-types";
+import { rebuildReportedQueue } from "@music/queue";
 import { livePosition } from "@music/sync";
 import { useLibrary } from "../library/library-store";
 import type { PlayerController } from "../playback/controller";
@@ -84,42 +84,31 @@ export async function sendRemoteCommand(device: DevicePlayback, command: RemoteC
     }
 }
 
-/** Takes over what `device` plays, from where it is now, and pauses it there. */
+/**
+ * Takes over what `device` plays, from where it is now, with its whole queue
+ * (queued songs, order and shuffle), and pauses it there.
+ */
 export async function playHere(player: PlayerController, device: DevicePlayback): Promise<void> {
     const state = device.state;
     if (!state?.trackId) return;
 
     const { byId } = useLibrary.getState();
-    const tracks: Track[] = [];
-    let index = 0;
+    const rebuilt = rebuildReportedQueue(state.queue, state.trackId, byId, player.getSnapshot().shuffle);
 
-    state.queue.trackIds.forEach((id, position) => {
-        const track = byId.get(id);
-        if (!track) return;
-        if (position === state.queue.index) index = tracks.length;
-        tracks.push(track);
-    });
+    if (!rebuilt) {
+        notify("That song isn't in the library.");
+        return;
+    }
 
-    if (!tracks.some(track => track.id === state.trackId)) {
-        const track = byId.get(state.trackId);
-        if (!track) {
-            notify("That song isn't in the library.");
-            return;
-        }
-        tracks.splice(0, tracks.length, track);
-        index = 0;
+    if (rebuilt.tracks.length > 0 && !rebuilt.source) {
+        rebuilt.source = { kind: "library", name: device.deviceName };
     }
 
     const position = livePosition(state);
-    const source = state.queue.source ?? {
-        kind: "library" as const,
-        name: device.deviceName,
-    };
 
     if (state.playing && device.online) void sendRemoteCommand(device, { kind: "pause" });
 
-    await player.playSource(source, tracks, index);
-    if (position > 1) await player.seek(position);
+    await player.takeOver(rebuilt, position);
     notify(`Playing here from “${device.deviceName}”`);
 }
 

@@ -1,5 +1,5 @@
-﻿import type { PlaybackSource, Track } from "@music/shared-types";
-import { shuffle } from "@music/shuffle";
+﻿import type { PlaybackSource, ReportedQueue, ShuffleEdit, ShuffleRecipe, Track } from "@music/shared-types";
+import { newSeed, seededRandom, shuffle } from "@music/shuffle";
 
 /** True when `order` holds each index in `0..length-1` exactly once. */
 function isPermutation(order: number[] | null, length: number): order is number[] {
@@ -13,6 +13,111 @@ function isPermutation(order: number[] | null, length: number): order is number[
     }
 
     return true;
+}
+
+/**
+ * The shuffled playing order for a main queue of `length` tracks: `anchor`
+ * (the track playing when shuffled, or -1) first, the rest shuffled with
+ * `seed`. Each entry is an index into the unshuffled queue.
+ */
+export function shuffledOrder(length: number, anchor: number, seed: number): number[] {
+    const others: number[] = [];
+
+    for (let i = 0; i < length; i++) {
+        if (i !== anchor) others.push(i);
+    }
+
+    const shuffled = shuffle(others, seededRandom(seed));
+
+    return anchor >= 0 && anchor < length ? [anchor, ...shuffled] : shuffled;
+}
+
+/**
+ * Moving upcoming track `from` to `to` (both positions among the tracks after
+ * `current`, wrapping round, and already checked): for each new position in
+ * the playing order, the position it came from.
+ */
+function moveOrder(length: number, current: number, from: number, to: number): number[] {
+    const upcoming: number[] = [];
+
+    for (let i = current + 1; i < length; i++) upcoming.push(i);
+    for (let i = 0; i < current; i++) upcoming.push(i);
+
+    const reordered = [...upcoming];
+    const [moved] = reordered.splice(from, 1);
+
+    reordered.splice(to, 0, moved);
+
+    // Only the rest of the queue is involved: move it in place. Otherwise
+    // (a wrapped track) the current track becomes the first and the rest
+    // follow in their new order, the same loop as before.
+    const tail = length - 1 - current;
+
+    return Math.max(from, to) < tail
+        ? [...Array.from({ length: current + 1 }, (_, i) => i), ...reordered.slice(0, tail)]
+        : [current, ...reordered];
+}
+
+/** A shuffled main queue: the unshuffled tracks and the playing order into them. */
+interface ShuffleState<T> {
+    original: T[];
+    order: number[];
+}
+
+/** Removes the track at `index` in the playing order. */
+function removeFromShuffle<T>({ original, order }: ShuffleState<T>, index: number): ShuffleState<T> {
+    const originalIndex = order[index];
+
+    return {
+        original: original.filter((_, i) => i !== originalIndex),
+        order: order.filter((_, i) => i !== index).map(i => (i > originalIndex ? i - 1 : i)),
+    };
+}
+
+/** Removes every copy of the track `id`. */
+function removeIdFromShuffle<T>(
+    { original, order }: ShuffleState<T>,
+    id: string,
+    idOf: (item: T) => string
+): ShuffleState<T> {
+    const newIndex: number[] = [];
+    let kept = 0;
+
+    for (const item of original) newIndex.push(idOf(item) === id ? -1 : kept++);
+
+    return {
+        original: original.filter(item => idOf(item) !== id),
+        order: order.filter(i => newIndex[i] !== -1).map(i => newIndex[i]),
+    };
+}
+
+function applyEdit<T>(state: ShuffleState<T>, edit: ShuffleEdit, idOf: (item: T) => string): ShuffleState<T> {
+    switch (edit.kind) {
+        case "move": {
+            const moved = moveOrder(state.order.length, edit.current, edit.from, edit.to);
+
+            return { original: state.original, order: moved.map(i => state.order[i]) };
+        }
+        case "remove":
+            return removeFromShuffle(state, edit.index);
+        case "removeTrack":
+            return removeIdFromShuffle(state, edit.id, idOf);
+    }
+}
+
+/**
+ * Recreates a shuffled main queue from its recipe: the unshuffled track ids
+ * and, for each position in the playing order, its index among them.
+ */
+export function replayShuffle(recipe: ShuffleRecipe): { originalIds: string[]; shuffleOrder: number[] } {
+    let state: ShuffleState<string> = {
+        original: recipe.baseIds,
+        order: shuffledOrder(recipe.baseIds.length, recipe.anchor, recipe.seed),
+    };
+
+    for (const edit of recipe.edits) state = applyEdit(state, edit, id => id);
+
+    return { originalIds: state.original, shuffleOrder: state.order };
 }
 
 /**
@@ -53,6 +158,9 @@ export class PlaybackQueue {
     // each shuffled position the index of its track in `originalTracks`.
     private originalTracks: Track[] | null = null;
     private shuffleOrder: number[] | null = null;
+    // Set only while shuffled: how to recreate the shuffled order on
+    // another device (seed and the edits made since).
+    private recipe: ShuffleRecipe | null = null;
 
     private priority: QueueEntry[] = [];
     private priorityCurrent: QueueEntry | null = null;
@@ -100,6 +208,9 @@ export class PlaybackQueue {
      * as returned by {@link getShuffleOrder}. `mainIndex` indexes the playing
      * order (shuffled when shuffle is on) and is clamped into range;
      * `current`, when given, becomes the playing priority track.
+     *
+     * `recipe`, when given and it recreates a shuffle of `tracks`, is used
+     * instead of `shuffleOrder` and kept, so the queue can be handed on.
      */
     restore(
         tracks: Track[],
@@ -108,11 +219,24 @@ export class PlaybackQueue {
         priorityTracks: Track[],
         current: Track | null,
         shuffleEnabled = false,
-        shuffleOrder: number[] | null = null
+        shuffleOrder: number[] | null = null,
+        recipe: ShuffleRecipe | null = null
     ) {
         this.source = source;
         this.shuffleEnabled = shuffleEnabled;
         this.clearShuffle();
+
+        if (shuffleEnabled && recipe) {
+            const replayed = replayShuffle(recipe);
+            const matches =
+                replayed.originalIds.length === tracks.length &&
+                replayed.originalIds.every((id, i) => tracks[i].id === id);
+
+            if (matches) {
+                shuffleOrder = replayed.shuffleOrder;
+                this.recipe = recipe;
+            }
+        }
 
         if (shuffleEnabled && isPermutation(shuffleOrder, tracks.length)) {
             this.originalTracks = tracks;
@@ -142,13 +266,13 @@ export class PlaybackQueue {
      * restores the original order, continuing from the same track. The
      * priority queue is never touched.
      */
-    setShuffle(enabled: boolean, random: () => number = Math.random) {
+    setShuffle(enabled: boolean, seed: number = newSeed()) {
         if (enabled === this.shuffleEnabled) return;
 
         this.shuffleEnabled = enabled;
 
         if (enabled) {
-            this.applyShuffle(random);
+            this.applyShuffle(seed);
         } else if (this.originalTracks && this.shuffleOrder) {
             if (this.currentIndex >= 0) {
                 this.currentIndex = this.shuffleOrder[this.currentIndex];
@@ -178,32 +302,41 @@ export class PlaybackQueue {
         return this.originalTracks ?? this.tracks;
     }
 
+    /**
+     * How to recreate the shuffled order on another device. Null when the
+     * queue isn't shuffled, or was restored from a saved order without one.
+     */
+    getShuffleRecipe(): ShuffleRecipe | null {
+        return this.recipe;
+    }
+
     private clearShuffle() {
         this.originalTracks = null;
         this.shuffleOrder = null;
+        this.recipe = null;
+    }
+
+    /** Notes a change to the shuffled order, so the recipe still recreates it. */
+    private recordEdit(edit: ShuffleEdit) {
+        if (this.recipe) this.recipe = { ...this.recipe, edits: [...this.recipe.edits, edit] };
     }
 
     /**
      * Shuffles the main queue by index, so every track stays in it (including
      * duplicates). The current track moves to the front so it keeps playing
-     * and the rest follow in random order.
+     * and the rest follow in an order drawn from `seed`.
      */
-    private applyShuffle(random: () => number = Math.random) {
+    private applyShuffle(seed: number = newSeed()) {
         const original = this.tracks;
 
         if (original.length === 0) return;
 
         const current = this.currentIndex;
-        const others: number[] = [];
-
-        for (let i = 0; i < original.length; i++) {
-            if (i !== current) others.push(i);
-        }
-
-        const order = current >= 0 ? [current, ...shuffle(others, random)] : shuffle(others, random);
+        const order = shuffledOrder(original.length, current, seed);
 
         this.originalTracks = original;
         this.shuffleOrder = order;
+        this.recipe = { baseIds: original.map(track => track.id), anchor: current, seed, edits: [] };
         this.tracks = order.map(i => original[i]);
 
         if (current >= 0) this.currentIndex = 0;
@@ -407,19 +540,7 @@ export class PlaybackQueue {
 
         if (target === from) return false;
 
-        const reordered = [...upcoming];
-        const [moved] = reordered.splice(from, 1);
-
-        reordered.splice(target, 0, moved);
-
-        // Only the rest of the queue is involved: move it in place. Otherwise
-        // (a wrapped track) the current track becomes the first and the rest
-        // follow in their new order, the same loop as before.
-        const tail = this.tracks.length - 1 - this.currentIndex;
-        const order =
-            Math.max(from, target) < tail
-                ? [...Array.from({ length: this.currentIndex + 1 }, (_, i) => i), ...reordered.slice(0, tail)]
-                : [this.currentIndex, ...reordered];
+        const order = moveOrder(this.tracks.length, this.currentIndex, from, target);
 
         this.tracks = order.map(i => this.tracks[i]);
 
@@ -427,6 +548,7 @@ export class PlaybackQueue {
             const shuffleOrder = this.shuffleOrder;
 
             this.shuffleOrder = order.map(i => shuffleOrder[i]);
+            this.recordEdit({ kind: "move", current: this.currentIndex, from, to: target });
         }
 
         this.currentIndex = order.indexOf(this.currentIndex);
@@ -445,12 +567,14 @@ export class PlaybackQueue {
         if (!this.getUpcomingIndices().includes(index)) return false;
 
         if (this.originalTracks && this.shuffleOrder) {
-            const originalIndex = this.shuffleOrder[index];
+            const { original, order } = removeFromShuffle(
+                { original: this.originalTracks, order: this.shuffleOrder },
+                index
+            );
 
-            this.originalTracks = this.originalTracks.filter((_, i) => i !== originalIndex);
-            this.shuffleOrder = this.shuffleOrder
-                .filter((_, i) => i !== index)
-                .map(i => (i > originalIndex ? i - 1 : i));
+            this.originalTracks = original;
+            this.shuffleOrder = order;
+            this.recordEdit({ kind: "remove", current: this.currentIndex, index });
         }
 
         this.tracks = this.tracks.filter((_, i) => i !== index);
@@ -513,6 +637,18 @@ export class PlaybackQueue {
 
         this.priority = this.priority.map(swapEntry);
 
+        if (this.recipe && found) {
+            const recipe = this.recipe;
+
+            const swapId = (id: string) => (id === oldId ? track.id : id);
+
+            this.recipe = {
+                ...recipe,
+                baseIds: recipe.baseIds.map(swapId),
+                edits: recipe.edits.map(edit => (edit.kind === "removeTrack" ? { ...edit, id: swapId(edit.id) } : edit)),
+            };
+        }
+
         if (this.priorityCurrent) {
             this.priorityCurrent = swapEntry(this.priorityCurrent);
         }
@@ -553,16 +689,15 @@ export class PlaybackQueue {
             const mainCurrentRemoved = this.tracks[this.currentIndex]?.id === id;
 
             if (this.originalTracks && this.shuffleOrder) {
-                const original = this.originalTracks;
-                const newIndex: number[] = [];
-                let kept = 0;
+                const { original, order } = removeIdFromShuffle(
+                    { original: this.originalTracks, order: this.shuffleOrder },
+                    id,
+                    track => track.id
+                );
 
-                for (const track of original) newIndex.push(track.id === id ? -1 : kept++);
-
-                this.shuffleOrder = this.shuffleOrder
-                    .filter(i => newIndex[i] !== -1)
-                    .map(i => newIndex[i]);
-                this.originalTracks = original.filter(track => track.id !== id);
+                this.originalTracks = original;
+                this.shuffleOrder = order;
+                this.recordEdit({ kind: "removeTrack", id });
             }
 
             this.tracks = this.tracks.filter(track => track.id !== id);
@@ -586,4 +721,175 @@ export class PlaybackQueue {
 
         return { removed, currentRemoved, next };
     }
+}
+
+// ---------- Handing the queue to another device ("Play here") ----------
+
+/** The queue to put in a playback report, for another device to take over. */
+export function reportQueue(queue: PlaybackQueue): ReportedQueue {
+    return {
+        source: queue.getSource(),
+        trackIds: queue.getTracks().map(track => track.id),
+        index: queue.getCurrentIndex(),
+        shuffled: queue.isShuffled(),
+        shuffle: queue.getShuffleRecipe(),
+        priorityIds: queue.getPriorityEntries().map(entry => entry.track.id),
+        fromPriority: queue.isPlayingFromPriority(),
+    };
+}
+
+/** Another device's queue, rebuilt from this library: the arguments for {@link PlaybackQueue.restore}. */
+export interface RebuiltQueue {
+    /** The main queue, unshuffled. */
+    tracks: Track[];
+    /** Where the main queue is, in the playing order. */
+    mainIndex: number;
+    source: PlaybackSource | null;
+    priority: Track[];
+    /** The queued song playing, if one is. */
+    current: Track | null;
+    shuffleEnabled: boolean;
+    shuffleOrder: number[] | null;
+    recipe: ShuffleRecipe | null;
+}
+
+/**
+ * Position `index` of a list once the items at `missing` positions are gone:
+ * the same item, or the one before it when that item is gone too.
+ */
+function keptIndex(index: number, missing: (position: number) => boolean): number {
+    let kept = 0;
+
+    for (let i = 0; i < index; i++) if (!missing(i)) kept++;
+
+    return missing(index) ? kept - 1 : kept;
+}
+
+/**
+ * Rebuilds the queue another device reported, with this library's tracks
+ * (songs it doesn't have are left out). The order is kept exactly, shuffle
+ * included. `trackId` is the song it plays; `shuffleFallback` the shuffle
+ * setting to use when the report doesn't say (an older app). Null when
+ * nothing of it can be played here.
+ */
+export function rebuildReportedQueue(
+    reported: ReportedQueue,
+    trackId: string,
+    byId: ReadonlyMap<string, Track>,
+    shuffleFallback: boolean
+): RebuiltQueue | null {
+    const have = (id: string) => byId.has(id);
+    const find = (id: string) => byId.get(id) as Track;
+
+    const priority = (reported.priorityIds ?? []).filter(have).map(find);
+
+    // Older apps don't say: the song isn't the main queue's, so it's a queued one.
+    const fromPriority = reported.fromPriority ?? reported.trackIds[reported.index] !== trackId;
+    const current = fromPriority ? (byId.get(trackId) ?? null) : null;
+
+    if (fromPriority && !current) return null;
+
+    const shuffleEnabled = reported.shuffled ?? shuffleFallback;
+    const recipe = reported.shuffled ? (reported.shuffle ?? null) : null;
+
+    let tracks: Track[] | null = null;
+    let mainIndex = -1;
+    let shuffleOrder: number[] | null = null;
+    let keptRecipe: ShuffleRecipe | null = null;
+
+    if (recipe) {
+        // Only if the recipe recreates the order reported; then drop the songs
+        // this library lacks the way removing them there would have.
+        const sent = replayShuffle(recipe);
+        const playing = sent.shuffleOrder.map(i => sent.originalIds[i]);
+        const matches =
+            playing.length === reported.trackIds.length && playing.every((id, i) => id === reported.trackIds[i]);
+
+        if (matches) {
+            keptRecipe = dropFromRecipe(recipe, id => !have(id));
+
+            const rebuilt = replayShuffle(keptRecipe);
+
+            tracks = rebuilt.originalIds.map(find);
+            shuffleOrder = rebuilt.shuffleOrder;
+            mainIndex = keptIndex(reported.index, i => !have(playing[i]));
+        }
+    }
+
+    if (!tracks) {
+        tracks = reported.trackIds.filter(have).map(find);
+        mainIndex = keptIndex(reported.index, i => !have(reported.trackIds[i]));
+
+        // Shuffled, but no way to recreate the original order: keep playing
+        // in this order (turning shuffle off leaves it as it is).
+        if (shuffleEnabled) shuffleOrder = tracks.map((_, i) => i);
+    }
+
+    const playingOrder = shuffleOrder ? shuffleOrder.map(i => tracks[i]) : tracks;
+
+    // The song playing there isn't in this library's copy of its queue: just
+    // that song, and the queued ones.
+    if (!fromPriority && playingOrder[mainIndex]?.id !== trackId) {
+        const track = byId.get(trackId);
+
+        if (!track) return null;
+
+        return {
+            tracks: [track],
+            mainIndex: 0,
+            source: reported.source,
+            priority,
+            current: null,
+            shuffleEnabled,
+            shuffleOrder: shuffleEnabled ? [0] : null,
+            recipe: null,
+        };
+    }
+
+    return {
+        tracks,
+        mainIndex: Math.max(mainIndex, 0),
+        source: tracks.length > 0 ? reported.source : null,
+        priority,
+        current,
+        shuffleEnabled,
+        shuffleOrder,
+        recipe: keptRecipe,
+    };
+}
+
+/** Whether a saved value is a {@link ShuffleRecipe}. */
+export function isShuffleRecipe(value: unknown): value is ShuffleRecipe {
+    if (value === null || typeof value !== "object") return false;
+
+    const recipe = value as Record<string, unknown>;
+    const isIndex = (n: unknown) => Number.isInteger(n);
+
+    return (
+        Array.isArray(recipe.baseIds) &&
+        recipe.baseIds.every(id => typeof id === "string") &&
+        isIndex(recipe.anchor) &&
+        isIndex(recipe.seed) &&
+        Array.isArray(recipe.edits) &&
+        recipe.edits.every((edit: unknown) => {
+            if (edit === null || typeof edit !== "object") return false;
+            const e = edit as Record<string, unknown>;
+            if (e.kind === "move") return isIndex(e.current) && isIndex(e.from) && isIndex(e.to);
+            if (e.kind === "remove") return isIndex(e.current) && isIndex(e.index);
+            return e.kind === "removeTrack" && typeof e.id === "string";
+        })
+    );
+}
+
+/**
+ * `recipe` for a main queue that has since lost the tracks `missing` says
+ * are gone (e.g. songs deleted while the app was closed).
+ */
+export function dropFromRecipe(recipe: ShuffleRecipe, missing: (id: string) => boolean): ShuffleRecipe {
+    const { originalIds } = replayShuffle(recipe);
+    const gone = [...new Set(originalIds.filter(missing))];
+
+    if (gone.length === 0) return recipe;
+
+    return { ...recipe, edits: [...recipe.edits, ...gone.map(id => ({ kind: "removeTrack" as const, id }))] };
 }

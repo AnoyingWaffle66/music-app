@@ -95,6 +95,7 @@ export function usePersistPlayback(
                 source: queue.getSource(),
                 trackIds: queue.getOriginalTracks().map(track => track.id),
                 shuffleOrder: queue.getShuffleOrder(),
+                shuffleRecipe: queue.getShuffleRecipe(),
             });
         }
     }, [controller, queueVersion, enabled]);

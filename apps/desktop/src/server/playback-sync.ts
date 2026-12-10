@@ -1,11 +1,11 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { DevicePlayback, PlaybackReport, RemoteCommand } from "@music/api-client";
-import type { Track } from "@music/shared-types";
+import { rebuildReportedQueue, reportQueue } from "@music/queue";
 import { livePosition, reportPlayback } from "@music/sync";
 import { PlaybackState } from "../enums/PlaybackState";
 import type { PlaybackControllerDesktop } from "../playback-controller";
-import { hasServer } from "../settings";
+import { hasServer, mergeSettings } from "../settings";
 import { useLibraryStore } from "../stores/library-store";
 import { notify } from "../stores/ui-store";
 import { describeServerError, serverClient } from "./server-session";
@@ -31,11 +31,7 @@ function report(controller: PlaybackControllerDesktop): PlaybackReport {
         position: snapshot.position,
         positionAt: Date.now(),
         duration: snapshot.duration,
-        queue: {
-            source: queue.getSource(),
-            trackIds: queue.getTracks().map(track => track.id),
-            index: queue.getCurrentIndex(),
-        },
+        queue: reportQueue(queue),
     };
 }
 
@@ -125,42 +121,31 @@ export async function sendRemoteCommand(device: DevicePlayback, command: RemoteC
 }
 
 /**
- * "Play here": takes over what `device` plays, from where it is now, and
- * pauses it there.
+ * "Play here": takes over what `device` plays, from where it is now, with its
+ * whole queue (queued songs, order and shuffle), and pauses it there.
  */
 export async function playHere(controller: PlaybackControllerDesktop, device: DevicePlayback): Promise<void> {
     const state = device.state;
     if (!state?.trackId) return;
 
     const { byId } = useLibraryStore.getState();
-    const tracks: Track[] = [];
-    let index = 0;
+    const rebuilt = rebuildReportedQueue(state.queue, state.trackId, byId, controller.getSnapshot().shuffle);
 
-    state.queue.trackIds.forEach((id, position) => {
-        const track = byId.get(id);
-        if (!track) return;
-        if (position === state.queue.index) index = tracks.length;
-        tracks.push(track);
-    });
+    if (!rebuilt) {
+        notify("That song isn't in this device's library.");
+        return;
+    }
 
-    // A queue we can't rebuild (songs not in this library): just the song.
-    if (!tracks.some(track => track.id === state.trackId)) {
-        const track = byId.get(state.trackId);
-        if (!track) {
-            notify("That song isn't in this device's library.");
-            return;
-        }
-        tracks.splice(0, tracks.length, track);
-        index = 0;
+    if (rebuilt.tracks.length > 0 && !rebuilt.source) {
+        rebuilt.source = { kind: "library", name: device.deviceName };
     }
 
     const position = livePosition(state);
-    const source = state.queue.source ?? { kind: "library" as const, name: device.deviceName };
 
     if (state.playing && device.online) void sendRemoteCommand(device, { kind: "pause" });
 
-    await controller.playSource(source, tracks, index);
-    if (position > 1) await controller.seek(position);
+    mergeSettings({ shuffle: rebuilt.shuffleEnabled });
+    await controller.takeOver(rebuilt, position);
 
     notify(`Playing here from “${device.deviceName}”`);
 }

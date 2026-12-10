@@ -5,7 +5,7 @@ import {
     type PlaybackSource,
     type Track
 } from "@music/shared-types";
-import { PlaybackQueue } from "@music/queue";
+import { PlaybackQueue, type RebuiltQueue } from "@music/queue";
 import { invoke } from "@tauri-apps/api/core";
 import { PlaybackState } from "./enums/PlaybackState";
 
@@ -138,6 +138,27 @@ export class PlaybackControllerDesktop implements PlaybackController {
 
         this.queue.setMain(tracks, startIndex, source);
         await this.play();
+    }
+
+    /**
+     * Takes over another device's queue ("Play here"), exactly as it was
+     * (order, shuffle and queued songs), and plays on from `position`.
+     */
+    async takeOver(rebuilt: RebuiltQueue, position: number): Promise<void> {
+        this.queue.restore(
+            rebuilt.tracks,
+            rebuilt.mainIndex,
+            rebuilt.source,
+            rebuilt.priority,
+            rebuilt.current,
+            rebuilt.shuffleEnabled,
+            rebuilt.shuffleOrder,
+            rebuilt.recipe
+        );
+        this.updateSnapshot({ shuffle: rebuilt.shuffleEnabled });
+
+        await this.play();
+        if (position > 1) await this.seek(position);
     }
 
     async play(): Promise<void> {
