@@ -3,7 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Track } from "@music/shared-types";
 import type { QueueEntry } from "@music/queue";
 import { ContextMenu, type MenuAnchor } from "../context-menu/ContextMenu";
-import { useRowDrag } from "../track-list/use-row-drag";
+import { pressedControl, useRowDrag } from "../track-list/use-row-drag";
 import { QueueRow } from "./QueueRow";
 import { buildListItems, getQueueMenuItems } from "./queue-items";
 import { useAutoHideScrollbar } from "./use-auto-hide-scrollbar";
@@ -194,7 +194,9 @@ function QueueContent({
 
     const handleDragStart = useCallback(
         (index: number, event: React.PointerEvent) => {
-            setOpenMenu(null);
+            // Not on a button (no drag starts there either): pressing More
+            // options would close its menu, and the click would reopen it.
+            if (!pressedControl(event)) setOpenMenu(null);
             draggedKey.current = items[index]?.key ?? null;
             startDrag(index, event);
         },

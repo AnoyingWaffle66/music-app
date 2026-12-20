@@ -149,9 +149,7 @@ describe("fetching from another device", () => {
         expect([...fs.files.keys()]).toEqual([]);
     });
 
-    // Known bug, see docs/test-findings.md: the "playable" promise of a
-    // fetch ahead rejects with nothing handling it.
-    it.failing("handles every promise a failed fetch ahead leaves behind", async () => {
+    it("handles every promise a failed fetch ahead leaves behind", async () => {
         const realRace = Promise.race.bind(Promise);
         const races: { handled: boolean }[] = [];
         jest.spyOn(Promise, "race").mockImplementation(((values: Promise<unknown>[]) => {

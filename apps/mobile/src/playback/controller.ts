@@ -690,6 +690,8 @@ export class PlayerController implements SyncedPlayer {
             this.windowIds = [];
             this.nativeStatus = null;
             this.statusTrackId = null;
+            this.pendingPlaying = null;
+            this.pendingPosition = null;
             this.wantsPlaying = false;
             this.emit();
         }

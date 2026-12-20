@@ -228,8 +228,7 @@ it("stops everything and saves the queue", () => {
     expect(mock.calls).toEqual([]);
 });
 
-// Known bug (docs/test-findings.md). Last, as it leaves the listener behind.
-it.failing("stops waiting to restore the queue when stopped", () => {
+it("stops waiting to restore the queue when stopped", () => {
     const stop = startApp();
     stop();
     setStore(useLibrary, { byId: new Map([["a", {}]]) });

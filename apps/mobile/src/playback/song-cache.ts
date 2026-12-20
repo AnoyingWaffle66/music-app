@@ -191,6 +191,10 @@ function fetchSong(track: Track, ahead: boolean): Fetch {
         const file = (ahead ? background.run(track.id, run) : run()).finally(() => inFlight.delete(track.id));
         // Whichever comes first: the stream, the file, or the failure.
         pending = { file, playable: Promise.race([streaming, file]) };
+        // A fetch ahead hands back only `file`, leaving this unawaited:
+        // handled here so its failure isn't reported as unhandled. Callers
+        // that await it still see the error.
+        pending.playable.catch(() => {});
         inFlight.set(track.id, pending);
     }
     return pending;

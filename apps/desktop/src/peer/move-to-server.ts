@@ -32,11 +32,14 @@ export async function moveToServer(host: string, user: string, password: string,
     savePeerHandledIds(new Set());
     await invoke("peer_set_pull_folder", { folder: null }).catch(() => {});
 
+    // Told in the final toast: the toast store shows one at a time, so a
+    // toast of its own here would be replaced before anyone could read it.
+    let deletedListProblem = "";
     if (document.deletedSongs.length > 0) {
         try {
             await (await serverClient()).importDeletedSongs(document.deletedSongs);
         } catch (error) {
-            notify(`The deleted songs list didn't reach the server: ${describeServerError(error)}`);
+            deletedListProblem = ` The deleted songs list didn't reach the server: ${describeServerError(error)}`;
         }
     }
     await switchDeletedSongsToCurrentMode();
@@ -49,6 +52,6 @@ export async function moveToServer(host: string, user: string, password: string,
     watchMove();
     await refreshPeerStatus();
 
-    notify("Moved to the server. Songs are uploading; your other devices are told when they next sync.");
+    notify(`Moved to the server. Songs are uploading; your other devices are told when they next sync.${deletedListProblem}`);
     return true;
 }

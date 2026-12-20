@@ -533,8 +533,7 @@ describe("pairing, devices and addresses", () => {
         expect(discovery().at(-1)).toBe(true);
     });
 
-    // Known bug (docs/test-findings.md): the poll in flight turns discovery back on after stopping.
-    it.failing("stops looking for devices when stopped while the first poll is still starting", async () => {
+    it("stops looking for devices when stopped while the first poll is still starting", async () => {
         load();
         core.handle("peerPairable", () => []);
         const stop = session.watchPairableDevices();

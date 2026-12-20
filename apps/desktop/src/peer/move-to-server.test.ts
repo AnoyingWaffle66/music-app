@@ -62,20 +62,20 @@ describe("moveToServer", () => {
         onInvoke("peer_record_moved", () => Promise.reject("x"));
         onInvoke("peer_set_pull_folder", () => Promise.reject("x"));
         expect(await moveToServer("nas", "u", "pw", 22)).toBe(true);
-        expect(shown).toContain("The deleted songs list didn't reach the server: too big");
+        expect(shown.some(m => m.includes("The deleted songs list didn't reach the server: too big"))).toBe(true);
         expect(warn).toHaveBeenCalled();
         stop();
         warn.mockRestore();
         mergeSettings({ server: null });
     });
 
-    // Known bug, see docs/test-findings.md: the warning is replaced by the
-    // success toast in the same moment, so the person never sees it.
-    it.fails("leaves the deleted-list warning on screen", async () => {
+    it("leaves the deleted-list warning on screen", async () => {
         sessionMock.state.client.importDeletedSongs.mockRejectedValueOnce(new Error("too big"));
         await moveToServer("nas", "u", "pw", 22);
         mergeSettings({ server: null });
-        expect(toasts()).toContain("The deleted songs list didn't reach the server: too big");
+        expect(toasts()).toHaveLength(1);
+        expect(toasts()[0]).toContain("Moved to the server");
+        expect(toasts()[0]).toContain("The deleted songs list didn't reach the server: too big");
     });
 
     it("skips an empty deleted list", async () => {

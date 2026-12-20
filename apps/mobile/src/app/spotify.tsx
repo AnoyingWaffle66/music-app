@@ -216,8 +216,9 @@ function Connect({ knownClientId, onConnected }: { knownClientId: string | null;
                 style={styles.input}
             />
             <Button
-                title={connecting ? "Waiting for Spotify…" : "Connect Spotify"}
+                title="Connect Spotify"
                 busy={connecting}
+                busyTitle="Waiting for Spotify…"
                 disabled={!clientId.trim()}
                 onPress={() => void connect()}
                 style={{ marginTop: 8 }}

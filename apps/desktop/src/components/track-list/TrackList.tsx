@@ -20,7 +20,7 @@ import { formatDuration } from "../../format";
 import { restoreDeletedSong, useRestoreStatus } from "../../deleted-song-actions";
 import type { DeletedSong } from "../../stores/deleted-songs-store";
 import { navigate } from "../../stores/ui-store";
-import { useRowDrag } from "./use-row-drag";
+import { pressedControl, useRowDrag } from "./use-row-drag";
 import { useUnplayableOffline } from "../../server/offline-playlists";
 import "./TrackList.css";
 
@@ -163,7 +163,9 @@ export function TrackList({
 
     const handleDragStart = useCallback(
         (index: number, event: React.PointerEvent) => {
-            setOpenMenu(null);
+            // Not on a button (no drag starts there either): pressing More
+            // options would close its menu, and the click would reopen it.
+            if (!pressedControl(event)) setOpenMenu(null);
             startDrag(index, event);
         },
         [startDrag]

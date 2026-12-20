@@ -357,8 +357,11 @@ export function watchPairableDevices(): () => void {
         if (stopped) return;
         try {
             await startPeerNode();
+            // Stopped while the node was starting: discovery stays off.
+            if (stopped) return;
             Core.setPeerDiscovery(true);
-            set({ pairable: await Core.call<PairableDevice[]>("peerPairable") });
+            const pairable = await Core.call<PairableDevice[]>("peerPairable");
+            if (!stopped) set({ pairable });
         } catch {
             // Try again next time.
         }

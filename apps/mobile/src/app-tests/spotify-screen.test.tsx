@@ -147,8 +147,7 @@ describe("connecting", () => {
         expect(screen.queryByText("Cancel")).toBeNull();
     });
 
-    // Known issue: see docs/test-findings.md ("Waiting for Spotify…" never shows).
-    it.failing("says it's waiting for Spotify", async () => {
+    it("says it's waiting for Spotify", async () => {
         const answer = await startConnecting();
         expect(screen.getByText("Waiting for Spotify…")).toBeOnTheScreen();
         await answer();

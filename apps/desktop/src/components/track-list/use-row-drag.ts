@@ -31,6 +31,11 @@ const DRAG_THRESHOLD_PX = 5;
 const AUTOSCROLL_EDGE_PX = 48;
 const AUTOSCROLL_MAX_SPEED_PX = 14;
 
+/** Whether a press landed on a control in a row, where it never starts a drag. */
+export function pressedControl(event: React.PointerEvent): boolean {
+    return (event.target as HTMLElement).closest("button, input, a") !== null;
+}
+
 /**
  * Pointer-driven row reordering for a fixed-row-height scrolling list.
  * Pointer events rather than HTML5 drag-and-drop, because Tauri's native
@@ -51,7 +56,7 @@ export function useRowDrag({ listRef, rowCount, rowHeight, onDrop, slotAt, onDro
     const startDrag = useCallback(
         (from: number, event: React.PointerEvent) => {
             if (event.button !== 0) return;
-            if ((event.target as HTMLElement).closest("button, input, a")) return;
+            if (pressedControl(event)) return;
 
             cleanupRef.current?.();
 

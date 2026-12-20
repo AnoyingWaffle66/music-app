@@ -30,7 +30,7 @@ import { isPeerMode, onPeerFiles, onPeerLibraryChanged, peerOnline, resumePeerSy
 export function startApp(): () => void {
     loadSavedLibrary();
     void loadCollections();
-    restoreWhenLibraryLoads();
+    const stopRestoring = restoreWhenLibraryLoads();
     startOnline();
     void applySavedDownloadPause();
     const stopEqualizer = startEqualizer();
@@ -75,6 +75,7 @@ export function startApp(): () => void {
     const stopSession = startSession();
 
     return () => {
+        stopRestoring();
         stopEqualizer();
         stopPeer();
         stopPeerFiles();
@@ -88,15 +89,17 @@ export function startApp(): () => void {
     };
 }
 
-function restoreWhenLibraryLoads(): void {
+/** Returns a function that stops waiting (nothing to do if it restored at once). */
+function restoreWhenLibraryLoads(): () => void {
     const { byId } = useLibrary.getState();
     if (byId.size > 0) {
         player.restore(byId);
-        return;
+        return () => {};
     }
     const stop = useLibrary.subscribe(state => {
         if (state.byId.size === 0) return;
         stop();
         player.restore(state.byId);
     });
+    return stop;
 }

@@ -514,9 +514,7 @@ describe("removing songs", () => {
         expect(player.getSnapshot().playing).toBe(false);
     });
 
-    // Known bug, see docs/test-findings.md: the tapped "playing" is still
-    // shown for 1.5 s with nothing left to play.
-    it.failing("stops showing it as playing at once when the last song goes", async () => {
+    it("stops showing it as playing at once when the last song goes", async () => {
         await start(0, [songs[0]]);
         player.removeTrack("a");
         expect(player.getSnapshot()).toMatchObject({ track: null, playing: false });

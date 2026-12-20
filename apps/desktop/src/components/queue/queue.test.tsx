@@ -127,9 +127,7 @@ describe("Queue", () => {
         expect(screen.queryByRole("menu")).toBeNull();
     });
 
-    // Known bug, see docs/test-findings.md: pressing the button on a
-    // draggable row closes the menu (drag start), then the click reopens it.
-    it.fails("closes a draggable row's menu with its More options button", async () => {
+    it("closes a draggable row's menu with its More options button", async () => {
         queue();
         const more = screen.getByRole("button", { name: "More options for Queued y" });
         await userEvent.click(more);
