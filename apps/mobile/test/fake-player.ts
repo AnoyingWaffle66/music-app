@@ -1,4 +1,4 @@
-import type { Track } from "@music/shared-types";
+import { PlaybackQueue } from "@music/queue";
 import type { PlayerSnapshot } from "../src/playback/controller";
 
 /**
@@ -25,16 +25,13 @@ const initial = (): PlayerSnapshot => ({
     source: null,
 });
 
+const listeners = new Set<() => void>();
 let snapshot = initial();
 
 function setSnapshot(change: Partial<PlayerSnapshot>): void {
     snapshot = { ...snapshot, ...change };
     listeners.forEach(listener => listener());
 }
-const listeners = new Set<() => void>();
-
-/** The queue the player shows (QueuePanel and the player read it). */
-let upcoming: Track[] = [];
 
 export const fakePlayer = {
     getSnapshot: () => snapshot,
@@ -43,18 +40,16 @@ export const fakePlayer = {
         return () => listeners.delete(listener);
     },
     set: setSnapshot,
+    /** A real queue (QueuePanel and the player screen read it); bump `queueVersion` after changing it. */
+    queue: new PlaybackQueue(),
     reset(): void {
         snapshot = initial();
-        upcoming = [];
+        fakePlayer.queue = new PlaybackQueue();
         listeners.clear();
         for (const value of Object.values(fakePlayer)) {
             if (jest.isMockFunction(value)) value.mockClear();
         }
     },
-    setUpcoming(tracks: Track[]) {
-        upcoming = tracks;
-    },
-    upcoming: () => upcoming,
     play: jest.fn(),
     pause: jest.fn(),
     toggle: jest.fn(),
@@ -72,6 +67,13 @@ export const fakePlayer = {
     playNext: jest.fn((..._args: unknown[]) => {}),
     enqueueNext: jest.fn((..._args: unknown[]) => {}),
     removeTrack: jest.fn((..._args: unknown[]) => {}),
+    select: jest.fn(async (_index: number) => {}),
+    playQueued: jest.fn(async (_entryId: string) => {}),
+    removeQueued: jest.fn((_entryId: string) => {}),
+    moveQueued: jest.fn((_entryId: string, _to: number) => {}),
+    moveUpcoming: jest.fn((_from: number, _to: number) => {}),
+    queueUpcoming: jest.fn((_index: number, _position: number) => {}),
+    removeUpcoming: jest.fn((_index: number) => {}),
     save: jest.fn(),
     restore: jest.fn(),
 };
