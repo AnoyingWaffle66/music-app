@@ -28,7 +28,19 @@ afterEach(() => {
 
 // The native libraries' own Jest stand-ins.
 jest.mock("react-native-worklets", () => require("react-native-worklets/src/mock"));
-jest.mock("react-native-reanimated", () => require("react-native-reanimated/mock"));
+// Reanimated's mock makes a new shared value on every render; real ones last
+// for the component's life, which components rely on (e.g. a list's height
+// measured once, read later).
+jest.mock("react-native-reanimated", () => {
+    const mock = require("react-native-reanimated/mock");
+    const { useRef } = require("react");
+    const useSharedValue = (init: unknown) => {
+        const ref = useRef(null as unknown);
+        if (ref.current === null) ref.current = mock.useSharedValue(init);
+        return ref.current;
+    };
+    return { ...mock, __esModule: true, default: mock.default ?? mock, useSharedValue };
+});
 jest.mock("react-native-safe-area-context", () => require("react-native-safe-area-context/jest/mock").default);
 require("react-native-gesture-handler/jestSetup");
 
