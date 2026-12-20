@@ -7,7 +7,7 @@ function library() {
         likedTracks: [{ trackId: "a", likedAt: "x" }],
         deletedSongs: [{ id: "d", title: "D", sourceId: "local", uri: "/d", deletedAt: "y" }],
     };
-    const lib = { run: vi.fn(async () => "result"), document: vi.fn(async () => document) };
+    const lib = { run: vi.fn(async (_command: unknown) => "result"), document: vi.fn(async () => document) };
     return { lib: lib as unknown as PeerLibrary & typeof lib, document };
 }
 

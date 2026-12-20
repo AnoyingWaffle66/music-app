@@ -9,8 +9,11 @@ function track(id: string): Track {
 const [a, b, c, d, e] = ["a", "b", "c", "d", "e"].map(track);
 const source = { kind: "library" } as unknown as PlaybackSource;
 
-/** random() = 0 makes the Fisher-Yates shuffle rotate: [x, y, z] → [y, z, x]. */
-const rotate = () => 0;
+/**
+ * A shuffle seed that happens to rotate two or three tracks, [x, y, z] →
+ * [y, z, x], which keeps the expected orders easy to follow.
+ */
+const rotate = 0;
 
 const ids = (tracks: (Track | null)[]) => tracks.map(t => t?.id ?? null);
 
@@ -186,7 +189,7 @@ describe("shuffle", () => {
         expect(queue.isShuffled()).toBe(true);
         expect(queue.getCurrentTrack()).toBe(c);
         expect(queue.getCurrentIndex()).toBe(0);
-        // others [0, 1, 3] rotated by the Fisher-Yates with random() = 0.
+        // others [0, 1, 3] rotated by the seed.
         expect(queue.getShuffleOrder()).toEqual([2, 1, 3, 0]);
         expect(ids(queue.getTracks())).toEqual(["c", "b", "d", "a"]);
 

@@ -1,5 +1,5 @@
 import { ApiError, type ApiClient, type Collections } from "@music/api-client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { loadOutbox, saveOutbox } from "./offline-outbox";
 import { ServerUserLibraryStore } from "./server-store";
 import { collections, MemoryStorage, playlist, setupPlatform } from "./test/helpers";
@@ -64,7 +64,7 @@ function fakeServer(initial: Collections = collections()) {
 }
 
 let storage: MemoryStorage;
-let outboxChanged: ReturnType<typeof vi.fn>;
+let outboxChanged: Mock<() => void>;
 
 beforeEach(() => {
     outboxChanged = vi.fn();

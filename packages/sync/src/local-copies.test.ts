@@ -19,11 +19,11 @@ function localStore(playlists = 0, likes = 0) {
 
 describe("copyCollectionsOnce", () => {
     it("sends playlists and likes in batches, once per server", async () => {
-        const client = { importPlaylists: vi.fn(async () => ({})), importLikes: vi.fn(async () => []) };
+        const client = { importPlaylists: vi.fn(async (_batch: unknown[]) => ({})), importLikes: vi.fn(async (_batch: unknown[]) => []) };
         const sent = await copyCollectionsOnce("s", localStore(45, 5001), client as unknown as ApiClient);
         expect(sent).toBe(true);
-        expect(client.importPlaylists.mock.calls.map(([batch]) => (batch as unknown[]).length)).toEqual([20, 20, 5]);
-        expect(client.importLikes.mock.calls.map(([batch]) => (batch as unknown[]).length)).toEqual([5000, 1]);
+        expect(client.importPlaylists.mock.calls.map(([batch]) => batch.length)).toEqual([20, 20, 5]);
+        expect(client.importLikes.mock.calls.map(([batch]) => batch.length)).toEqual([5000, 1]);
         expect(storage.getItem("music-collections-copied-s")).toBeTruthy();
 
         expect(await copyCollectionsOnce("s", localStore(1), client as unknown as ApiClient)).toBe(false);

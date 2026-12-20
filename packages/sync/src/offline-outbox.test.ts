@@ -148,7 +148,7 @@ describe("flushOps", () => {
         expect(client.renamePlaylist).toHaveBeenCalledWith("p", "New");
         expect(client.addTracks).toHaveBeenCalledWith("p", ["a", "b"]);
         expect(client.moveEntry).toHaveBeenCalledWith("p", "s2", 0);
-        expect(client.removeEntry.mock.calls).toEqual([
+        expect(vi.mocked(client.removeEntry).mock.calls).toEqual([
             ["p", "s1"],
             ["p", "s0"],
         ]);
