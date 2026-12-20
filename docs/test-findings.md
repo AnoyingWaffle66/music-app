@@ -109,3 +109,19 @@ stopped".
 
 Possible fix: have `restoreWhenLibraryLoads` return its unsubscribe (a no-op
 when it restored at once) and call it in `startApp`'s cleanup.
+
+### "Waiting for Spotify…" never shows while connecting Spotify
+
+`apps/mobile/src/app/spotify.tsx`: while the Spotify login is open, the
+Connect button's title changes to "Waiting for Spotify…", but the button is
+also `busy`, and `Button` (`src/ui/Button.tsx`) draws a spinner instead of
+its title while busy. So the words never appear: the user sees a spinner
+and a Cancel button, with nothing saying the app is waiting for the login
+in the browser.
+
+Test: `src/app-tests/spotify-screen.test.tsx` › "says it's waiting for
+Spotify".
+
+Possible fix: drop `busy` from that button (keep it disabled while
+connecting) so its title shows, or have `Button` show a busy title next to
+the spinner.
