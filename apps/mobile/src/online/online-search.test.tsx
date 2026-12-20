@@ -1,7 +1,7 @@
 import type { OnlineTrack } from "@music/shared-types";
 
-const mockSearch = jest.fn(async (_query: string): Promise<OnlineTrack[]> => []);
-jest.mock("./local-online", () => ({ onlineSearch: (query: string) => mockSearch(query) }));
+const mockSearch = jest.fn(async (_query: string, _source?: string | null): Promise<OnlineTrack[]> => []);
+jest.mock("./local-online", () => ({ onlineSearch: (query: string, source: string | null) => mockSearch(query, source) }));
 jest.mock("../server/session", () => ({
     describeServerError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }));
@@ -17,13 +17,15 @@ const apiOnline = (online: Record<string, unknown>) =>
 
 beforeEach(() => {
     jest.useFakeTimers();
-    mockSearch.mockReset().mockImplementation(async query => [result(query)]);
+    mockSearch.mockReset().mockImplementation(async (query, source) => [result(source ? `${source}:${query}` : query)]);
 });
 afterEach(() => jest.useRealTimers());
 
 /** Each test searches its own words: results are cached across tests. */
 async function search(query: string, enabled = true) {
-    return renderHook(({ q, on }: { q: string; on: boolean }) => useOnlineSearch(q, on), { initialProps: { q: query, on: enabled } });
+    return renderHook(({ q, on, source = null }: { q: string; on: boolean; source?: "deezer" | "musicbrainz" | null }) => useOnlineSearch(q, on, source), {
+        initialProps: { q: query, on: enabled } as { q: string; on: boolean; source?: "deezer" | "musicbrainz" | null },
+    });
 }
 
 describe("describing errors", () => {
@@ -44,7 +46,7 @@ describe("searching", () => {
         await act(() => jest.advanceTimersByTimeAsync(399));
         expect(mockSearch).not.toHaveBeenCalled();
         await act(() => jest.advanceTimersByTimeAsync(1));
-        expect(mockSearch).toHaveBeenCalledWith("daft punk");
+        expect(mockSearch).toHaveBeenCalledWith("daft punk", null);
         expect(hook.current).toMatchObject({ results: [result("daft punk")], pending: false, error: null });
     });
 
@@ -53,7 +55,7 @@ describe("searching", () => {
         await act(() => jest.advanceTimersByTimeAsync(200));
         await rerender({ q: "Air  Supply ", on: true });
         await act(() => jest.advanceTimersByTimeAsync(400));
-        expect(mockSearch.mock.calls).toEqual([["air supply"]]);
+        expect(mockSearch.mock.calls).toEqual([["air supply", null]]);
         expect(hook.current.results).toEqual([result("air supply")]);
     });
 
@@ -68,6 +70,25 @@ describe("searching", () => {
         await rerender({ q: "Cache One", on: true });
         expect(hook.current).toMatchObject({ results: [result("cache one")], pending: false });
         expect(mockSearch).toHaveBeenCalledTimes(2);
+    });
+
+    it("searches the picked source, dropping another source's results meanwhile, and caches each apart", async () => {
+        const { result: hook, rerender } = await search("source one");
+        await act(() => jest.advanceTimersByTimeAsync(400));
+        expect(hook.current.results).toEqual([result("source one")]);
+        await rerender({ q: "source one", on: true, source: "musicbrainz" });
+        expect(hook.current).toMatchObject({ results: [], pending: true });
+        await act(() => jest.advanceTimersByTimeAsync(400));
+        expect(mockSearch).toHaveBeenLastCalledWith("source one", "musicbrainz");
+        expect(hook.current.results).toEqual([result("musicbrainz:source one")]);
+        // Within the same source, the last results stay while typing on.
+        await rerender({ q: "source two", on: true, source: "musicbrainz" });
+        expect(hook.current.results).toEqual([result("musicbrainz:source one")]);
+        await act(() => jest.advanceTimersByTimeAsync(400));
+        // Back to the first: from the cache.
+        await rerender({ q: "source one", on: true });
+        expect(hook.current).toMatchObject({ results: [result("source one")], pending: false });
+        expect(mockSearch).toHaveBeenCalledTimes(3);
     });
 
     it("doesn't search short or disabled queries", async () => {
@@ -146,6 +167,6 @@ describe("searching", () => {
         await rerender({ q: "fill 1", on: true });
         await rerender({ q: "fill 0", on: true });
         await act(() => jest.advanceTimersByTimeAsync(400));
-        expect(mockSearch.mock.calls).toEqual([["fill 0"]]);
+        expect(mockSearch.mock.calls).toEqual([["fill 0", null]]);
     });
 });

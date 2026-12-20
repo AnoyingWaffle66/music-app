@@ -63,6 +63,7 @@ jest.mock("./devices", () => ({
     runRemoteCommand: mockFn("runRemoteCommand"),
 }));
 jest.mock("./history", () => ({ refreshHistory: mockFn("refreshHistory") }));
+jest.mock("./library-status", () => ({ applyLibraryStatus: mockFn("applyLibraryStatus"), loadLibraryStatus: mockFn("loadLibraryStatus") }));
 jest.mock("../settings", () => ({ settings: () => mock.settings }));
 jest.mock("./leave", () => ({ forgetServerData: mockFn("forgetServerData") }));
 jest.mock("./session", () => ({
@@ -113,6 +114,7 @@ describe("events", () => {
         jest.useFakeTimers();
         await send("ready");
         expect(names()).toEqual([
+            "loadLibraryStatus",
             "loadCollections",
             "loadDevices",
             "syncServerDownloads",
@@ -136,9 +138,12 @@ describe("events", () => {
 
     it("reloads the library once after a burst of changes, then the downloads", async () => {
         jest.useFakeTimers();
-        await send("library");
+        await send("library", { scanning: true });
         await jest.advanceTimersByTimeAsync(400);
         await send("library");
+        // Each shows the server's library status at once.
+        expect(mock.calls).toEqual([["applyLibraryStatus", { scanning: true }], ["applyLibraryStatus", undefined]]);
+        mock.calls = [];
         await jest.advanceTimersByTimeAsync(499);
         expect(names()).toEqual([]);
         await jest.advanceTimersByTimeAsync(1);

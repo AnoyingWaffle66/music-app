@@ -11,6 +11,12 @@ jest.mock("../server/session", () => ({
     describeServerError: (error: unknown) => (error instanceof Error ? error.message : String(error)),
 }));
 const mockRefresh = jest.fn(async () => {});
+/** The folder the user confirms (folder.test.ts tests the asking). */
+const mockConfirm = jest.fn(async (): Promise<string> => "/storage/Music");
+jest.mock("../library/folder", () => ({
+    ...jest.requireActual("../library/folder"),
+    confirmMusicFolder: () => mockConfirm(),
+}));
 jest.mock("../library/library-store", () => ({ refreshLibrary: () => mockRefresh() }));
 const mockNotify = jest.fn();
 jest.mock("../ui/toast-store", () => ({ notify: (message: string) => mockNotify(message) }));
@@ -32,6 +38,7 @@ function picks(...files: ReturnType<typeof asset>[]) {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockConfirm.mockReset().mockResolvedValue("/storage/Music");
     updateSettings({ server: SERVER, musicFolder: "/storage/Music" });
     useUploads.setState({ progress: null, last: null });
     upload = jest.fn(async () => ({ status: 201, body: "" }));
@@ -166,10 +173,10 @@ describe("into the music folder", () => {
         expect(mockConnect).not.toHaveBeenCalled();
     });
 
-    it("uses the phone's Music folder when none was chosen, and lists what it couldn't copy", async () => {
-        updateSettings({ musicFolder: null });
-        // The second file isn't there to copy.
-        picks(asset("a.mp3"), asset("odd.bin", "application/octet-stream"));
+    it("copies into the folder the user confirms, and lists what it couldn't copy", async () => {
+        mockConfirm.mockResolvedValue("/storage/emulated/0/Music");
+        // The second file isn't a format it can play; the third isn't there to copy.
+        picks(asset("a.mp3"));
         mockPick.mockReset().mockResolvedValueOnce({ canceled: false, assets: [asset("a.mp3"), asset("odd.bin", "x"), asset("gone.mp3")] });
         core.native.scanFiles.mockRejectedValueOnce(new Error("no"));
         await uploadFromPhone();
@@ -187,21 +194,14 @@ describe("into the music folder", () => {
         expect(useUploads.getState().last).toBe("1 failed\na.mp3: disk full");
     });
 
-    it("needs permission to see the music", async () => {
+    it("adds nothing without a folder to save in, saying why", async () => {
         picks(asset("a.mp3"));
-        core.native.getAudioPermission.mockResolvedValueOnce({ granted: false, canAskAgain: false, status: "denied" });
+        mockConfirm.mockRejectedValueOnce(new Error("No folder was chosen for your songs, so nothing was saved."));
         await uploadFromPhone();
-        expect(useUploads.getState().last).toBe("1 failed\nThe app needs to see your music to add songs to it.");
-    });
-
-    it("needs a folder it can write", async () => {
-        picks(asset("a.mp3"));
-        updateSettings({ musicFolder: "/storage/Locked" });
-        core.native.canWriteFolder.mockResolvedValueOnce(false);
-        core.native.hasAllFilesAccess.mockReturnValueOnce(true);
+        expect(useUploads.getState().last).toBe("1 failed\nNo folder was chosen for your songs, so nothing was saved.");
+        mockConfirm.mockRejectedValueOnce("plain");
+        picks(asset("b.mp3"));
         await uploadFromPhone();
-        expect(useUploads.getState().last).toBe(
-            "1 failed\nThe app can't save songs in /storage/Locked: allow “All files access”, or choose a folder in Music.",
-        );
+        expect(useUploads.getState().last).toBe("1 failed\nplain");
     });
 });

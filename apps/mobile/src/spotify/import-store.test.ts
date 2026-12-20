@@ -23,6 +23,9 @@ const mock = {
         cancelAllImports: jest.fn(async () => {}),
     },
     notify: jest.fn(),
+    /** The folder the user confirms (folder.test.ts tests the asking), and folder scans. */
+    confirm: jest.fn(async (): Promise<string> => "/storage/Music"),
+    scanned: 0,
     likes: [] as { trackId: string; likedAt: string }[],
     moves: [] as [string, string, number][],
     nextEntry: 0,
@@ -61,8 +64,12 @@ jest.mock("../library/collections-store", () => {
 });
 jest.mock("../library/library-store", () => {
     const { create } = jest.requireActual("zustand");
-    return { useLibrary: create(() => ({ tracks: [] as Track[], status: "ready" })) };
+    return {
+        useLibrary: create(() => ({ tracks: [] as Track[], status: "ready" })),
+        scanFolderNow: async () => void mock.scanned++,
+    };
 });
+jest.mock("../library/folder", () => ({ confirmMusicFolder: () => mock.confirm() }));
 jest.mock("../online/download-pause", () => ({
     localDownloadsPaused: () => mock.paused,
     onLocalResume: (listener: () => void) => (mock.resume = listener),
@@ -155,6 +162,8 @@ beforeEach(() => {
     mock.nextEntry = 0;
     mock.createFails = false;
     mock.notify.mockClear();
+    mock.confirm.mockReset().mockResolvedValue("/storage/Music");
+    mock.scanned = 0;
     mock.startDownload.mockReset().mockResolvedValue(undefined);
     mock.match.mockReset().mockResolvedValue(null);
     mock.spotifyTracks.mockReset().mockResolvedValue([]);
@@ -203,6 +212,63 @@ describe("the phone's own imports", () => {
         ]);
         expect(items().l2.targets).toEqual([{ kind: "liked", likedAt: new Date(Date.UTC(2025, 0, 1) - 1000).toISOString() }]);
         jest.restoreAllMocks();
+    });
+
+    it("confirms the folder and scans it before reading the library, so songs already there aren't downloaded again", async () => {
+        load();
+        const order: string[] = [];
+        mock.confirm.mockImplementation(async () => {
+            order.push("confirm");
+            return "/storage/Music";
+        });
+        mock.spotifyTracks.mockImplementation(async () => {
+            order.push(`tracks after ${mock.scanned} scan`);
+            return [];
+        });
+        await store.importFromSpotify({ liked: true, playlists: [] });
+        expect(order).toEqual(["confirm", "tracks after 1 scan"]);
+    });
+
+    it("imports nothing without a folder to save in", async () => {
+        load();
+        mock.confirm.mockRejectedValue(new Error("No folder was chosen for your songs, so nothing was saved."));
+        await expect(store.importFromSpotify({ liked: true, playlists: [playlist("p1")] })).rejects.toThrow("No folder was chosen");
+        expect(mock.spotifyTracks).not.toHaveBeenCalled();
+        expect(useCollections.getState().playlists).toEqual([]);
+    });
+
+    it("pauses the queue when the folder isn't confirmed, asking once per run", async () => {
+        load({ saved: { version: 1, items: [{ spotify: spotify("x"), status: "pending", online: null, error: null }, { spotify: spotify("y"), status: "pending", online: null, error: null }] } });
+        mock.confirm.mockRejectedValue(new Error("No folder was chosen for your songs, so nothing was saved."));
+        store.resumeImports();
+        await flush();
+        expect(mock.confirm).toHaveBeenCalledTimes(1);
+        expect(mock.notify).toHaveBeenCalledWith("Spotify import paused: No folder was chosen for your songs, so nothing was saved.");
+        expect(mock.match).not.toHaveBeenCalled();
+        expect([status("x"), status("y")]).toEqual(["pending", "pending"]);
+
+        // Retrying asks again, and carries on once confirmed.
+        mock.confirm.mockRejectedValueOnce("plain refusal");
+        await store.retryItem("x");
+        await flush();
+        expect(mock.notify).toHaveBeenLastCalledWith("Spotify import paused: plain refusal");
+        mock.confirm.mockResolvedValue("/storage/Music");
+        mock.match.mockResolvedValue(null);
+        await store.retryItem("x");
+        await flush();
+        expect(mock.match).toHaveBeenCalledTimes(2);
+    });
+
+    it("scans a newly confirmed folder before matching", async () => {
+        load({ saved: { version: 1, items: [{ spotify: spotify("x"), status: "pending", online: null, error: null }] } });
+        mock.confirm.mockImplementation(async () => {
+            require("../settings").updateSettings({ musicFolder: "/storage/New" });
+            return "/storage/New";
+        });
+        store.resumeImports();
+        await flush();
+        expect(mock.scanned).toBe(1);
+        expect(mock.match).toHaveBeenCalled();
     });
 
     it("matches queued songs online and downloads them, one at a time", async () => {

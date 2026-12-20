@@ -19,10 +19,10 @@ jest.mock("../server/session", () => {
 });
 const mockDrag = jest.fn();
 jest.mock("react-native-reorderable-list", () => ({ useReorderableDrag: () => mockDrag }));
-const mockRouter = { push: jest.fn() };
-jest.mock("expo-router", () => ({ router: mockRouter }));
+jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { router } from "expo-router";
 import { useSession } from "../server/session";
 import { ConnectionBanner } from "./ConnectionBanner";
 import { Cover } from "./Cover";
@@ -44,7 +44,7 @@ beforeEach(() => {
     mockCover.uri = null;
     mockCover.calls = [];
     mockConnect.mockClear();
-    mockRouter.push.mockClear();
+    (router.push as jest.Mock).mockClear();
     setSession({ kind: "online" });
 });
 afterEach(() => jest.useRealTimers());
@@ -103,7 +103,7 @@ describe("EditRow", () => {
         await fireEvent(byProps({ hitSlop: 12 }), "pressIn");
         expect(mockDrag).toHaveBeenCalled();
         await rerender(<EditRow track={song("b")} onRemove={onRemove} />);
-        expect(screen.getByText("Unknown artist")).toBeOnTheScreen();
+        expect(screen.getAllByText("Unknown artist")[0]).toBeOnTheScreen();
     });
 });
 
@@ -234,13 +234,17 @@ describe("Marquee", () => {
         await render(<Marquee text="A long song title" />);
         // The pressable box: the first element told its size.
         const box = () => allByProps({ onLayout: Function })[0];
-        await fireEvent(box(), "layout", layout(200));
-        await fireEvent(screen.getByText("A long song title"), "layout", layout(100));
+        // RNTL fires no events inside a disabled pressable (it is until the text overflows): call the handler.
+        const textLayout = async (width: number) => act(async () => screen.getAllByText("A long song title")[0].props.onLayout(layout(width)));
+        await act(async () => box().props.onLayout(layout(200)));
+        await textLayout(100);
         expect(screen.getAllByText("A long song title")).toHaveLength(1);
         expect(box().props.accessibilityState).toMatchObject({ disabled: true });
 
-        await fireEvent(screen.getAllByText("A long song title")[0], "layout", layout(300));
-        expect(screen.getAllByText("A long song title")).toHaveLength(2);
+        await textLayout(300);
+        // The second copy is hidden from screen readers.
+        expect(screen.getAllByText("A long song title")).toHaveLength(1);
+        expect(screen.getAllByText("A long song title", { includeHiddenElements: true })).toHaveLength(2);
         expect(box().props.accessibilityState).toMatchObject({ disabled: false });
         // Passes run after pauses; a few, then it rests until tapped.
         await act(async () => jest.advanceTimersByTime(60_000));
@@ -260,16 +264,17 @@ describe("MiniPlayer", () => {
         await render(<MiniPlayer />, { wrapper: GestureHandlerRootView });
         const swipe = allByProps({ onLayout: Function })[0];
         await fireEvent(swipe, "layout", { nativeEvent: { layout: { width: 300.4, height: 50, x: 0, y: 0 } } });
-        expect(screen.getByText("Title a")).toBeOnTheScreen();
-        expect(screen.getByText("Artist")).toBeOnTheScreen();
+        // The carousel shows the song (and stands ready either side).
+        expect(screen.getAllByText("Title a")[0]).toBeOnTheScreen();
+        expect(screen.getAllByText("Artist")[0]).toBeOnTheScreen();
 
         const buttons = allByProps({ hitSlop: 10 });
         await fireEvent.press(buttons[0]);
         expect(fakePlayer.toggle).toHaveBeenCalled();
         await fireEvent.press(buttons[1]);
         expect(fakePlayer.next).toHaveBeenCalled();
-        await fireEvent.press(screen.getByText("Title a"));
-        expect(mockRouter.push).toHaveBeenCalledWith("/player");
+        await fireEvent.press(screen.getAllByText("Title a")[0]);
+        expect((router.push as jest.Mock)).toHaveBeenCalledWith("/player");
     });
 
     it("shows a spinner while loading, and 'Unknown artist' without one", async () => {
@@ -278,7 +283,7 @@ describe("MiniPlayer", () => {
         await fireEvent(allByProps({ onLayout: Function })[0], "layout", {
             nativeEvent: { layout: { width: 300, height: 50, x: 0, y: 0 } },
         });
-        expect(screen.getByText("Unknown artist")).toBeOnTheScreen();
+        expect(screen.getAllByText("Unknown artist")[0]).toBeOnTheScreen();
         expect(allByProps({ hitSlop: 10 })).toHaveLength(1);
     });
 });

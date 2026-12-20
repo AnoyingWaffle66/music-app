@@ -26,6 +26,11 @@ const initial = (): PlayerSnapshot => ({
 });
 
 let snapshot = initial();
+
+function setSnapshot(change: Partial<PlayerSnapshot>): void {
+    snapshot = { ...snapshot, ...change };
+    listeners.forEach(listener => listener());
+}
 const listeners = new Set<() => void>();
 
 /** The queue the player shows (QueuePanel and the player read it). */
@@ -37,11 +42,8 @@ export const fakePlayer = {
         listeners.add(listener);
         return () => listeners.delete(listener);
     },
-    set(change: Partial<PlayerSnapshot>) {
-        snapshot = { ...snapshot, ...change };
-        listeners.forEach(listener => listener());
-    },
-    reset() {
+    set: setSnapshot,
+    reset(): void {
         snapshot = initial();
         upcoming = [];
         listeners.clear();
@@ -59,16 +61,15 @@ export const fakePlayer = {
     next: jest.fn(async () => {}),
     previous: jest.fn(async () => {}),
     seek: jest.fn(async (_seconds: number) => {}),
-    setSleep: jest.fn((sleep: PlayerSnapshot["sleep"]) => fakePlayer.set({ sleep })),
-    setShuffle: jest.fn((shuffle: boolean) => fakePlayer.set({ shuffle })),
-    setLooping: jest.fn((looping: boolean) => fakePlayer.set({ looping })),
-    setRepeatOne: jest.fn((repeatOne: boolean) => fakePlayer.set({ repeatOne })),
+    setSleep: jest.fn((sleep: PlayerSnapshot["sleep"]) => setSnapshot({ sleep })),
+    setShuffle: jest.fn((shuffle: boolean) => setSnapshot({ shuffle })),
+    setLooping: jest.fn((looping: boolean) => setSnapshot({ looping })),
+    setRepeatOne: jest.fn((repeatOne: boolean) => setSnapshot({ repeatOne })),
     playSource: jest.fn(async (..._args: unknown[]) => {}),
     playTracks: jest.fn(async (..._args: unknown[]) => {}),
     enqueue: jest.fn((..._args: unknown[]) => {}),
     playNext: jest.fn((..._args: unknown[]) => {}),
     removeTrack: jest.fn((..._args: unknown[]) => {}),
-    reset_: jest.fn(),
     save: jest.fn(),
     restore: jest.fn(),
 };

@@ -53,6 +53,12 @@ jest.mock("./playback/controller", () => ({
         save: () => mock.calls.push("save"),
     },
 }));
+jest.mock("./playback/equalizer", () => ({
+    startEqualizer: () => {
+        mock.calls.push("startEqualizer");
+        return mockStop("equalizer");
+    },
+}));
 jest.mock("./server/events", () => ({
     events: { restart: mockRecord("events.restart", undefined), stop: mockRecord("events.stop", undefined) },
 }));
@@ -140,6 +146,7 @@ it("starts the phone's own library without a server", async () => {
             "loadCollections",
             "startOnline",
             "applySavedDownloadPause",
+            "startEqualizer",
             "resumeImports",
             "resumePeerSync",
             "refreshLibrary",
@@ -211,7 +218,7 @@ it("stops everything and saves the queue", () => {
     const stop = startApp();
     mock.calls = [];
     stop();
-    expect(mock.stops.sort()).toEqual(["connected", "peer", "peerFiles", "reporting", "session"]);
+    expect(mock.stops.sort()).toEqual(["connected", "equalizer", "peer", "peerFiles", "reporting", "session"]);
     expect(mock.calls).toEqual(["events.stop", "save"]);
     // The store subscriptions are gone too.
     mock.calls = [];

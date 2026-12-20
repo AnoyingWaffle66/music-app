@@ -42,14 +42,14 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function fakePlayer(playing = false) {
     return {
-        getSnapshot: () => ({ playing }),
+        getSnapshot: () => ({ playing, shuffle: false }),
         play: jest.fn(),
         pause: jest.fn(),
         toggle: jest.fn(),
         next: jest.fn(async () => {}),
         previous: jest.fn(async () => {}),
         seek: jest.fn(async (_s: number) => {}),
-        playSource: jest.fn(async (_source: unknown, _tracks: Track[], _index: number) => {}),
+        takeOver: jest.fn(async (_rebuilt: { tracks: Track[]; mainIndex: number; source: unknown; current: Track | null; shuffleEnabled: boolean }, _position: number) => {}),
     };
 }
 
@@ -157,50 +157,62 @@ describe("remote control", () => {
 });
 
 describe("play here", () => {
+    const takenOver = (player: ReturnType<typeof fakePlayer>) => player.takeOver.mock.calls[0];
+
     it("takes over the queue from where it is, pausing the other device", async () => {
         const player = fakePlayer();
         const playing = device("x", { state: report({ playing: true, positionAt: 0 }) });
         await devices.playHere(player as never, playing);
         expect(mockClient.sendCommand).toHaveBeenCalledWith("x", { kind: "pause" });
-        expect(player.playSource).toHaveBeenCalledWith({ kind: "playlist", id: "p", name: "Mix" }, [song("a"), song("b"), song("c")], 1);
+        const [rebuilt, position] = takenOver(player);
+        expect(rebuilt).toMatchObject({
+            tracks: [song("a"), song("b"), song("c")],
+            mainIndex: 1,
+            source: { kind: "playlist", id: "p", name: "Mix" },
+            shuffleEnabled: false,
+        });
         // 30 s, plus the second since it was read.
-        expect(player.seek).toHaveBeenCalledWith(31);
+        expect(position).toBe(31);
         expect(mockNotify).toHaveBeenCalledWith("Playing here from “Device x”");
     });
 
-    it("doesn't pause a device that's offline or paused, and starts a song near its beginning at the start", async () => {
+    it("doesn't pause a device that's offline or paused", async () => {
         const player = fakePlayer();
-        await devices.playHere(player as never, device("x", { online: false, state: report({ playing: true, position: 0.5, positionAt: 1_000 }) }));
-        await devices.playHere(player as never, device("y", { state: report({ position: 1 }) }));
+        await devices.playHere(player as never, device("x", { online: false, state: report({ playing: true }) }));
+        await devices.playHere(player as never, device("y", { state: report({ playing: false }) }));
         expect(mockClient.sendCommand).not.toHaveBeenCalled();
-        expect(player.seek).not.toHaveBeenCalled();
+        expect(player.takeOver).toHaveBeenCalledTimes(2);
     });
 
-    it("skips songs not in the library, keeping its place", async () => {
+    it("skips songs not in the library, keeping its place, and names a queue without a source after the device", async () => {
         mockById.delete("a");
         const player = fakePlayer();
         await devices.playHere(player as never, device("x", { state: report({ queue: { source: null, trackIds: ["a", "b", "c"], index: 1 } }) }));
-        // No source given: it's named after the device.
-        expect(player.playSource).toHaveBeenCalledWith({ kind: "library", name: "Device x" }, [song("b"), song("c")], 0);
+        expect(takenOver(player)[0]).toMatchObject({
+            tracks: [song("b"), song("c")],
+            mainIndex: 0,
+            source: { kind: "library", name: "Device x" },
+        });
     });
 
-    it("plays just the song when the queue doesn't hold it", async () => {
+    it("takes the song as a queued one when an older app's queue doesn't have it there", async () => {
         const player = fakePlayer();
-        await devices.playHere(player as never, device("x", { state: report({ trackId: "c", queue: { source: null, trackIds: ["a", "zz"], index: 1 } }) }));
-        expect(player.playSource).toHaveBeenCalledWith(expect.anything(), [song("c")], 0);
+        await devices.playHere(player as never, device("x", { state: report({ trackId: "c", queue: { source: null, trackIds: ["zz"], index: 0 } }) }));
+        // Nothing of the main queue is here, so it has no source.
+        expect(takenOver(player)[0]).toMatchObject({ tracks: [], current: song("c"), source: null });
     });
 
     it("says when the song isn't in the library", async () => {
         const player = fakePlayer();
         await devices.playHere(player as never, device("x", { state: report({ trackId: "zz", queue: { source: null, trackIds: ["zz"], index: 0 } }) }));
         expect(mockNotify).toHaveBeenCalledWith("That song isn't in the library.");
-        expect(player.playSource).not.toHaveBeenCalled();
+        expect(player.takeOver).not.toHaveBeenCalled();
     });
 
     it("does nothing for a device playing nothing", async () => {
         const player = fakePlayer();
         await devices.playHere(player as never, device("x", { state: null }));
         await devices.playHere(player as never, device("x", { state: report({ trackId: null }) }));
-        expect(player.playSource).not.toHaveBeenCalled();
+        expect(player.takeOver).not.toHaveBeenCalled();
     });
 });

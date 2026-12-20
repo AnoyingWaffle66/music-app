@@ -4,6 +4,7 @@ import { core } from "../../test/fake-native";
 import { settings, updateSettings } from "../settings";
 import {
     chooseDefaultMusicFolder,
+    confirmMusicFolder,
     ensureFolderPermission,
     ensureFolderWritable,
     fileUri,
@@ -28,7 +29,7 @@ const answerAlert = (label: string | null) =>
 
 beforeEach(() => {
     useFolder.setState({ paths: new Map(), permission: "unknown" });
-    updateSettings({ musicFolder: null });
+    updateSettings({ musicFolder: null, musicFolderConfirmed: false });
 });
 afterEach(() => jest.restoreAllMocks());
 
@@ -117,8 +118,17 @@ describe("choosing the folder", () => {
     it("uses a picked folder and asks to save there", async () => {
         fs.pick = async initial => (expect(initial).toContain("primary%3AMusic"), { uri: "content://x/tree/primary%3ASongs" });
         await expect(pickMusicFolder()).resolves.toBe("/storage/emulated/0/Songs");
-        expect(settings().musicFolder).toBe("/storage/emulated/0/Songs");
+        // Picking it is the user's confirmation, once the app may save there.
+        expect(settings()).toMatchObject({ musicFolder: "/storage/emulated/0/Songs", musicFolderConfirmed: true });
         expect(core.native.canWriteFolder).toHaveBeenCalledWith("/storage/emulated/0/Songs");
+    });
+
+    it("keeps a picked folder it may not save into, unconfirmed", async () => {
+        fs.pick = async () => ({ uri: "content://x/tree/primary%3AReadOnly" });
+        core.native.canWriteFolder.mockResolvedValueOnce(false);
+        core.native.hasAllFilesAccess.mockReturnValueOnce(true);
+        await expect(pickMusicFolder()).resolves.toBe("/storage/emulated/0/ReadOnly");
+        expect(settings()).toMatchObject({ musicFolder: "/storage/emulated/0/ReadOnly", musicFolderConfirmed: false });
     });
 
     it("picks nothing when cancelled, refused, or not on a storage volume", async () => {
@@ -131,9 +141,88 @@ describe("choosing the folder", () => {
         expect(settings().musicFolder).toBeNull();
     });
 
-    it("uses the phone's Music folder by default", () => {
+    it("uses the phone's Music folder by default, confirmed only when the user chose it", () => {
         expect(chooseDefaultMusicFolder()).toBe("/storage/emulated/0/Music");
-        expect(settings().musicFolder).toBe("/storage/emulated/0/Music");
+        expect(settings()).toMatchObject({ musicFolder: "/storage/emulated/0/Music", musicFolderConfirmed: false });
+        chooseDefaultMusicFolder(true);
+        expect(settings().musicFolderConfirmed).toBe(true);
+    });
+});
+
+describe("confirming where songs go", () => {
+    /** Answers "Where should your songs go?" with each label in turn (null: dismissed). */
+    function answers(...labels: (string | null)[]) {
+        const asked: string[] = [];
+        jest.spyOn(Alert, "alert").mockImplementation((title, message, buttons, options) => {
+            expect(title).toBe("Where should your songs go?");
+            asked.push(message!);
+            const label = labels.shift();
+            if (label === null || label === undefined) options?.onDismiss?.();
+            else buttons?.find(b => b.text === label)?.onPress?.();
+        });
+        return asked;
+    }
+
+    it("asks the first time, suggesting the phone's Music folder, and remembers the answer", async () => {
+        const asked = answers("Use this folder");
+        await expect(confirmMusicFolder()).resolves.toBe("/storage/emulated/0/Music");
+        expect(asked[0]).toContain("/storage/emulated/0/Music");
+        expect(settings()).toMatchObject({ musicFolder: "/storage/emulated/0/Music", musicFolderConfirmed: true });
+        // Asked once: after that, no question.
+        await expect(confirmMusicFolder()).resolves.toBe("/storage/emulated/0/Music");
+        expect(asked).toHaveLength(1);
+    });
+
+    it("suggests the folder already in use", async () => {
+        updateSettings({ musicFolder: "/storage/emulated/0/Mine" });
+        const asked = answers("Use this folder");
+        await expect(confirmMusicFolder()).resolves.toBe("/storage/emulated/0/Mine");
+        expect(asked[0]).toContain("/storage/emulated/0/Mine");
+    });
+
+    it("asks once for downloads started together", async () => {
+        const asked = answers("Use this folder");
+        const [a, b] = [confirmMusicFolder(), confirmMusicFolder()];
+        await expect(a).resolves.toBe("/storage/emulated/0/Music");
+        await expect(b).resolves.toBe("/storage/emulated/0/Music");
+        expect(asked).toHaveLength(1);
+    });
+
+    it("lets the user choose another folder, showing it again to confirm", async () => {
+        fs.pick = async () => ({ uri: "content://x/tree/primary%3APicked" });
+        const asked = answers("Choose…", "Use this folder");
+        await expect(confirmMusicFolder()).resolves.toBe("/storage/emulated/0/Picked");
+        expect(asked[1]).toContain("/storage/emulated/0/Picked");
+        expect(settings()).toMatchObject({ musicFolder: "/storage/emulated/0/Picked", musicFolderConfirmed: true });
+    });
+
+    it("keeps the last folder when the picker is cancelled", async () => {
+        const asked = answers("Choose…", "Use this folder");
+        await expect(confirmMusicFolder()).resolves.toBe("/storage/emulated/0/Music");
+        expect(asked[1]).toContain("/storage/emulated/0/Music");
+    });
+
+    it("saves nothing when the user cancels or dismisses the question", async () => {
+        answers("Cancel");
+        await expect(confirmMusicFolder()).rejects.toThrow("No folder was chosen for your songs, so nothing was saved.");
+        answers(null);
+        await expect(confirmMusicFolder()).rejects.toThrow("No folder was chosen");
+        expect(settings().musicFolderConfirmed).toBe(false);
+    });
+
+    it("asks again after Music and audio was taken away", async () => {
+        updateSettings({ musicFolder: "/storage/emulated/0/Music", musicFolderConfirmed: true });
+        core.native.getAudioPermission.mockResolvedValueOnce({ granted: false, canAskAgain: false, status: "denied" });
+        await expect(confirmMusicFolder()).rejects.toThrow("The app needs “Music and audio” to save songs");
+        expect(settings().musicFolderConfirmed).toBe(false);
+    });
+
+    it("won't save where the app can't write", async () => {
+        updateSettings({ musicFolder: "/storage/Locked2", musicFolderConfirmed: true });
+        core.native.canWriteFolder.mockResolvedValueOnce(false);
+        core.native.hasAllFilesAccess.mockReturnValueOnce(true);
+        await expect(confirmMusicFolder()).rejects.toThrow("Can't save songs in /storage/Locked2");
+        expect(settings().musicFolderConfirmed).toBe(false);
     });
 });
 

@@ -19,6 +19,15 @@ jest.mock("./song-cache", () => ({
         }));
     }),
 }));
+// Volume normalization has its own tests (equalizer.test.ts): here it lets songs play as they are.
+const mockEqualizer = {
+    measureSoon: jest.fn((_tracks: Track[]) => {}),
+    readyToPlay: jest.fn(async (_track: Track, uri: string) => uri),
+};
+jest.mock("./equalizer", () => ({
+    measureSoon: (tracks: Track[]) => mockEqualizer.measureSoon(tracks),
+    readyToPlay: (track: Track, uri: string) => mockEqualizer.readyToPlay(track, uri),
+}));
 const mockCovers = { cover: null as string | null };
 jest.mock("./covers", () => ({ ensureCover: jest.fn(async () => mockCovers.cover) }));
 
@@ -41,6 +50,8 @@ beforeEach(() => {
     mockSongs.failing.clear();
     mockSongs.pending.clear();
     mockCovers.cover = null;
+    mockEqualizer.measureSoon.mockClear();
+    mockEqualizer.readyToPlay.mockReset().mockImplementation(async (_track, uri) => uri);
     updateSettings({ shuffle: false, looping: false, repeatOne: false, toasts: true });
     useToast.setState({ message: null, id: 0 });
     player = new PlayerController();
@@ -533,6 +544,7 @@ describe("saving and restoring", () => {
             index: 1,
             source,
             shuffleOrder: null,
+            shuffleRecipe: null,
             priorityIds: ["a"],
             currentPriorityId: null,
             position: 33,
@@ -552,6 +564,27 @@ describe("saving and restoring", () => {
         expect(player.getSnapshot().track).toBe(songs[1]);
     });
 
+    it("saves how the shuffle was made, and restores it", async () => {
+        updateSettings({ shuffle: true });
+        await start(0);
+        player.setShuffle(true);
+        jest.advanceTimersByTime(2000);
+        const saved = readJson<{ shuffleRecipe: { baseIds: string[] } | null }>("music-playback", { shuffleRecipe: null });
+        expect(saved.shuffleRecipe?.baseIds.sort()).toEqual(["a", "b", "c", "d"]);
+
+        const again = new PlayerController();
+        again.restore(byId);
+        expect(again.queue.getShuffleRecipe()?.baseIds.sort()).toEqual(["a", "b", "c", "d"]);
+    });
+
+    it("ignores a saved shuffle recipe it can't read", () => {
+        writeJson("music-playback", { trackIds: ["a", "b"], index: 0, source: null, shuffleOrder: [1, 0], shuffleRecipe: { nonsense: true }, priorityIds: [], currentPriorityId: null, position: 0 });
+        updateSettings({ shuffle: true });
+        player.restore(byId);
+        expect(player.getSnapshot().track).toBe(songs[1]);
+        expect(player.queue.getShuffleRecipe()).toBeNull();
+    });
+
     it("restores a queued song that was playing", () => {
         writeJson("music-playback", { trackIds: ["a"], index: 0, source: null, shuffleOrder: null, priorityIds: [], currentPriorityId: "c", position: 0 });
         player.restore(byId);
@@ -569,6 +602,62 @@ describe("saving and restoring", () => {
     });
 });
 
+describe("volume normalization", () => {
+    it("has the songs either side measured, and those fetched ahead once they're here", async () => {
+        mockSongs.local = new Set(["b"]);
+        await start(1);
+        expect(mockEqualizer.measureSoon).toHaveBeenCalledWith([songs[2], songs[0]]);
+        mockEqualizer.measureSoon.mockClear();
+        mockSongs.pending.get("c")!();
+        await flush();
+        expect(mockEqualizer.measureSoon).toHaveBeenCalledWith([songs[2]]);
+    });
+
+    it("plays what readying the song hands back", async () => {
+        mockEqualizer.readyToPlay.mockImplementation(async (track, uri) => (track.id === "a" ? "file:///measured-a" : uri));
+        const pl = await start(0);
+        expect(mockEqualizer.readyToPlay).toHaveBeenCalledWith(songs[0], "file:///a");
+        expect(pl.uris[0]).toBe("file:///measured-a");
+    });
+
+    it("drops a song that was skipped while it was readied", async () => {
+        let release!: () => void;
+        mockEqualizer.readyToPlay.mockImplementationOnce(
+            (_track, uri) => new Promise(resolve => (release = () => resolve(uri))),
+        );
+        const first = player.playSource(source, songs, 0);
+        await flush();
+        await start(2);
+        release();
+        await first;
+        expect(player.getSnapshot().track).toBe(songs[2]);
+    });
+});
+
+describe("taking over another device's queue", () => {
+    it("restores its queue, shuffle and queued songs, and plays on from where it was", async () => {
+        updateSettings({ shuffle: false });
+        await player.takeOver(
+            { tracks: songs, mainIndex: 1, source, priority: [songs[3]], current: null, shuffleEnabled: true, shuffleOrder: [2, 0, 1, 3], recipe: null },
+            42,
+        );
+        await flush();
+        expect(settings().shuffle).toBe(true);
+        expect(player.getSnapshot()).toMatchObject({ track: songs[0], shuffle: true, playing: true });
+        expect(player.queue.getPriorityEntries().map(e => e.track.id)).toEqual(["d"]);
+        expect(FakePlaylist.last.currentTime).toBe(42);
+        // Saved like any change.
+        jest.advanceTimersByTime(2000);
+        expect(readJson<{ shuffleOrder: number[] }>("music-playback", { shuffleOrder: [] }).shuffleOrder).toEqual([2, 0, 1, 3]);
+    });
+
+    it("starts a song near its beginning from the start", async () => {
+        await player.takeOver({ tracks: songs, mainIndex: 0, source, priority: [], current: null, shuffleEnabled: false, shuffleOrder: null, recipe: null }, 0.8);
+        await flush();
+        expect(FakePlaylist.last.currentTime).toBe(0);
+    });
+});
+
 describe("sharing playback", () => {
     it("reports what plays", async () => {
         expect(player.status()).toEqual({ trackId: null, playing: false, position: 0, duration: 0 });
@@ -576,7 +665,10 @@ describe("sharing playback", () => {
         pl.status({ playing: true, currentTime: 5 });
         jest.advanceTimersByTime(1500);
         expect(player.status()).toEqual({ trackId: "b", playing: true, position: 5, duration: 200 });
-        expect(player.report()).toMatchObject({ trackId: "b", queue: { source, trackIds: ["a", "b", "c", "d"], index: 1 } });
+        expect(player.report()).toMatchObject({
+            trackId: "b",
+            queue: { source, trackIds: ["a", "b", "c", "d"], index: 1, priorityIds: [], fromPriority: false, shuffled: false, shuffle: null },
+        });
         expect(player.queueVersion()).toBe(player.queue.getVersion());
     });
 

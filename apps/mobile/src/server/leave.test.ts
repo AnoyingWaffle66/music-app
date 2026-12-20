@@ -12,6 +12,14 @@ jest.mock("./session", () => ({
     signOut: () => mockSignOut(),
     useSession: { getState: () => mockSession },
 }));
+/** The folder the user confirms (folder.test.ts tests the asking). */
+const mockConfirm = jest.fn(async (): Promise<string> => "/storage/Music");
+jest.mock("../library/folder", () => ({
+    ...jest.requireActual("../library/folder"),
+    confirmMusicFolder: () => mockConfirm(),
+}));
+const mockForgetStatus = jest.fn();
+jest.mock("./library-status", () => ({ forgetLibraryStatus: () => mockForgetStatus() }));
 const mockEventsStop = jest.fn();
 jest.mock("./events", () => ({ events: { stop: () => mockEventsStop() } }));
 const mockPlayerReset = jest.fn();
@@ -62,6 +70,7 @@ const leaving = () => useLeaving.getState();
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockConfirm.mockReset().mockResolvedValue("/storage/Music");
     mockOnPhone.clear();
     mockSession.status = { kind: "online" };
     mockClient.library.mockResolvedValue({ tracks: [] });
@@ -99,6 +108,7 @@ describe("leaving without copying back", () => {
         expect(useHistory.getState()).toMatchObject({ plays: [], status: "idle", error: null });
         expect(mockCollections.switchCollections).toHaveBeenCalled();
         expect(mockLibrary.forgetLibrary).toHaveBeenCalled();
+        expect(mockForgetStatus).toHaveBeenCalled();
         expect(mockLibrary.refreshLibrary).toHaveBeenCalled();
         expect(leaving().phase).toBe("idle");
     });
@@ -171,8 +181,8 @@ describe("copying back first", () => {
         expect(mockSignOut).toHaveBeenCalled();
     });
 
-    it("chooses the default music folder when there's none", async () => {
-        updateSettings({ musicFolder: null });
+    it("saves into the folder the user confirms", async () => {
+        mockConfirm.mockResolvedValue("/storage/emulated/0/Music");
         mockClient.library.mockResolvedValue({ tracks: [song("a")] });
         mockOnPhone.set("a", "file:///cache/a.m4a");
         fs.put("file:///cache/a.m4a", "audio");
@@ -185,19 +195,11 @@ describe("copying back first", () => {
         expect(core.native.scanFiles).not.toHaveBeenCalled();
     });
 
-    it("stops without permission to see the music", async () => {
-        core.native.getAudioPermission.mockResolvedValueOnce({ granted: false, canAskAgain: false, status: "denied" });
+    it("stops before leaving without a folder to save in", async () => {
+        mockConfirm.mockRejectedValueOnce(new Error("No folder was chosen for your songs, so nothing was saved."));
         await expect(leaveServer("copyBack")).resolves.toBe(false);
-        expect(leaving()).toMatchObject({ phase: "error", message: "The app needs to see your music to save songs to it." });
+        expect(leaving()).toMatchObject({ phase: "error", message: "No folder was chosen for your songs, so nothing was saved." });
         expect(mockSignOut).not.toHaveBeenCalled();
-    });
-
-    it("stops when the folder can't be written", async () => {
-        updateSettings({ musicFolder: "/storage/Locked" });
-        core.native.canWriteFolder.mockResolvedValueOnce(false);
-        core.native.hasAllFilesAccess.mockReturnValueOnce(true);
-        await expect(leaveServer("copyBack")).resolves.toBe(false);
-        expect(leaving()).toMatchObject({ phase: "error", message: expect.stringContaining("Can't save songs in /storage/Locked") });
     });
 
     it("adds the server's deleted songs to the phone's list, under the music folder", async () => {

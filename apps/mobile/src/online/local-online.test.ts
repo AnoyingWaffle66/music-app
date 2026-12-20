@@ -17,6 +17,12 @@ jest.mock("../server/session", () => ({
 const mockReplaceTrackId = jest.fn(async (..._args: unknown[]) => {});
 jest.mock("../library/collections-store", () => ({ replaceTrackId: (...args: unknown[]) => mockReplaceTrackId(...args) }));
 const mockRescan = jest.fn(async () => {});
+/** The folder the user confirms (folder.test.ts tests the asking). */
+const mockConfirm = jest.fn(async (): Promise<string> => "/storage/Music");
+jest.mock("../library/folder", () => ({
+    ...jest.requireActual("../library/folder"),
+    confirmMusicFolder: () => mockConfirm(),
+}));
 jest.mock("../library/library-store", () => ({ rescanFolder: () => mockRescan() }));
 
 const SERVER = { host: "h", port: 22, user: "u", hostKey: "k", serverId: "s", serverName: "n", deviceId: "d" };
@@ -54,6 +60,7 @@ function load(server = true) {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    mockConfirm.mockReset().mockResolvedValue("/storage/Music");
     mockSession.status = { kind: "online" };
     mockClient.cancelDownload.mockResolvedValue(true);
 });
@@ -76,14 +83,31 @@ describe("where it runs", () => {
     it("searches and previews on the server, or on the phone", async () => {
         load();
         mockClient.onlineSearch.mockResolvedValue([online("srv")]);
-        await expect(lo.onlineSearch("q")).resolves.toEqual([online("srv")]);
+        await expect(lo.onlineSearch("q", null)).resolves.toEqual([online("srv")]);
+        expect(mockClient.onlineSearch).toHaveBeenCalledWith("q", null);
         await expect(lo.onlinePreviewUrl("r")).resolves.toBe("http://srv/preview");
 
         load(false);
-        core.handle("search", ({ query }) => [online(`phone-${query}`)]);
+        core.handle("search", ({ query, source }) => [{ ...online(`phone-${query}`), source: source ?? "deezer" }]);
         core.handle("previewUrl", ({ recordingId }) => `http://phone/${recordingId}`);
-        await expect(lo.onlineSearch("q")).resolves.toEqual([online("phone-q")]);
+        await expect(lo.onlineSearch("q", null)).resolves.toEqual([online("phone-q")]);
+        await expect(lo.onlineSearch("q", "musicbrainz")).resolves.toEqual([{ ...online("phone-q"), source: "musicbrainz" }]);
+        expect(core.callsOf("search").at(-1)).toEqual({ query: "q", source: "musicbrainz" });
         await expect(lo.onlinePreviewUrl("r")).resolves.toBe("http://phone/r");
+    });
+
+    it("says when the server or this build answered from another source than the one picked", async () => {
+        load();
+        mockClient.onlineSearch.mockResolvedValue([online("srv")]);
+        await expect(lo.onlineSearch("q", "musicbrainz")).rejects.toMatchObject({
+            message: "The server can't search MusicBrainz yet. Update it, then try again.",
+            kind: "other",
+        });
+        load(false);
+        core.handle("search", () => [{ ...online("x"), source: "musicbrainz" }]);
+        await expect(lo.onlineSearch("q", "deezer")).rejects.toMatchObject({
+            message: "This app can't search Deezer yet. Update it, then try again.",
+        });
     });
 
     it("matches a song on the phone", async () => {
@@ -111,18 +135,26 @@ describe("downloads", () => {
         expect(lo.isLocalJob("phone-job")).toBe(true);
     });
 
-    it("picks the phone's Music folder when none was chosen", async () => {
+    it("saves into the folder the user confirms, scanning it first when it's a new one", async () => {
         load(false);
         updateSettings({ musicFolder: null });
+        mockConfirm.mockImplementation(async () => {
+            updateSettings({ musicFolder: "/storage/emulated/0/Music" });
+            return "/storage/emulated/0/Music";
+        });
         core.handle("startDownload", () => "j");
         await lo.startOnlineDownload(online("r"), null);
         expect(core.callsOf("startDownload")[0].musicFolder).toBe("/storage/emulated/0/Music");
+        // The songs already there are known before this one lands.
+        expect(mockRescan).toHaveBeenCalledTimes(1);
+        await lo.startOnlineDownload(online("r2"), null);
+        expect(mockRescan).toHaveBeenCalledTimes(1);
     });
 
-    it("won't start when the folder can't be written", async () => {
+    it("won't start without a folder to save in", async () => {
         load(false);
-        core.native.canWriteFolder.mockResolvedValueOnce(false);
-        await expect(lo.startOnlineDownload(online("r"), null)).rejects.toThrow("Can't save songs in /storage/Music");
+        mockConfirm.mockRejectedValue(new Error("No folder was chosen for your songs, so nothing was saved."));
+        await expect(lo.startOnlineDownload(online("r"), null)).rejects.toThrow("No folder was chosen");
         expect(core.callsOf("startDownload")).toEqual([]);
     });
 
