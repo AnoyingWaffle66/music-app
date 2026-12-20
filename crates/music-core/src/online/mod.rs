@@ -22,6 +22,8 @@ use std::{
 use serde::Serialize;
 use tokio::sync::watch;
 
+use crate::lyrics::Lyrics;
+
 pub use download::{render_destination, DownloadState, DownloadUpdate, DEFAULT_NAMING_TEMPLATE};
 pub use musicbrainz::core_title;
 pub use track::{OnlineSource, OnlineTrack};
@@ -188,6 +190,8 @@ pub struct OnlineService {
     naming_template: std::sync::RwLock<Option<String>>,
     /// While true, queued downloads wait; running ones finish.
     paused: watch::Sender<bool>,
+    /// Downloads save the song's lyrics next to it when set.
+    lyrics: Option<Arc<Lyrics>>,
 }
 
 impl OnlineService {
@@ -202,6 +206,7 @@ impl OnlineService {
             redownloads: Redownloads::new(),
             naming_template: std::sync::RwLock::new(None),
             paused: watch::Sender::new(false),
+            lyrics: None,
         })
     }
 
@@ -225,7 +230,18 @@ impl OnlineService {
             redownloads: Redownloads::new(),
             naming_template: std::sync::RwLock::new(None),
             paused: watch::Sender::new(false),
+            lyrics: None,
         })
+    }
+
+    /// Downloads also fetch each song's lyrics, saved as an `.lrc` beside it.
+    pub fn with_lyrics(mut self, lyrics: Arc<Lyrics>) -> Self {
+        self.lyrics = Some(lyrics);
+        self
+    }
+
+    pub fn lyrics(&self) -> Option<&Arc<Lyrics>> {
+        self.lyrics.as_ref()
     }
 
     /// Pauses or resumes downloads. Paused, queued downloads stay queued and
@@ -377,6 +393,7 @@ impl OnlineService {
                     tools: &service.tools,
                     deezer: &service.deezer,
                     musicbrainz: &service.musicbrainz,
+                    lyrics: service.lyrics.as_deref(),
                     placement: service.downloads.placement(),
                     job_dir: service.downloads.job_dir(&id),
                     music_folder,
@@ -490,14 +507,21 @@ impl OnlineService {
             .take_staged(&track_id)
             .ok_or_else(|| OnlineError::Other("No re-download is ready for this song.".into()))?;
 
-        tokio::task::spawn_blocking(move || {
+        let result = tokio::task::spawn_blocking(move || {
             let result = redownload::commit(&path, &staged, track_id);
             let _ = std::fs::remove_dir_all(&job_dir);
             result
         })
         .await
         .map_err(|error| OnlineError::Other(error.to_string()))?
-        .map_err(OnlineError::Other)
+        .map_err(OnlineError::Other)?;
+
+        // New audio, new id: the old id's "no lyrics" record no longer applies.
+        if let Some(lyrics) = &self.lyrics {
+            lyrics.forget(&result.old_id);
+        }
+
+        Ok(result)
     }
 
     /// Cancels a re-download in progress, or discards one that's ready but

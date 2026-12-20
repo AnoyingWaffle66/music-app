@@ -51,6 +51,8 @@ pub fn router(state: Arc<AppState>) -> Router {
             put(library::upload).layer(DefaultBodyLimit::max(library::MAX_UPLOAD_BYTES)),
         )
         .route("/api/tracks/{id}/file", get(library::file))
+        .route("/api/tracks/{id}/lyrics", get(library::lyrics))
+        .route("/api/tracks/{id}/lyrics/refresh", post(library::refresh_lyrics))
         .route("/api/tracks/{id}/artwork", get(library::artwork))
         .route("/api/tracks/{id}", delete(collections::delete_track))
         .route("/api/collections", get(collections::all))
@@ -466,6 +468,45 @@ mod tests {
         assert_eq!(body["trackCount"], 2);
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn lyrics_come_from_the_songs_lrc_and_follow_it_to_the_trash() {
+        let (app, state) = app();
+        let (_, token) = pair(&app, &state, "Desktop").await;
+        let t = Some(token.as_str());
+
+        let album = state.config.library_dir.join("Artist").join("Album");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::write(album.join("Song.wav"), wav(6)).unwrap();
+        std::fs::write(album.join("Song.lrc"), "[00:01.00] Hello").unwrap();
+        state.start_library();
+
+        let mut id = String::new();
+        for _ in 0..100 {
+            let listing = call(&app, Method::GET, "/api/library", t, None).await.1;
+            if let Some(found) = listing["tracks"][0]["id"].as_str() { id = found.to_string(); break; }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(!id.is_empty());
+        let (_, listing) = call(&app, Method::GET, "/api/library", t, None).await;
+        assert_eq!(listing["tracks"].as_array().unwrap().len(), 1, "the .lrc isn't a song");
+
+        // The song's own file answers; LRCLIB isn't asked.
+        let (status, lyrics) = call(&app, Method::GET, &format!("/api/tracks/{}/lyrics", id), t, None).await;
+        assert_eq!(status, StatusCode::OK, "{}", lyrics);
+        assert_eq!(lyrics, json!({ "status": "found", "lrc": "[00:01.00] Hello" }));
+        let (status, _) = call(&app, Method::GET, "/api/tracks/nope/lyrics", t, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Deleting takes the lyrics along; restoring brings them back.
+        call(&app, Method::DELETE, &format!("/api/tracks/{}", id), t, None).await;
+        assert!(state.config.trash_dir().join(&id).join("Song.lrc").is_file());
+        assert!(!album.join("Song.lrc").exists());
+        let (status, _) = call(&app, Method::POST, &format!("/api/deleted-songs/{}/restore", id), t, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(std::fs::read_to_string(album.join("Song.lrc")).unwrap(), "[00:01.00] Hello");
+        assert!(!state.config.trash_dir().join(&id).exists(), "the trash folder is cleaned up");
     }
 
     #[tokio::test]

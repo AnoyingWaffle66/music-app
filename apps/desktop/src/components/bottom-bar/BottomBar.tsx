@@ -8,6 +8,7 @@ import { ContextMenu, useMenuAnchor } from "../context-menu/ContextMenu";
 import { CoverArt } from "../cover-art/CoverArt";
 import { IconButton } from "../icon-button/IconButton";
 import {
+    LyricsIcon,
     NextIcon,
     PreviousIcon,
     QueueIcon,
@@ -30,11 +31,19 @@ const selectBarState = (snapshot: PlaybackSnapshot) => ({
     queueVersion: snapshot.queueVersion,
 });
 
+/** Back to where the Lyrics page was opened from, else the Player. */
+function leaveLyrics() {
+    const { back, goBack, navigate } = useNavigationStore.getState();
+    if (back.length > 0) goBack();
+    else navigate({ name: "player" });
+}
+
 /** Always-visible now-playing strip with compact controls. */
 export function BottomBar() {
     const { controller, actions } = usePlayback();
     const playback = usePlaybackSelector(controller, selectBarState);
     const onPlayerPage = useNavigationStore(state => state.page.name === "player");
+    const onLyricsPage = useNavigationStore(state => state.page.name === "lyrics");
     const queueVisible = useNavigationStore(state => state.queueVisible);
     const navigate = useNavigationStore(state => state.navigate);
     const toggleQueue = useNavigationStore(state => state.toggleQueue);
@@ -43,6 +52,7 @@ export function BottomBar() {
     const track = controller.queue.getCurrentTrack();
     const hasTracks = controller.queue.getTracks().length > 0 || track !== null;
     const openPlayer = () => navigate({ name: "player" });
+    const toggleLyrics = () => (onLyricsPage ? leaveLyrics() : navigate({ name: "lyrics" }));
     const trackMenu = useMenuAnchor();
     const closeTrackMenu = trackMenu.close;
 
@@ -135,6 +145,15 @@ export function BottomBar() {
 
             <div className="bottom-bar__right">
                 <DevicesButton />
+
+                <IconButton
+                    label="Lyrics"
+                    className="lyrics-button"
+                    active={onLyricsPage}
+                    onClick={toggleLyrics}
+                >
+                    <LyricsIcon />
+                </IconButton>
 
                 <IconButton
                     label="Queue"

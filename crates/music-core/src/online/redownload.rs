@@ -30,6 +30,7 @@ use super::{download::DownloadState, Cancel, OnlineError};
 use crate::{
     cover::{rename_with_retry, sibling_temp},
     library::create_track,
+    lyrics::sidecar_path,
     track::Track,
 };
 
@@ -238,10 +239,24 @@ fn swap_in(original: &Path, staged: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
+/// Keeps the song's `.lrc` beside it when the swap renamed the song.
+fn move_lyrics(original: &Path, target: &Path) {
+    let (from, to) = (sidecar_path(original), sidecar_path(target));
+
+    if from == to || !from.exists() || to.exists() {
+        return;
+    }
+
+    if let Err(error) = fs::rename(&from, &to) {
+        eprintln!("Couldn't move {} to {}: {}", from.display(), to.display(), error);
+    }
+}
+
 /// Swaps the downloaded audio in for the song `old_id`. Returns the re-read
 /// song and its old id.
 pub fn commit(original: &Path, staged: &Path, old_id: String) -> Result<RedownloadResult, String> {
     let target = swap_in(original, staged)?;
+    move_lyrics(original, &target);
     let track = create_track(&target).ok_or("The new audio couldn't be read back.")?;
 
     Ok(RedownloadResult { track, old_id })
@@ -258,6 +273,19 @@ mod tests {
 
         let upper = Path::new("/music/Artist/01 - Song.M4A");
         assert_eq!(target_path(upper), upper);
+    }
+
+    #[test]
+    fn lyrics_follow_a_renamed_song() {
+        let dir = std::env::temp_dir().join(format!("redl-lyrics-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Song.lrc"), b"[00:01.00] hi").unwrap();
+
+        move_lyrics(&dir.join("Song.mp3"), &dir.join("Song (2).m4a"));
+
+        assert!(!dir.join("Song.lrc").exists());
+        assert_eq!(fs::read_to_string(dir.join("Song (2).lrc")).unwrap(), "[00:01.00] hi");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

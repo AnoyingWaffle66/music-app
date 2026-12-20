@@ -8,6 +8,7 @@ import type {
     DownloaderStatus,
     DownloadUpdate,
     LikedTrack,
+    LyricsResult,
     OnlineError,
     OnlineSource,
     OnlineTrack,
@@ -245,6 +246,8 @@ const historySchema = z.array(
 
 /** Reading Spotify for an import can take minutes for big libraries. */
 const SPOTIFY_TIMEOUT_MS = 10 * 60 * 1000;
+/** Lyrics may wait on LRCLIB, retries included. */
+const LYRICS_TIMEOUT_MS = 60_000;
 
 /** A Spotify login handed from a device to the server. */
 export interface SpotifyGrant {
@@ -682,6 +685,17 @@ export class ApiClient {
             "/api/online/match",
             z.looseObject({ recordingId: z.string() }).nullable().transform(t => t as unknown as OnlineTrack | null),
             { title, artist, isrc, lengthMs }
+        );
+    }
+
+    /** Song `id`'s lyrics; `refresh` searches again for one that had none. */
+    trackLyrics(id: string, refresh = false): Promise<LyricsResult> {
+        return this.request(
+            refresh ? "POST" : "GET",
+            `/api/tracks/${encodeURIComponent(id)}/lyrics${refresh ? "/refresh" : ""}`,
+            z.object({ status: z.enum(["found", "none", "instrumental"]), lrc: z.string().optional() }),
+            undefined,
+            LYRICS_TIMEOUT_MS
         );
     }
 

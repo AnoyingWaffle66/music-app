@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { ApiError, type ApiClient } from "@music/api-client";
 import type { DownloaderStatus, OnlineError, OnlineSource, OnlineTrack } from "@music/shared-types";
 import { hasServer } from "../settings";
 import { isConnected } from "../server/server-session";
+import { onServer } from "./on-server";
 
 /**
  * With a server that's connected, search and downloads run on the server
@@ -12,22 +12,6 @@ import { isConnected } from "../server/server-session";
  */
 function usingServer(): boolean {
     return hasServer() && isConnected();
-}
-
-/** Runs `call` on the server, turning its errors into `OnlineError`s. */
-async function onServer<T>(call: (client: ApiClient) => Promise<T>): Promise<T> {
-    // Lazy: the server session imports stores that import this module.
-    const { serverClient } = await import("../server/server-session");
-
-    try {
-        return await call(await serverClient());
-    } catch (error) {
-        if (error instanceof ApiError) {
-            const online: OnlineError = error.online ?? { kind: "network", message: error.message };
-            throw online;
-        }
-        throw error;
-    }
 }
 
 /** Matches `DOWNLOAD_EVENT` in src-tauri/src/online/mod.rs. */

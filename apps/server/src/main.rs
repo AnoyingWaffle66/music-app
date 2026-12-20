@@ -94,7 +94,9 @@ impl AppState {
         let server_id = db.server_id().map_err(|error| format!("{:?}", error))?;
 
         let library = Library::new(config.data_dir.join("library-index.json"));
-        let online = OnlineService::new(config.data_dir.join("bin"), config.data_dir.join("downloads"))?;
+        let lyrics = std::sync::Arc::new(music_core::lyrics::Lyrics::new(&config.data_dir)?);
+        let online = OnlineService::new(config.data_dir.join("bin"), config.data_dir.join("downloads"))?
+            .with_lyrics(lyrics);
         let events = Events::new();
 
         // Weak: the library owns this callback.

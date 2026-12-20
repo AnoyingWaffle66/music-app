@@ -29,6 +29,7 @@ import {
     PlusIcon,
     SettingsIcon,
     VisualizerIcon,
+    LyricsIcon,
 } from "../icons/icons";
 import { useDownloadStore } from "../../online/download-store";
 import { useImportStore } from "../../spotify/import-store";
@@ -210,6 +211,7 @@ export function Sidebar() {
                         activeFor={SIDEBAR_GROUPS.playlists}
                     />
                     <NavItem page={{ name: "player" }} icon={<DiscIcon />} label="Player" />
+                    <NavItem page={{ name: "lyrics" }} icon={<LyricsIcon />} label="Lyrics" />
                     {showVisualizer && (
                         <NavItem
                             page={{ name: "visualizer" }}

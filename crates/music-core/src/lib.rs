@@ -9,6 +9,7 @@ pub mod cover;
 pub mod delete;
 pub mod http;
 pub mod library;
+pub mod lyrics;
 pub mod online;
 pub mod spotify;
 pub mod storage;

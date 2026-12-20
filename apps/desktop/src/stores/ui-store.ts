@@ -23,6 +23,7 @@ export type Page =
     | { name: "history" }
     | { name: "player" }
     | { name: "visualizer" }
+    | { name: "lyrics" }
     | { name: "downloads" }
     | { name: "settings" };
 

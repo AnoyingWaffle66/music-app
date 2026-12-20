@@ -200,6 +200,7 @@ pub fn run() {
             commands::user_data::read_user_library,
             commands::user_data::write_user_library,
             online::online_search,
+            online::track_lyrics,
             online::downloader_status,
             online::prepare_downloader,
             online::start_download,

@@ -610,7 +610,8 @@ textarea,
     color: #be0000;
 }
 
-.queue-button.active {
+.queue-button.active,
+.lyrics-button.active {
     color: #ff3232;
 }
 

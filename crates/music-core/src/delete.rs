@@ -97,11 +97,32 @@ pub fn delete_file(path: &Path, music_folder: &Path, permanent: bool) -> Result<
             })?;
     }
 
+    delete_lyrics(path, permanent);
+
     if let Some(parent) = file.parent() {
         remove_empty_parents(parent.to_path_buf(), &folder);
     }
 
     Ok(())
+}
+
+/// Removes the song's `.lrc` along with it, the same way. The song is gone
+/// either way, so a failure here is only logged.
+fn delete_lyrics(song: &Path, permanent: bool) {
+    let lyrics = crate::lyrics::sidecar_path(song);
+    if !lyrics.is_file() {
+        return;
+    }
+
+    let result = if permanent {
+        with_retry(|| fs::remove_file(&lyrics)).map_err(|error| error.to_string())
+    } else {
+        trash::delete(&lyrics).map_err(|error| error.to_string())
+    };
+
+    if let Err(error) = result {
+        eprintln!("Couldn't delete {}: {}", lyrics.display(), error);
+    }
 }
 
 #[cfg(test)]
@@ -128,6 +149,22 @@ mod tests {
         assert!(!root.join("Artist").exists());
         assert!(root.exists());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deletes_the_songs_lyrics_too() {
+        let root = temp_dir("lyrics");
+        let album = root.join("Artist").join("Album");
+        fs::create_dir_all(&album).unwrap();
+        let song = album.join("Song.mp3");
+        fs::write(&song, b"x").unwrap();
+        fs::write(album.join("Song.lrc"), b"[00:01.00] hi").unwrap();
+
+        delete_file(&song, &root, true).unwrap();
+
+        assert!(!album.join("Song.lrc").exists());
+        assert!(!root.join("Artist").exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

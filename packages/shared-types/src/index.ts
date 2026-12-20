@@ -1,5 +1,6 @@
 ﻿export * from "./playback/playback";
 export * from "./online/online";
+export * from "./lyrics/lyrics";
 export * from "./playlist/playlist";
 export * from "./queue/queue";
 export * from "./spotify/spotify";

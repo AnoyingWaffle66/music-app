@@ -8,6 +8,10 @@ use music_core::online::{
     DownloadUpdate, OnlineError, OnlineService, OnlineSource, OnlineTrack, RedownloadResult, RedownloadUpdate,
     ToolsStatus, DOWNLOAD_EVENT, REDOWNLOAD_EVENT,
 };
+use music_core::{
+    lyrics::{Lyrics, LyricsResult},
+    track::Track,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::users_dir;
@@ -21,7 +25,26 @@ pub fn create_service(app: &AppHandle) -> Result<OnlineService, String> {
     let data_dir = paths.app_data_dir().map_err(|error| error.to_string())?;
     let cache_dir = paths.app_cache_dir().map_err(|error| error.to_string())?;
 
-    OnlineService::new(data_dir.join("bin"), cache_dir.join("downloads"))
+    let lyrics = Lyrics::new(&data_dir)?;
+
+    Ok(OnlineService::new(data_dir.join("bin"), cache_dir.join("downloads"))?.with_lyrics(Arc::new(lyrics)))
+}
+
+/// The lyrics of a song in the music folder (`track.uri` is its path): its
+/// `.lrc`, else LRCLIB's, saved as one. `refresh` searches again for a song
+/// that had none.
+#[tauri::command]
+pub async fn track_lyrics(track: Track, refresh: bool, online: Online<'_>) -> Result<LyricsResult, OnlineError> {
+    let lyrics = online
+        .lyrics()
+        .ok_or_else(|| OnlineError::Other("Lyrics aren't available.".into()))?;
+    let path = PathBuf::from(&track.uri);
+
+    if !path.is_absolute() {
+        return Err(OnlineError::Other("Only songs on this computer have lyrics here.".into()));
+    }
+
+    lyrics.lyrics_for(&path, &track, refresh).await
 }
 
 #[tauri::command]

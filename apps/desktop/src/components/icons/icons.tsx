@@ -255,6 +255,15 @@ export const DiscIcon = ({ className }: IconProps) => (
     </svg>
 );
 
+/** The Lyrics page: a microphone. */
+export const LyricsIcon = ({ className }: IconProps) => (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+        <rect x="9" y="3" width="6" height="11" rx="3" />
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0" />
+        <path d="M12 17.5V21" />
+    </svg>
+);
+
 /* ---------- Visualizer ---------- */
 
 /** The Visualizer page (sidebar) and the "Spectrum bars" style. */

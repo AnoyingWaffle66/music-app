@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use music_core::track::Track;
+use music_core::{lyrics::sidecar_path, track::Track};
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 
@@ -93,6 +93,7 @@ pub fn delete_song(state: &AppState, id: &str) -> ApiResult<Value> {
 
     move_file(&path, &in_trash)
         .map_err(|error| ApiError::Internal(format!("Couldn't move the song to the trash: {}", error)))?;
+    move_lyrics(&path, &in_trash);
 
     if let Some(parent) = path.parent() {
         remove_empty_parents(parent.to_path_buf(), &root);
@@ -201,8 +202,20 @@ fn trash_entry(state: &AppState, id: &str) -> ApiResult<(String, Option<PathBuf>
         .ok_or_else(|| ApiError::NotFound("That song isn't on the deleted list.".into()))
 }
 
+/// Moves the song's `.lrc` along with it, when it has one.
+fn move_lyrics(song_from: &Path, song_to: &Path) {
+    let (from, to) = (sidecar_path(song_from), sidecar_path(song_to));
+
+    if from.is_file() && !to.exists() {
+        if let Err(error) = move_file(&from, &to) {
+            eprintln!("Couldn't move {}: {}", from.display(), error);
+        }
+    }
+}
+
 fn remove_from_trash(file: &Path) {
     let _ = fs::remove_file(file);
+    let _ = fs::remove_file(sidecar_path(file));
     if let Some(folder) = file.parent() {
         let _ = fs::remove_dir(folder);
     }
@@ -240,6 +253,7 @@ pub fn restore(state: &AppState, id: &str) -> ApiResult<Track> {
 
     move_file(&file, &destination)
         .map_err(|error| ApiError::Internal(format!("Couldn't put the song back: {}", error)))?;
+    move_lyrics(&file, &destination);
     remove_from_trash(&file);
 
     let track = state

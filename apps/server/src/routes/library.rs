@@ -14,7 +14,7 @@ use axum::{
     Json,
 };
 use http_body_util::BodyExt;
-use music_core::{library as core_library, track::Track};
+use music_core::{library as core_library, lyrics::LyricsResult, track::Track};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 use tower::ServiceExt;
@@ -61,6 +61,39 @@ fn song_path(state: &AppState, id: &str) -> ApiResult<PathBuf> {
         .library
         .path_of(id)
         .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))
+}
+
+/// The song's lyrics: its `.lrc`, else LRCLIB's (saved beside it). A song
+/// LRCLIB had nothing for isn't asked about again.
+pub async fn lyrics(
+    _device: CurrentDevice,
+    State(state): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<LyricsResult>> {
+    lyrics_of(&state, &id, false).await
+}
+
+/// Searches LRCLIB again for a song that had no lyrics.
+pub async fn refresh_lyrics(
+    _device: CurrentDevice,
+    State(state): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<LyricsResult>> {
+    lyrics_of(&state, &id, true).await
+}
+
+async fn lyrics_of(state: &AppState, id: &str, refresh: bool) -> ApiResult<Json<LyricsResult>> {
+    let path = song_path(state, id)?;
+    let track = state
+        .library
+        .track(id)
+        .ok_or_else(|| ApiError::NotFound("No such song on the server.".into()))?;
+    let lyrics = state
+        .online
+        .lyrics()
+        .ok_or_else(|| ApiError::Internal("Lyrics aren't available.".into()))?;
+
+    Ok(Json(lyrics.lyrics_for(&path, &track, refresh).await?))
 }
 
 #[derive(Deserialize)]

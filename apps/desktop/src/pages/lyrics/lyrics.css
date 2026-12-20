@@ -1,0 +1,152 @@
+.lyrics-page {
+    height: 100%;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.lyrics-page__header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 24px 32px 12px;
+    flex-shrink: 0;
+}
+
+.lyrics-page__header .cover-art {
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+
+.lyrics-page__meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.lyrics-page__title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lyrics-page__artist {
+    color: #bbb;
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.lyrics-page__message {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 32px;
+    text-align: center;
+    color: #ddd;
+}
+
+.lyrics-page__message p {
+    margin: 0;
+    max-width: 440px;
+    font-size: 15px;
+    line-height: 1.5;
+}
+
+.lyrics-page__hint,
+.lyrics-page__problem {
+    display: block;
+    margin-top: 8px;
+    color: #999;
+    font-size: 13px;
+}
+
+.lyrics-page__problem {
+    color: #ff8080;
+}
+
+.lyrics-page__note {
+    margin: 0 0 16px;
+    color: #999;
+    font-size: 13px;
+}
+
+/* Fades lines out at the top and bottom edges. */
+.lyrics__scroller {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 8px 32px;
+    mask: linear-gradient(transparent, #000 12%, #000 88%, transparent);
+    scrollbar-width: thin;
+}
+
+.lyrics__lines {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-width: 760px;
+}
+
+/* Room above the first and below the last line so either can be centred. */
+.lyrics__lines--synced {
+    padding: 35vh 0;
+}
+
+.lyrics__lines--plain {
+    padding-bottom: 20vh;
+}
+
+.lyrics__line {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 6px 0;
+    border: 0;
+    background: none;
+    color: rgba(255, 255, 255, 0.45);
+    font: inherit;
+    font-size: clamp(20px, 2.6vw, 32px);
+    font-weight: 700;
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        color 250ms ease,
+        opacity 250ms ease;
+}
+
+.lyrics__line:hover {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+.lyrics__line:focus-visible {
+    outline: 2px solid #ff3232;
+    outline-offset: 4px;
+    border-radius: 4px;
+}
+
+.lyrics__line--past {
+    color: rgba(255, 255, 255, 0.3);
+}
+
+.lyrics__line--active {
+    color: #fff;
+}
+
+.lyrics__plain-line {
+    margin: 0;
+    color: #eee;
+    font-size: clamp(17px, 2vw, 22px);
+    font-weight: 600;
+    line-height: 1.55;
+}

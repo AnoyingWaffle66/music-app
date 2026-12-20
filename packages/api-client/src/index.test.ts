@@ -227,6 +227,8 @@ describe("endpoints", () => {
         ["onlineMatch", c => c.onlineMatch("T", "A", null, 100), "POST", "/api/online/match", { title: "T", artist: "A", isrc: null, lengthMs: 100 }, null, null],
         ["onlinePreviewUrl", c => c.onlinePreviewUrl("r 1"), "GET", "/api/online/preview?recordingId=r%201", undefined, { url: "u" }, "u"],
         ["tools", c => c.tools(), "GET", "/api/online/tools", undefined, { ready: true }],
+        ["trackLyrics", c => c.trackLyrics("t1"), "GET", "/api/tracks/t1/lyrics", undefined, { status: "found", lrc: "[00:01.00] hi" }],
+        ["trackLyrics refresh", c => c.trackLyrics("t1", true), "POST", "/api/tracks/t1/lyrics/refresh", undefined, { status: "none" }],
         ["updateTools", c => c.updateTools(), "POST", "/api/online/tools/update", undefined, { ready: true }],
         ["startDownload", c => c.startDownload({ recordingId: "r" } as never, null), "POST", "/api/downloads", { track: { recordingId: "r" }, sourceUrl: null }, { jobId: "j" }, "j"],
         ["downloads", c => c.downloads(), "GET", "/api/downloads", undefined, [{ jobId: "j" }]],

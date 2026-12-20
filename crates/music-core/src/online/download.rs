@@ -36,7 +36,11 @@ use super::{
     youtube::{self, MatchOutcome, VideoCandidate},
     Cancel, OnlineError,
 };
-use crate::{library::create_track, track::Track};
+use crate::{
+    library::create_track,
+    lyrics::{Lookup, Lyrics, LyricsQuery},
+    track::Track,
+};
 
 const MAX_CONCURRENT_DOWNLOADS: usize = 2;
 /// Cover Art Archive sizes to try, largest first; `None` is the original.
@@ -102,6 +106,8 @@ pub struct PipelineContext<'a> {
     pub tools: &'a Tools,
     pub deezer: &'a Deezer,
     pub musicbrainz: &'a MusicBrainz,
+    /// Fetches the song's lyrics too when set.
+    pub lyrics: Option<&'a Lyrics>,
     pub placement: &'a Mutex<()>,
     pub job_dir: PathBuf,
     pub music_folder: PathBuf,
@@ -270,7 +276,7 @@ pub async fn run_pipeline(
     // downloads. Neither is essential: failures just leave fields empty.
     let http = context.musicbrainz.http().clone();
     let metadata = async {
-        match track.source {
+        let (track, details, cover) = match track.source {
             OnlineSource::Deezer => {
                 let completed = context.deezer.complete(track).await;
                 let cover = fetch_cover(&http, &completed.cover_urls).await;
@@ -288,9 +294,23 @@ pub async fn run_pipeline(
                 });
                 (track.clone(), details, cover)
             }
-        }
+        };
+
+        // Looked up with the completed metadata, which is what the tags get.
+        let lyrics = match context.lyrics {
+            Some(lyrics) => match lyrics.lookup(&lyrics_query(&track)).await {
+                Ok(lookup) => Some(lookup),
+                Err(error) => {
+                    eprintln!("Lyrics unavailable for \"{}\": {}", track.title, error);
+                    None
+                }
+            },
+            None => None,
+        };
+
+        (track, details, cover, lyrics)
     };
-    let (audio, (track, details, cover)) = tokio::join!(
+    let (audio, (track, details, cover, lyrics)) = tokio::join!(
         download_audio(&tools, &video_url, &context.job_dir, cancel, emit),
         metadata,
     );
@@ -315,11 +335,34 @@ pub async fn run_pipeline(
         destination
     };
 
-    tokio::task::spawn_blocking(move || create_track(&destination))
+    let audio_path = destination.clone();
+    let track = tokio::task::spawn_blocking(move || create_track(&destination))
         .await
         .map_err(|error| OnlineError::Other(error.to_string()))?
-        .map(PipelineResult::Done)
-        .ok_or_else(|| OnlineError::Other("Downloaded file couldn't be read back".into()))
+        .ok_or_else(|| OnlineError::Other("Downloaded file couldn't be read back".into()))?;
+
+    // A small file and maybe a small JSON write: fine on this thread.
+    if let (Some(service), Some(lookup)) = (context.lyrics, lyrics) {
+        save_lyrics(service, &audio_path, &track.id, lookup);
+    }
+
+    Ok(PipelineResult::Done(track))
+}
+
+fn lyrics_query(track: &OnlineTrack) -> LyricsQuery {
+    LyricsQuery {
+        title: track.title.clone(),
+        artist: Some(track.artist_credit.clone()),
+        album: track.release.as_ref().map(|release| release.title.clone()),
+        duration: track.length_ms.map(|ms| ms as f64 / 1000.0),
+    }
+}
+
+/// Lyrics never fail a download: problems are only logged.
+fn save_lyrics(service: &Lyrics, audio: &Path, track_id: &str, lookup: Lookup) {
+    if let Err(error) = service.save(audio, track_id, lookup) {
+        eprintln!("Couldn't save lyrics for {}: {}", audio.display(), error);
+    }
 }
 
 /// Downloads the best m4a/AAC stream (YouTube format 140/139). There's no
@@ -877,6 +920,7 @@ mod tests {
                 tools: &tools,
                 deezer: &deezer,
                 musicbrainz: &musicbrainz,
+                lyrics: None,
                 placement: &placement,
                 job_dir: job_dir.clone(),
                 music_folder: root.join("music"),
@@ -927,6 +971,7 @@ mod tests {
                 tools: &tools,
                 deezer: &deezer,
                 musicbrainz: &musicbrainz,
+                lyrics: None,
                 placement: &placement,
                 job_dir: root.join("work/job"),
                 music_folder: root.join("music"),
@@ -968,6 +1013,7 @@ mod tests {
                 tools: &tools,
                 deezer: &deezer,
                 musicbrainz: &musicbrainz,
+                lyrics: None,
                 placement: &placement,
                 job_dir: root.join("work/job"),
                 music_folder: root.join("music"),
@@ -1064,6 +1110,7 @@ mod tests {
                 tools: &tools,
                 deezer: &deezer,
                 musicbrainz: &musicbrainz,
+                lyrics: None,
                 placement: &placement,
                 job_dir: job_dir.clone(),
                 music_folder: root.join("music"),

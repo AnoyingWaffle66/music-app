@@ -73,6 +73,21 @@ describe("BottomBar", () => {
         expect(useNavigationStore.getState()).toMatchObject({ page: { name: "player" }, queueVisible: true });
     });
 
+    it("opens the Lyrics page and goes back from it", async () => {
+        renderApp(<BottomBar />);
+        act(() => useNavigationStore.getState().navigate({ name: "albums" }));
+        const lyrics = screen.getByRole("button", { name: "Lyrics" });
+        await userEvent.click(lyrics);
+        expect(useNavigationStore.getState().page).toEqual({ name: "lyrics" });
+        expect(lyrics).toHaveAttribute("aria-pressed", "true");
+        await userEvent.click(lyrics);
+        expect(useNavigationStore.getState().page).toEqual({ name: "albums" });
+        // Opened with nothing to go back to: the Player.
+        act(() => useNavigationStore.setState({ page: { name: "lyrics" }, back: [] }));
+        await userEvent.click(lyrics);
+        expect(useNavigationStore.getState().page).toEqual({ name: "player" });
+    });
+
     it("has a song menu that closes when the song changes", async () => {
         const { controller } = renderApp(<BottomBar />);
         await act(() => controller.playSource(source, songs, 0));
