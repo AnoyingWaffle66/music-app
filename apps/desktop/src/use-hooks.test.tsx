@@ -15,6 +15,9 @@ import { useKeyboardShortcuts } from "./use-keyboard-shortcuts";
 import { useMediaSession } from "./use-media-session";
 import { usePlayerActions } from "./use-player-actions";
 import { useServerPrefetch } from "./use-server-prefetch";
+import { useLoudnessLibrary, useLoudnessPrefetch } from "./use-loudness-prefetch";
+import { useAudioEffectsStore } from "./stores/audio-effects-store";
+import { DEFAULT_AUDIO_EFFECTS } from "./settings";
 
 vi.mock("./server/server-session", async () => (await import("./test/session-mock")).sessionMock.module);
 
@@ -358,5 +361,67 @@ describe("useKeyboardShortcuts", () => {
         event.preventDefault();
         window.dispatchEvent(event);
         expect(key("q").defaultPrevented).toBe(false);
+    });
+});
+
+describe("loudness measuring", () => {
+    const normalize = (on: boolean) => act(() => useAudioEffectsStore.setState({ audioEffects: { ...DEFAULT_AUDIO_EFFECTS, normalize: on } }));
+    beforeEach(() => {
+        vi.useFakeTimers();
+        normalize(true);
+    });
+    afterEach(() => normalize(false));
+
+    it("measures the next two songs once the queue settles", async () => {
+        onInvoke("analyze_loudness", () => Promise.reject("busy"));
+        renderHook(() => useLoudnessPrefetch(controller));
+        await act(() => controller.playSource(source, songs, 0));
+        act(() => controller.addToQueue(track({ id: "q", uri: "/m/q.mp3" })));
+        act(() => vi.advanceTimersByTime(1499));
+        expect(invokeCalls("analyze_loudness")).toEqual([]);
+        act(() => vi.advanceTimersByTime(1));
+        expect(invokeCalls("analyze_loudness")).toEqual([{ uris: ["/m/q.mp3", songs[1].uri] }]);
+    });
+
+    it("measures nothing while normalization is off, or with nothing coming up", async () => {
+        normalize(false);
+        const { rerender } = renderHook(() => useLoudnessPrefetch(controller));
+        await act(() => controller.playSource(source, songs, 0));
+        act(() => vi.advanceTimersByTime(5000));
+        expect(invokeCalls("analyze_loudness")).toEqual([]);
+        await act(() => controller.playSource(source, songs, 2));
+        normalize(true);
+        rerender();
+        act(() => vi.advanceTimersByTime(5000));
+        expect(invokeCalls("analyze_loudness")).toEqual([]);
+    });
+
+    it("measures the whole library in the background once it settles, again when it changes", () => {
+        onInvoke("analyze_library", null);
+        useLibraryStore.setState({ tracks: songs });
+        renderHook(() => useLoudnessLibrary());
+        act(() => vi.advanceTimersByTime(2999));
+        expect(invokeCalls("analyze_library")).toEqual([]);
+        act(() => vi.advanceTimersByTime(1));
+        expect(invokeCalls("analyze_library")).toEqual([{ uris: songs.map(song => song.uri) }]);
+        act(() => useLibraryStore.setState({ tracks: songs.slice(0, 1) }));
+        act(() => vi.advanceTimersByTime(3000));
+        expect(invokeCalls("analyze_library")).toHaveLength(2);
+    });
+
+    it("doesn't measure the library while off or empty, and logs a failure", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        onInvoke("analyze_library", () => Promise.reject("no space"));
+        renderHook(() => useLoudnessLibrary());
+        act(() => vi.advanceTimersByTime(5000));
+        normalize(false);
+        act(() => useLibraryStore.setState({ tracks: songs }));
+        act(() => vi.advanceTimersByTime(5000));
+        expect(invokeCalls("analyze_library")).toEqual([]);
+        normalize(true);
+        act(() => vi.advanceTimersByTime(3000));
+        await flush();
+        expect(error).toHaveBeenCalledWith("Failed to start measuring the library: no space");
+        error.mockRestore();
     });
 });

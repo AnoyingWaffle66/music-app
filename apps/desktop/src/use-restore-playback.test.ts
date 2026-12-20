@@ -9,6 +9,7 @@ import { flush, resetStore, track } from "./test/fixtures";
 import { sessionMock } from "./test/session-mock";
 import { invokeCalls, onInvoke } from "./test/tauri";
 import { restorePlayback, useRestorePlayback } from "./use-restore-playback";
+import { PlaybackQueue } from "@music/queue";
 
 vi.mock("./server/server-session", async () => (await import("./test/session-mock")).sessionMock.module);
 const loadCollections = vi.hoisted(() => vi.fn(async () => {}));
@@ -125,6 +126,19 @@ describe("restorePlayback", () => {
         saved({ shuffle: true, currentTrackUri: songs[0].uri, mainQueueIndex: 2 });
         await restorePlayback(controller);
         expect(queue().getShuffleOrder()).toEqual([2, 0, 1]);
+        expect(current()).toBe("a");
+    });
+
+    it("keeps a saved shuffle recipe, dropping removed songs from it too", async () => {
+        const before = new PlaybackQueue();
+        before.setMain([songs[0], track({ id: "gone" }), songs[1], songs[2], songs[3]], 0, null);
+        before.setShuffle(true, 4321);
+        const recipe = before.getShuffleRecipe()!;
+        saveQueueSnapshot({ source: null, trackIds: recipe.baseIds, shuffleOrder: before.getShuffleOrder(), shuffleRecipe: recipe });
+        saved({ shuffle: true, currentTrackUri: songs[0].uri, mainQueueIndex: 0 });
+        await restorePlayback(controller);
+        expect(queue().getTracks().map(t => t.id)).toEqual(before.getTracks().map(t => t.id).filter(id => id !== "gone"));
+        expect(queue().getShuffleRecipe()).toEqual({ ...recipe, edits: [{ kind: "removeTrack", id: "gone" }] });
         expect(current()).toBe("a");
     });
 

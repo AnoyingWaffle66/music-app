@@ -119,6 +119,16 @@ describe("basics", () => {
 });
 
 describe("connectServer", () => {
+    it("stays offline, keeping its login, when the server answers with an error", async () => {
+        server.route("GET /api/info", () => {
+            throw httpError(500, "internal", "database locked");
+        });
+        expect(await session.connectServer()).toBe(false);
+        expect(session.useServerSession.getState()).toMatchObject({ url: null, status: { kind: "offline", message: "database locked" } });
+        expect(token).toBe("tok");
+        expect(session.isConnected()).toBe(false);
+    });
+
     it("connects over SSH, reports steps and gets everything going", async () => {
         const steps: string[] = [];
         onInvoke("ssh_connect", async () => {
@@ -592,6 +602,82 @@ describe("changeServerLibraryDir", () => {
         expect(statuses).toContain(JSON.stringify({ kind: "offline", message: "lost" }));
         await flush(20);
         expect(invokeCalls("ssh_connect")).toHaveLength(2);
+    });
+});
+
+describe("restartServer", () => {
+    beforeEach(async () => {
+        await session.connectServer();
+        restartServerEvents.mockClear();
+        refresh.mockClear();
+    });
+
+    it("restarts the server, then reloads it and its songs", async () => {
+        onInvoke("ssh_restart_server", null);
+        const statuses: string[] = [];
+        session.useServerSession.subscribe(state => statuses.push(JSON.stringify(state.status)));
+        expect(await session.restartServer()).toBe(true);
+        expect(statuses[0]).toBe(JSON.stringify({ kind: "connecting", step: "restarting" }));
+        expect(session.useServerSession.getState()).toMatchObject({ status: { kind: "online" }, error: null, library: libraryStatus });
+        expect(restartServerEvents).toHaveBeenCalledTimes(1);
+        expect(refresh).toHaveBeenCalled();
+    });
+
+    it("stays connected after a failure when SSH is still up", async () => {
+        onInvoke("ssh_restart_server", () => Promise.reject({ kind: "other", message: "systemd said no" }));
+        onInvoke("ssh_connected", true);
+        expect(await session.restartServer()).toBe(false);
+        expect(session.useServerSession.getState()).toMatchObject({
+            status: { kind: "online" },
+            error: "Couldn't restart the server: systemd said no",
+        });
+        await vi.waitFor(() => expect(restartServerEvents).toHaveBeenCalledTimes(1));
+    });
+
+    it("reconnects when SSH went away", async () => {
+        onInvoke("ssh_restart_server", () => Promise.reject({ kind: "unreachable", message: "lost" }));
+        onInvoke("ssh_connected", false);
+        const statuses: string[] = [];
+        session.useServerSession.subscribe(state => statuses.push(JSON.stringify(state.status)));
+        expect(await session.restartServer()).toBe(false);
+        expect(statuses).toContain(JSON.stringify({ kind: "offline", message: "lost" }));
+        await flush(20);
+        expect(invokeCalls("ssh_connect")).toHaveLength(2);
+    });
+});
+
+describe("applyLibraryStatus", () => {
+    const toasts = () => ui.useToastStore.getState().toasts.map(toast => toast.message);
+
+    it("shows the server's library status", () => {
+        session.applyLibraryStatus({ ...libraryStatus, scanning: true });
+        expect(session.useServerSession.getState().library).toMatchObject({ scanning: true });
+        expect(toasts()).toEqual([]);
+    });
+
+    it("ignores a payload it can't read", () => {
+        session.useServerSession.setState({ library: libraryStatus });
+        session.applyLibraryStatus({ scanning: "maybe" });
+        expect(session.useServerSession.getState().library).toBe(libraryStatus);
+    });
+
+    it("warns once when the music folder drops out, for 12 seconds, and again after it's back", () => {
+        vi.useFakeTimers();
+        const problem = "The music folder /mnt/music can't be read.";
+        session.applyLibraryStatus({ ...libraryStatus, folderProblem: problem });
+        expect(toasts()).toEqual([problem]);
+        vi.advanceTimersByTime(11_999);
+        expect(toasts()).toEqual([problem]);
+        vi.advanceTimersByTime(1);
+        expect(toasts()).toEqual([]);
+        // Still a problem: no second warning.
+        session.applyLibraryStatus({ ...libraryStatus, folderProblem: problem });
+        expect(toasts()).toEqual([]);
+        // Back, then gone again.
+        session.applyLibraryStatus({ ...libraryStatus, folderProblem: null });
+        expect(session.useServerSession.getState().library?.folderProblem).toBeNull();
+        session.applyLibraryStatus({ ...libraryStatus, folderProblem: problem });
+        expect(toasts()).toEqual([problem]);
     });
 });
 

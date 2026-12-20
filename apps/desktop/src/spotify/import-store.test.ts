@@ -207,6 +207,46 @@ describe("importFromSpotify", () => {
         expect(m.imports.useImportStore.getState().fetching).toBeNull();
     });
 
+    it("needs a music folder to save songs in", async () => {
+        await load();
+        m.library.useLibraryStore.setState({ musicFolder: null });
+        onInvoke("spotify_tracks", [spotify("a")]);
+        await expect(m.imports.importFromSpotify({ liked: true, playlists: [] })).rejects.toThrow(
+            "Choose a music folder in Settings first: imported songs are saved there.",
+        );
+        expect(invokeCalls("spotify_tracks")).toEqual([]);
+    });
+
+    it("loads the library first when it hasn't been, so songs in it aren't downloaded again", async () => {
+        await load();
+        const tracks = [track({ id: "have", title: "Song a", artist: "Band" })];
+        const refresh = vi.fn(async () => {
+            m.library.useLibraryStore.setState({ status: "ready", tracks });
+            return tracks;
+        });
+        m.library.useLibraryStore.setState({ status: "idle", tracks: [], refresh });
+        await m.pause.setDownloadsPaused(true);
+        onInvoke("spotify_tracks", [spotify("a"), spotify("b")]);
+        expect(await m.imports.importFromSpotify({ liked: true, playlists: [] })).toEqual({ inLibrary: 1, queued: 1 });
+        expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("waits for a running scan to finish before matching against the library", async () => {
+        await load();
+        await m.pause.setDownloadsPaused(true);
+        m.library.useLibraryStore.setState({ status: "scanning", tracks: [] });
+        onInvoke("spotify_tracks", [spotify("a"), spotify("b")]);
+        let done = false;
+        const importing = m.imports.importFromSpotify({ liked: true, playlists: [] }).finally(() => (done = true));
+        await flush(10);
+        // More songs arrive while it's still scanning.
+        m.library.useLibraryStore.setState({ tracks: [track({ id: "x", title: "Other" })] });
+        await flush(10);
+        expect(done).toBe(false);
+        m.library.useLibraryStore.setState({ status: "ready", tracks: [track({ id: "have", title: "Song a", artist: "Band" })] });
+        expect(await importing).toEqual({ inLibrary: 1, queued: 1 });
+    });
+
     it("lets the server run it in server mode", async () => {
         await load();
         const { mergeSettings } = await import("../settings");
