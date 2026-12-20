@@ -52,7 +52,7 @@ describe("browse hooks", () => {
     it("groups the library into albums and artists", () => {
         resetStore(useLibraryStore);
         useLibraryStore.setState({
-            tracks: [track({ id: "1", title: "One", album: "First", artist: "Band", albumArtist: "Band" }), track({ id: "2", title: "Two", album: "First", artist: "Band", albumArtist: "Band" })],
+            tracks: [track({ id: "1", title: "One", album: "First", artist: "Band" }), track({ id: "2", title: "Two", album: "First", artist: "Band" })],
         });
         const albums = renderHook(() => useAlbums()).result.current;
         expect(albums).toHaveLength(1);
@@ -106,7 +106,28 @@ describe("useOnlineSearch", () => {
         expect(result.current).toMatchObject({ active: true, pending: true });
         await act(() => vi.advanceTimersByTimeAsync(350));
         await vi.waitFor(() => expect(result.current).toMatchObject({ results, pending: false, error: null }));
-        expect(invokeCalls("online_search")).toEqual([{ query: "Song" }]);
+        expect(invokeCalls("online_search")).toEqual([{ query: "Song", source: null }]);
+    });
+
+    it("searches the picked source, without showing another source's results meanwhile", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        const deezer = [{ recordingId: "d", title: "Song", source: "deezer" }];
+        const brainz = [{ recordingId: "m", title: "Song", source: "musicbrainz" }];
+        let release!: () => void;
+        onInvoke("online_search", ({ source }: { source: string | null }) =>
+            source === "musicbrainz" ? new Promise(resolve => (release = () => resolve(brainz))) : deezer,
+        );
+        const { result, rerender } = renderHook(({ source }) => useOnlineSearch("Song", source), {
+            initialProps: { source: null as "deezer" | "musicbrainz" | null },
+            wrapper: queryWrapper(),
+        });
+        await act(() => vi.advanceTimersByTimeAsync(350));
+        await vi.waitFor(() => expect(result.current.results).toEqual(deezer));
+        rerender({ source: "musicbrainz" });
+        await vi.waitFor(() => expect(invokeCalls("online_search").at(-1)).toEqual({ query: "Song", source: "musicbrainz" }));
+        expect(result.current).toMatchObject({ results: [], pending: true });
+        release();
+        await vi.waitFor(() => expect(result.current.results).toEqual(brainz));
     });
 
     it("shows a failure and retries, but treats a superseded search as pending", async () => {

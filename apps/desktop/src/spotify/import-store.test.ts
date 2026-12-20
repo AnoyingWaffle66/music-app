@@ -352,7 +352,7 @@ describe("resumeSpotifyImport", () => {
     it("continues once the library is ready", async () => {
         await load();
         m.imports.useImportStore.setState({ items: { a: { spotify: spotify("a"), status: "pending", online: null, error: null, targets: [] } } });
-        m.library.useLibraryStore.setState({ status: "loading" });
+        m.library.useLibraryStore.setState({ status: "scanning" });
         const stop = m.imports.resumeSpotifyImport();
         await flush();
         expect(status("a")).toBe("pending");

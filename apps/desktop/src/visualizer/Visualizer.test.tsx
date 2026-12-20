@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { VisualizerStyle } from "../settings";
+import type { VisualizerBarCount, VisualizerStyle } from "../settings";
 import type { AudioFrame, FrameListener, FrameSource } from "./audio-frames";
 import type { DrawInput } from "./renderers";
 import { Visualizer } from "./Visualizer";
@@ -47,7 +47,8 @@ const frame = (level: number, waveform = new Float32Array(2048)): AudioFrame => 
     playing: true,
 });
 
-const settings = { barCount: 16 as const, sensitivity: 0.5, smoothing: 0.8 };
+// The component draws any number of bars; 16 (not a setting option) keeps the numbers small.
+const settings = { barCount: 16 as VisualizerBarCount, sensitivity: 0.5, smoothing: 0.8 };
 const ctx = { setTransform: vi.fn(), clearRect: vi.fn() };
 let now = 0;
 

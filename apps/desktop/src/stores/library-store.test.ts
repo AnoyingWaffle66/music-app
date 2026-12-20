@@ -10,7 +10,7 @@ vi.mock("../server/server-session", () => ({
     serverClient: async () => ({ library }),
     describeServerError: (error: unknown) => `described: ${error}`,
 }));
-const migrateLegacyTrackIds = vi.fn(async () => {});
+const migrateLegacyTrackIds = vi.fn(async (_tracks: unknown) => {});
 vi.mock("../track-id-migration", () => ({ migrateLegacyTrackIds: (tracks: unknown) => migrateLegacyTrackIds(tracks) }));
 
 const connection = { host: "h", port: 22, user: "u", hostKey: "k", serverId: "srv", serverName: "n", deviceId: "d" };

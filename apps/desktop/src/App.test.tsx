@@ -33,7 +33,7 @@ vi.mock("./components/page-tabs/PageTabs", () => ({ PageTabs: ({ children }: { c
 const m = vi.hoisted(() => {
     const cleanup = (name: string) => {
         const stop = vi.fn();
-        return { start: vi.fn(() => stop), stop, name };
+        return { start: vi.fn((..._args: unknown[]) => stop), stop, name };
     };
     return {
         restored: { value: false },

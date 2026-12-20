@@ -84,7 +84,16 @@ describe("reporting", () => {
                 trackId: "b",
                 playing: true,
                 duration: 200,
-                queue: { source: { kind: "library", name: "All" }, trackIds: ["a", "b"], index: 1 },
+                queue: {
+                    source: { kind: "library", name: "All" },
+                    trackIds: ["a", "b"],
+                    index: 1,
+                    // The whole queue, so another device can take it over.
+                    fromPriority: false,
+                    priorityIds: [],
+                    shuffled: false,
+                    shuffle: null,
+                },
             })
         );
         unmount();
@@ -164,8 +173,17 @@ describe("playHere", () => {
         expect(controller.queue.getSource()).toEqual({ kind: "library", name: "Phone" });
     });
 
-    it("plays just the song when the queue can't be rebuilt", async () => {
+    it("plays the song as a queued one when an older app's queue doesn't have it", async () => {
+        // An older app doesn't say whether the song is from its main queue: not
+        // at its place there, it's taken as a queued song.
         await playHere(controller, device({}, { trackId: "a", queue: { source: null, trackIds: ["x"], index: 0 } }));
+        expect(controller.queue.getCurrentTrack()).toBe(a);
+        expect(controller.queue.getTracks()).toEqual([]);
+        expect(invokeCalls("play_file")).toEqual([{ path: a.uri }]);
+    });
+
+    it("plays just the song when it's at its place but this library's copy of the queue differs", async () => {
+        await playHere(controller, device({}, { trackId: "a", queue: { source: null, trackIds: ["x"], index: 0, fromPriority: false } as never }));
         expect(controller.queue.getTracks()).toEqual([a]);
     });
 

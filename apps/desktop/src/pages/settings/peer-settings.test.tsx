@@ -161,7 +161,7 @@ describe("PeerSection firewall", () => {
         vi.resetModules();
         const { PeerSection: Fresh } = await import("./PeerSection");
         render(<Fresh />);
-        expect(screen.getByText(/Windows may ask whether Music Player can use the network/)).toBeInTheDocument();
+        expect(screen.getByText(/Windows may ask whether Phrog can use the network/)).toBeInTheDocument();
         userAgent.mockRestore();
     });
 

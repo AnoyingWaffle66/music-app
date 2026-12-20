@@ -25,6 +25,7 @@ vi.mock("@music/sync", async original => ({
 const m = vi.hoisted(() => {
     const fn = () => vi.fn(async (..._args: unknown[]) => {});
     return {
+        applyLibraryStatus: vi.fn(),
         connectionLost: fn(),
         url: { value: "http://tunnel" as string | null },
         refreshQuietly: fn(),
@@ -49,6 +50,7 @@ const m = vi.hoisted(() => {
 });
 
 vi.mock("./server-session", () => ({
+    applyLibraryStatus: m.applyLibraryStatus,
     connectionLost: m.connectionLost,
     serverClient: async () => ({}),
     useServerSession: { getState: () => ({ url: m.url.value }) },
@@ -129,7 +131,9 @@ describe("server events", () => {
 
     it("waits for a burst of library events to settle", async () => {
         vi.useFakeTimers();
-        await send("library");
+        await send("library", { scanning: true });
+        // Each shows the library's scan status at once.
+        expect(m.applyLibraryStatus).toHaveBeenCalledWith({ scanning: true });
         await vi.advanceTimersByTimeAsync(300);
         await send("library");
         await vi.advanceTimersByTimeAsync(499);

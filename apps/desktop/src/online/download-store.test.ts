@@ -130,8 +130,8 @@ describe("updates", () => {
     it("follows the backend's events", async () => {
         const stop = listenForDownloads();
         await flush();
-        emitEvent("download:update", update({ state: "searching" }));
-        expect(jobs().r1).toMatchObject({ state: "searching", progress: null });
+        emitEvent("download:update", update({ state: "matching" }));
+        expect(jobs().r1).toMatchObject({ state: "matching", progress: null });
         emitEvent("download:update", update({ state: "downloading", progress: 0.5 } as never));
         expect(jobs().r1.progress).toBe(0.5);
         emitEvent("download:update", update({ state: "needsChoice", candidates: [{ id: "v" }] } as never));
@@ -142,7 +142,7 @@ describe("updates", () => {
         expect(jobs().r1).toBeUndefined();
         stop();
         await flush();
-        emitEvent("download:update", update({ state: "searching" }));
+        emitEvent("download:update", update({ state: "matching" }));
         expect(jobs().r1).toBeUndefined();
     });
 
@@ -162,15 +162,15 @@ describe("updates", () => {
     it("ignores updates for jobs it doesn't know", async () => {
         listenForDownloads();
         await flush();
-        emitEvent("download:update", update({ recordingId: "other", state: "searching" }));
+        emitEvent("download:update", update({ recordingId: "other", state: "matching" }));
         expect(jobs().other).toBeUndefined();
     });
 });
 
 describe("server updates", () => {
     it("shows downloads started elsewhere and lists finished songs by server uri", () => {
-        applyServerDownloadUpdate({ ...update({ recordingId: "r2", jobId: "s1", state: "searching" }), onlineTrack: { recordingId: "r2" } as OnlineTrack });
-        expect(jobs().r2).toMatchObject({ state: "searching", jobId: "s1" });
+        applyServerDownloadUpdate({ ...update({ recordingId: "r2", jobId: "s1", state: "matching" }), onlineTrack: { recordingId: "r2" } as OnlineTrack });
+        expect(jobs().r2).toMatchObject({ state: "matching", jobId: "s1" });
         applyServerDownloadUpdate(update({ recordingId: "r2", state: "done", track: track({ id: "x", uri: "A/x.flac" }) } as never));
         expect(useLibraryStore.getState().byId.get("x")?.uri).toBe("musicserver:x.flac");
         expect(jobs().r2).toBeUndefined();
@@ -178,7 +178,7 @@ describe("server updates", () => {
 
     it("doesn't add finished or cancelled jobs from elsewhere", () => {
         applyServerDownloadUpdate({ ...update({ recordingId: "r3", state: "cancelled" }), onlineTrack: { recordingId: "r3" } as OnlineTrack });
-        applyServerDownloadUpdate(update({ recordingId: "r4", state: "searching" }));
+        applyServerDownloadUpdate(update({ recordingId: "r4", state: "matching" }));
         expect(jobs()).toEqual({});
     });
 });

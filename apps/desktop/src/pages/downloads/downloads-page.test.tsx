@@ -116,7 +116,7 @@ describe("DownloadsPage", () => {
     });
 
     it("retries, dismisses and picks a source for single downloads", async () => {
-        const candidate = { url: "https://youtu.be/v", title: "Video", channel: "Ch", duration: 181, thumbnailUrl: null };
+        const candidate = { url: "https://youtu.be/v", title: "Video", channel: "Ch", duration: 181, thumbnailUrl: null, score: 0.9 };
         useDownloadStore.setState({ jobs: { f: job("f", { state: "failed", error: "x" }), n: job("n", { state: "needsChoice", candidates: [candidate] }) } });
         renderApp(<DownloadsPage />);
         await userEvent.click(screen.getByRole("button", { name: "Retry" }));

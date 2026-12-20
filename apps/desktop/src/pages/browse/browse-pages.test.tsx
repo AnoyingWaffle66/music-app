@@ -18,8 +18,8 @@ import { AlbumPage, AlbumsPage, ArtistPage, ArtistsPage } from "./BrowsePages";
 vi.mock("../../server/server-session", async () => (await import("../../test/session-mock")).sessionMock.module);
 
 const songs = [
-    track({ id: "1", title: "One", album: "First", artist: "Band", albumArtist: "Band", year: 2001, trackNumber: 1 }),
-    track({ id: "2", title: "Two", album: "First", artist: "Band", albumArtist: "Band", year: 2001, trackNumber: 2 }),
+    track({ id: "1", title: "One", album: "First", artist: "Band", year: 2001, trackNumber: 1 }),
+    track({ id: "2", title: "Two", album: "First", artist: "Band", year: 2001, trackNumber: 2 }),
     // Songs by different artists: the album is by "Various artists".
     track({ id: "3", title: "Side A", album: "Split", artist: "Friend" }),
     track({ id: "5", title: "Side B", album: "Split", artist: "Other" }),

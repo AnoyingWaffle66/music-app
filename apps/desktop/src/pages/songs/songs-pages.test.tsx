@@ -139,20 +139,39 @@ describe("SongsPage", () => {
 describe("OnlineResults", () => {
     beforeEach(() => useLibraryStore.setState({ musicFolder: "/m" }));
 
+    it("switches the source, showing the one picked", async () => {
+        const onSourceChange = vi.fn();
+        const { rerender } = renderApp(
+            <OnlineResults search={search({ results: [result("d")] })} source="musicbrainz" onSourceChange={onSourceChange} />,
+        );
+        // The pick wins over where these (older) results came from.
+        expect(screen.getByRole("radio", { name: "MusicBrainz" })).toHaveAttribute("aria-checked", "true");
+        await userEvent.click(screen.getByRole("radio", { name: "Deezer" }));
+        expect(onSourceChange).toHaveBeenCalledWith("deezer");
+        // MusicBrainz picked: no "Deezer had none" note.
+        rerender(<OnlineResults search={search({ results: [result("m", { source: "musicbrainz" })] })} source="musicbrainz" onSourceChange={onSourceChange} />);
+        expect(screen.getByText("1 results")).toBeInTheDocument();
+        rerender(<OnlineResults search={search()} source={null} onSourceChange={onSourceChange} />);
+        expect(screen.getAllByRole("radio").map(r => r.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+    });
+
     it("shows the status, the destination and errors", async () => {
         const retry = vi.fn();
-        const { rerender } = renderApp(<OnlineResults search={search({ pending: true })} />);
+        const { rerender } = renderApp(<OnlineResults search={search({ pending: true })} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText("Searching…")).toBeInTheDocument();
         expect(screen.getByText("Downloads go to this device's music folder (/m).")).toBeInTheDocument();
-        rerender(<OnlineResults search={search()} />);
+        rerender(<OnlineResults search={search()} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText("No matches online.")).toBeInTheDocument();
-        rerender(<OnlineResults search={search({ error: { kind: "network", message: "offline" }, retry })} />);
+        rerender(<OnlineResults search={search({ error: { kind: "network", message: "offline" }, retry })} source={null} onSourceChange={() => {}} />);
         await userEvent.click(screen.getByRole("button", { name: "Retry" }));
         expect(retry).toHaveBeenCalled();
-        rerender(<OnlineResults search={search({ results: [result("m", { source: "musicbrainz" })] })} />);
-        expect(screen.getByText("1 results from MusicBrainz (Deezer had none or is unavailable)")).toBeInTheDocument();
-        rerender(<OnlineResults search={search({ results: [result("d", { disambiguation: "live" })] })} />);
-        expect(screen.getByText("1 results from Deezer · click a cover to preview")).toBeInTheDocument();
+        rerender(<OnlineResults search={search({ results: [result("m", { source: "musicbrainz" })] })} source={null} onSourceChange={() => {}} />);
+        expect(screen.getByText("1 results (Deezer had none or is unavailable)")).toBeInTheDocument();
+        // The toggle shows where the results came from.
+        expect(screen.getByRole("radio", { name: "MusicBrainz" })).toHaveAttribute("aria-checked", "true");
+        rerender(<OnlineResults search={search({ results: [result("d", { disambiguation: "live" })] })} source={null} onSourceChange={() => {}} />);
+        expect(screen.getByText("1 results · click a cover to preview")).toBeInTheDocument();
+        expect(screen.getByRole("radio", { name: "Deezer" })).toHaveAttribute("aria-checked", "true");
         expect(screen.getByText("live")).toBeInTheDocument();
         expect(screen.getByText("Album · 2020")).toBeInTheDocument();
         expect(screen.getByText("3:20")).toBeInTheDocument();
@@ -160,14 +179,14 @@ describe("OnlineResults", () => {
 
     it("says where downloads go with a server", () => {
         useLibraryStore.setState({ source: "server" });
-        const { rerender } = renderApp(<OnlineResults search={search()} />);
+        const { rerender } = renderApp(<OnlineResults search={search()} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText(/The server can't be reached/)).toBeInTheDocument();
         act(() => sessionMock.module.useServerSession.setState({ status: { kind: "online" } }));
-        rerender(<OnlineResults search={search()} />);
+        rerender(<OnlineResults search={search()} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText("Downloads go to the server's library.")).toBeInTheDocument();
         act(() => sessionMock.module.useServerSession.setState({ status: { kind: "offline" } }));
         act(() => useLibraryStore.setState({ musicFolder: null }));
-        rerender(<OnlineResults search={search({ results: [result("x")] })} />);
+        rerender(<OnlineResults search={search({ results: [result("x")] })} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText("Choose a music folder to download songs into.")).toBeInTheDocument();
         expect(screen.getByRole("button", { name: "Choose a music folder first" })).toBeDisabled();
     });
@@ -175,7 +194,7 @@ describe("OnlineResults", () => {
     it("downloads, shows progress, cancels and retries", async () => {
         onInvoke("start_download", "job");
         onInvoke("cancel_download", true);
-        renderApp(<OnlineResults search={search({ results: [result("x")] })} />);
+        renderApp(<OnlineResults search={search({ results: [result("x")] })} source={null} onSourceChange={() => {}} />);
         await userEvent.click(screen.getByRole("button", { name: "Download Song x" }));
         expect(await screen.findByText("Queued")).toBeInTheDocument();
         const job = useDownloadStore.getState().jobs.x;
@@ -200,9 +219,9 @@ describe("OnlineResults", () => {
     it("lets the user pick a video when none matched", async () => {
         onInvoke("start_download", "job");
         onInvoke("cancel_download", true);
-        const candidate = { url: "https://youtu.be/1", title: "Song x (Official)", channel: "Artist", duration: 205, thumbnailUrl: "t.jpg" };
+        const candidate = { url: "https://youtu.be/1", title: "Song x (Official)", channel: "Artist", duration: 205, thumbnailUrl: "t.jpg", score: 0.9 };
         useDownloadStore.setState({ jobs: { x: { track: result("x"), jobId: "j", state: "needsChoice", progress: null, error: null, candidates: [candidate] } } });
-        renderApp(<OnlineResults search={search({ results: [result("x")] })} />);
+        renderApp(<OnlineResults search={search({ results: [result("x")] })} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText("No confident match on YouTube — choose a source")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Choose…" }));
         await userEvent.click(screen.getByRole("button", { name: /Song x \(Official\)/ }));
@@ -216,7 +235,7 @@ describe("OnlineResults", () => {
 
     it("plays songs already in the library", async () => {
         useLibraryStore.getState().addTracks([track({ id: "lib", title: "Song x", musicbrainzRecordingId: "x" })]);
-        const { controller } = renderApp(<OnlineResults search={search({ results: [result("x", { source: "musicbrainz" })] })} />);
+        const { controller } = renderApp(<OnlineResults search={search({ results: [result("x", { source: "musicbrainz" })] })} source={null} onSourceChange={() => {}} />);
         expect(screen.getByText("In library")).toBeInTheDocument();
         await userEvent.click(screen.getByRole("button", { name: "Play" }));
         await vi.waitFor(() => expect(controller.getSnapshot().state).toBe(PlaybackState.PLAYING));
@@ -228,7 +247,7 @@ describe("OnlineResults", () => {
 
     it("shows ten results at a time", async () => {
         const many = Array.from({ length: 25 }, (_, i) => result(`r${i}`));
-        renderApp(<OnlineResults search={search({ results: many })} />);
+        renderApp(<OnlineResults search={search({ results: many })} source={null} onSourceChange={() => {}} />);
         expect(document.querySelectorAll(".online-row")).toHaveLength(10);
         await userEvent.click(screen.getByRole("button", { name: "Show more" }));
         await userEvent.click(screen.getByRole("button", { name: "Show more" }));
@@ -255,11 +274,11 @@ describe("PreviewCover", () => {
 
 describe("SourcePicker", () => {
     const candidates = [
-        { url: "https://youtu.be/a", title: "", channel: null, duration: 200, thumbnailUrl: null },
-        { url: "https://youtu.be/b", title: "Close", channel: "C", duration: 208, thumbnailUrl: null },
-        { url: "https://youtu.be/c", title: "Far", channel: "C", duration: 300, thumbnailUrl: null },
-        { url: "https://youtu.be/d", title: "Short", channel: "C", duration: 198, thumbnailUrl: null },
-        { url: "https://youtu.be/e", title: "No length", channel: "C", duration: null, thumbnailUrl: null },
+        { url: "https://youtu.be/a", title: "", channel: "", duration: 200, thumbnailUrl: null, score: null },
+        { url: "https://youtu.be/b", title: "Close", channel: "C", duration: 208, thumbnailUrl: null, score: null },
+        { url: "https://youtu.be/c", title: "Far", channel: "C", duration: 300, thumbnailUrl: null, score: null },
+        { url: "https://youtu.be/d", title: "Short", channel: "C", duration: 198, thumbnailUrl: null, score: null },
+        { url: "https://youtu.be/e", title: "No length", channel: "C", duration: null, thumbnailUrl: null, score: null },
     ];
 
     it("lists videos with how far off their length is", async () => {

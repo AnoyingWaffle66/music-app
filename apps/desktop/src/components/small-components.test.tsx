@@ -218,7 +218,7 @@ describe("ErrorBoundary", () => {
 
     it("shows the error, copies details and recovers", async () => {
         const error = vi.spyOn(console, "error").mockImplementation(() => {});
-        const writeText = vi.fn(async () => {});
+        const writeText = vi.fn(async (_text: string) => {});
         Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
         const { rerender } = render(<ErrorBoundary resetKey="a"><Boom fail={new Error("kaput")} /></ErrorBoundary>);
         expect(screen.getByRole("alert")).toHaveTextContent("kaput");

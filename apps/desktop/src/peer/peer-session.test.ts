@@ -209,7 +209,7 @@ describe("sharing songs", () => {
         vi.useFakeTimers();
         await load({ peer: true });
         await m.peer.startPeerNode();
-        m.library.setState({ musicFolder: "/m", status: "loading" });
+        m.library.setState({ musicFolder: "/m", status: "scanning" });
         await vi.advanceTimersByTimeAsync(1000);
         m.library.setState({ status: "ready", source: "server", musicFolder: "/x" });
         await vi.advanceTimersByTimeAsync(1000);

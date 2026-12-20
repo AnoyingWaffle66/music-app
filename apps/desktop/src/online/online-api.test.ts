@@ -73,19 +73,48 @@ describe("on the server", () => {
         await cancelDownload("j");
         await downloaderStatus();
         const c = sessionMock.state.client;
-        expect(c.onlineSearch).toHaveBeenCalledWith("q");
+        expect(c.onlineSearch).toHaveBeenCalledWith("q", null);
         expect(c.startDownload).toHaveBeenCalledWith(track, "https://youtu.be/x");
         expect(c.tools).toHaveBeenCalled();
         expect(invokeCalls("online_search")).toEqual([]);
     });
 
     it("turns server errors into online errors", async () => {
-        sessionMock.state.client.onlineSearch.mockRejectedValueOnce(new ApiError("online", "No results", undefined, 502, { kind: "noResults", message: "none" }));
-        await expect(onlineSearch("q")).rejects.toEqual({ kind: "noResults", message: "none" });
+        sessionMock.state.client.onlineSearch.mockRejectedValueOnce(new ApiError("online", "No results", undefined, 502, { kind: "other", message: "none" }));
+        await expect(onlineSearch("q")).rejects.toEqual({ kind: "other", message: "none" });
         sessionMock.state.client.onlineSearch.mockRejectedValueOnce(new ApiError("network", "down"));
         await expect(onlineSearch("q")).rejects.toEqual({ kind: "network", message: "down" });
         sessionMock.state.client.onlineSearch.mockRejectedValueOnce(new TypeError("bug"));
         await expect(onlineSearch("q")).rejects.toThrow("bug");
+    });
+});
+
+describe("picking a source", () => {
+    it("asks this app for that source's results", async () => {
+        onInvoke("online_search", [{ recordingId: "m", source: "musicbrainz" }]);
+        await expect(onlineSearch("q", "musicbrainz")).resolves.toEqual([{ recordingId: "m", source: "musicbrainz" }]);
+        expect(invokeCalls("online_search")).toEqual([{ query: "q", source: "musicbrainz" }]);
+    });
+
+    it("says when this app answered from another source (an older backend)", async () => {
+        onInvoke("online_search", [{ recordingId: "d", source: "deezer" }]);
+        await expect(onlineSearch("q", "musicbrainz")).rejects.toEqual({
+            kind: "other",
+            message: "This app can't search MusicBrainz yet. Restart it, then try again.",
+        });
+    });
+
+    it("says when the server is too old to search the picked source", async () => {
+        mergeSettings({ server });
+        sessionMock.state.connected = true;
+        sessionMock.state.client = { onlineSearch: vi.fn(async () => [{ recordingId: "m", source: "musicbrainz" }]) };
+        await expect(onlineSearch("q", "deezer")).rejects.toEqual({
+            kind: "other",
+            message: "The server can't search Deezer yet. Update it, then try again.",
+        });
+        expect(sessionMock.state.client.onlineSearch).toHaveBeenCalledWith("q", "deezer");
+        // Without a pick, whatever it answers is fine.
+        await expect(onlineSearch("q")).resolves.toHaveLength(1);
     });
 });
 

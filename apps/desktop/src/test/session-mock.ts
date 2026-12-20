@@ -1,4 +1,9 @@
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Fn = (...args: any[]) => any;
+/** vi.fn with a nameable type (declaration emit can't name vi.fn's own). */
+const fn = <T extends Fn>(impl: T): Mock<T> => vi.fn(impl);
 import { create } from "zustand";
 
 /**
@@ -9,7 +14,7 @@ import { create } from "zustand";
 export const sessionMock = (() => {
     const state = {
         connected: false,
-        client: {} as Record<string, ReturnType<typeof vi.fn>>,
+        client: {} as Record<string, Mock<Fn>>,
     };
     const useServerSession = create(() => ({
         status: { kind: "none" } as { kind: string; message?: string; step?: string },
@@ -24,26 +29,26 @@ export const sessionMock = (() => {
     }));
     const module = {
         isConnected: () => state.connected,
-        serverClient: vi.fn(async () => state.client),
+        serverClient: fn(async () => state.client),
         describeServerError: (error: unknown) => (error instanceof Error ? error.message : typeof error === "object" && error && "message" in error ? String((error as { message: unknown }).message) : String(error)),
         useServerSession,
-        connectionLost: vi.fn(),
-        connectServer: vi.fn(async () => true),
-        refreshServer: vi.fn(async () => {}),
-        setUpServer: vi.fn(async () => true),
-        forgetServer: vi.fn(async () => {}),
-        renameThisDevice: vi.fn(async () => true),
-        removeOtherDevice: vi.fn(async () => true),
-        rescanServerLibrary: vi.fn(async () => {}),
-        changeServerLibraryDir: vi.fn(async () => true),
-        loadCacheUsage: vi.fn(async () => {}),
-        clearSongCache: vi.fn(async () => {}),
-        setCacheLimit: vi.fn(async () => {}),
-        setSongQuality: vi.fn(async () => {}),
-        applyCacheLimit: vi.fn(async () => {}),
-        applySongQuality: vi.fn(async () => {}),
-        syncActiveServer: vi.fn(async () => {}),
-        defaultDeviceName: vi.fn(async () => "My PC"),
+        connectionLost: fn(() => {}),
+        connectServer: fn(async () => true),
+        refreshServer: fn(async () => {}),
+        setUpServer: fn(async () => true),
+        forgetServer: fn(async () => {}),
+        renameThisDevice: fn(async () => true),
+        removeOtherDevice: fn(async () => true),
+        rescanServerLibrary: fn(async () => {}),
+        changeServerLibraryDir: fn(async () => true),
+        loadCacheUsage: fn(async () => {}),
+        clearSongCache: fn(async () => {}),
+        setCacheLimit: fn(async () => {}),
+        setSongQuality: fn(async () => {}),
+        applyCacheLimit: fn(async () => {}),
+        applySongQuality: fn(async () => {}),
+        syncActiveServer: fn(async () => {}),
+        defaultDeviceName: fn(async () => "My PC"),
         stepLabel: (step: string) => `step:${step}`,
         isServerFolderPath: (path: string) => path.startsWith("/") || path.startsWith("~"),
     };
@@ -54,7 +59,7 @@ export const sessionMock = (() => {
             state.connected = false;
             state.client = {};
             useServerSession.setState(useServerSession.getInitialState(), true);
-            for (const value of Object.values(module)) if (typeof value === "function" && "mockClear" in value) (value as ReturnType<typeof vi.fn>).mockClear();
+            for (const value of Object.values(module)) if (typeof value === "function" && "mockClear" in value) (value as Mock).mockClear();
         },
     };
 })();

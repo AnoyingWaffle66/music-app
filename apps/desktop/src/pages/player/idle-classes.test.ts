@@ -3,14 +3,14 @@ import { DEFAULT_IDLE_CARD, type IdleCardSettings } from "../../settings";
 import { idleClasses, visualizerLayout } from "./idle-classes";
 
 const card = (fields: Partial<IdleCardSettings> = {}) => ({ ...DEFAULT_IDLE_CARD, ...fields });
-const noViz = { enabled: false, size: "medium" as const };
-const viz = (size: "small" | "medium" | "large") => ({ enabled: true, size });
+const noViz = { enabled: false, size: "small" as const };
+const viz = (size: "small" | "large") => ({ enabled: true, size });
 const allHidden = card({ hideCover: true, hideTitle: true, hideArtist: true, hideSource: true });
 
 describe("visualizerLayout", () => {
     it("is full when large, a ring for radial and a band otherwise", () => {
         expect(visualizerLayout("bars", "large")).toBe("full");
-        expect(visualizerLayout("radial", "medium")).toBe("ring");
+        expect(visualizerLayout("radial", "small")).toBe("ring");
         expect(visualizerLayout("wave", "small")).toBe("band");
     });
 });
@@ -54,8 +54,8 @@ describe("idleClasses", () => {
     });
 
     it("puts a square card inside the radial ring, without controls", () => {
-        const result = idleClasses(true, card({ bounce: true, hideCover: true, unblurBackground: true }), viz("medium"), "radial");
-        expect(result).toMatchObject({ square: true, bounce: false, inlineMeta: null, visualizer: { style: "radial", size: "medium", layout: "ring" } });
+        const result = idleClasses(true, card({ bounce: true, hideCover: true, unblurBackground: true }), viz("small"), "radial");
+        expect(result).toMatchObject({ square: true, bounce: false, inlineMeta: null, visualizer: { style: "radial", size: "small", layout: "ring" } });
         expect(result.page).toBe(" player-page--idle player-page--pos-center player-page--viz-ring");
         expect(result.card).toBe(" player--square player--no-cover player--no-controls player--no-progress");
     });

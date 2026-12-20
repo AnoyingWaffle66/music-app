@@ -11,9 +11,10 @@ vi.mock("./ServerSection", () => ({ ServerSection: () => <section id="settings-s
 vi.mock("./PeerSection", () => ({ PeerSection: () => <section id="settings-section-devices" /> }));
 vi.mock("./IdleModeSection", () => ({ IdleModeSection: () => <section id="settings-section-player" /> }));
 vi.mock("./VisualizerSection", () => ({ VisualizerSection: () => <section id="settings-section-visualizer" /> }));
+vi.mock("./EqualizerSection", () => ({ EqualizerSection: () => <section id="settings-section-equalizer" /> }));
 vi.mock("./SpotifySection", () => ({ SpotifySection: () => <section id="settings-section-spotify" /> }));
 
-const ORDER = ["music-folder", "server", "devices", "player", "visualizer", "spotify"];
+const ORDER = ["music-folder", "server", "devices", "player", "visualizer", "equalizer", "spotify"];
 /** How far each section's top sits below the page's top, given a scroll offset. */
 let scrollTop = 0;
 const sectionTop = (id: string) => ORDER.indexOf(id) * 500 - scrollTop;
@@ -30,7 +31,7 @@ beforeEach(() => {
     });
     vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => scrollTop);
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
-    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(3000);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(3500);
     scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView as never;
 });
@@ -74,7 +75,7 @@ describe("SettingsPage", () => {
 
     it("counts the bottom of the page as the last section", () => {
         render(<SettingsPage />);
-        scrollTo(3000 - 600 - 1);
+        scrollTo(3500 - 600 - 1);
         expect(active()).toBe("spotify");
     });
 
