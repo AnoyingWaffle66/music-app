@@ -60,6 +60,7 @@ export const fakePlayer = {
     setShuffle: jest.fn((shuffle: boolean) => setSnapshot({ shuffle })),
     setLooping: jest.fn((looping: boolean) => setSnapshot({ looping })),
     setRepeatOne: jest.fn((repeatOne: boolean) => setSnapshot({ repeatOne })),
+    cycleRepeat: jest.fn(),
     playSource: jest.fn(async (..._args: unknown[]) => {}),
     playTracks: jest.fn(async (..._args: unknown[]) => {}),
     playShuffled: jest.fn(async (..._args: unknown[]) => {}),
