@@ -3,7 +3,7 @@ import { fs } from "../../test/fake-file-system";
 import { ssh } from "../../test/fake-native";
 import { useFolder } from "../library/folder";
 import { updateSettings } from "../settings";
-import { clearCache, ensureSong, isKept, keepSong, keptSongIds, localSong, releaseKeptSongs, removeAllSongs, storageUse, trimCache } from "./song-cache";
+import { clearCache, ensureSong, isKept, keepSong, keptSongIds, localSong, releaseKeptSongs, removeAllSongs, songFilePlaces, storageUse, trimCache } from "./song-cache";
 
 const mockClient = {
     trackFileUrl: jest.fn((id: string, copy: string) => `https://srv/tracks/${id}/file?copy=${copy}`),
@@ -42,6 +42,12 @@ describe("finding songs on the phone", () => {
         expect(isKept(track)).toBe(true);
         useFolder.setState({ paths: new Map([["a/b?c", "/storage/Music/My Song.m4a"]]) });
         expect(localSong(track)).toBe("file:///storage/Music/My%20Song.m4a");
+    });
+
+    it("lists every place a song's file may be, without looking", () => {
+        expect(songFilePlaces(song("a"))).toEqual([`${KEPT}a.m4a`, `${CACHED}a.m4a`, `${KEPT}a~s.m4a`, `${CACHED}a~s.m4a`]);
+        useFolder.setState({ paths: new Map([["a", "/storage/Music/a.m4a"]]) });
+        expect(songFilePlaces(song("a"))).toEqual(["file:///storage/Music/a.m4a"]);
     });
 
     it("names files after the server's extension, or mp3", () => {

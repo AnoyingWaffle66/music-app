@@ -38,7 +38,7 @@ jest.mock("@expo/vector-icons", () => {
 import type { OnlineTrack, SpotifyTrack, Track } from "@music/shared-types";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { router } from "expo-router";
-import { allByProps, byProps } from "../../test/queries";
+import { byProps } from "../../test/queries";
 import { useLibrary } from "../library/library-store";
 import { chooseImportMatch, type ImportItem } from "../spotify/import-store";
 import { cancelDownload, startDownload, useDownloads, type DownloadJob } from "./download-store";

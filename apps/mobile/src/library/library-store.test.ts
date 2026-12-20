@@ -79,6 +79,21 @@ describe("without a server", () => {
         expect(lib.useLibrary.getState()).toMatchObject({ status: "error", error: "No permission" });
     });
 
+    it("scans again once a load already running is done", async () => {
+        load();
+        let finishFirst!: (tracks: Track[]) => void;
+        core.handle("scanMusicFolder", () => new Promise<Track[]>(resolve => (finishFirst = resolve)));
+        const first = lib.refreshLibrary();
+        const now = lib.scanFolderNow();
+        for (let i = 0; i < 20 && !finishFirst; i++) await Promise.resolve();
+        // The folder was chosen while the first scan ran: the second sees its songs.
+        scanReturns([song("a"), song("b")]);
+        finishFirst([song("a")]);
+        await first;
+        await now;
+        expect(ids()).toEqual(["a", "b"]);
+    });
+
     it("is empty without a folder", async () => {
         load({ musicFolder: null });
         await lib.refreshLibrary();

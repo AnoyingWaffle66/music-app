@@ -15,7 +15,6 @@ import { GestureHandlerRootView, State } from "react-native-gesture-handler";
 import { fireGestureHandler } from "react-native-gesture-handler/jest-utils";
 import { fakePlayer } from "../../test/fake-player";
 import { gestures, recordGestures } from "../../test/gestures";
-import { byProps } from "../../test/queries";
 import { useOffline } from "../offline/downloads";
 import { useFastScroll } from "./FastScroll";
 import { SongList } from "./SongList";
