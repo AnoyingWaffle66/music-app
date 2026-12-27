@@ -7,12 +7,14 @@ import { PlayerController } from "./controller";
 
 
 /** Songs on the phone (play at once) and ones that can't be fetched. */
-const mockSongs = { local: new Set<string>(), failing: new Set<string>(), pending: new Map<string, () => void>() };
+const mockSongs = { local: new Set<string>(), failing: new Set<string>(), pending: new Map<string, () => void>(), dir: "", filesChanged: () => {} };
 jest.mock("./song-cache", () => ({
-    localSong: (track: { id: string }) => (mockSongs.local.has(track.id) ? `file:///${track.id}` : null),
+    localSong: (track: { id: string }) => (mockSongs.local.has(track.id) ? `file:///${mockSongs.dir}${track.id}` : null),
+    // The app's own player is made on import, before `mockSongs` is.
+    onSongFilesChanged: (listener: () => void) => mockSongs && (mockSongs.filesChanged = listener),
     ensureSong: jest.fn((track: { id: string }) => {
         if (mockSongs.failing.has(track.id)) return Promise.reject(new Error("offline"));
-        if (mockSongs.local.has(track.id)) return Promise.resolve(`file:///${track.id}`);
+        if (mockSongs.local.has(track.id)) return Promise.resolve(`file:///${mockSongs.dir}${track.id}`);
         return new Promise(resolve => mockSongs.pending.set(track.id, () => {
             mockSongs.local.add(track.id);
             resolve(`file:///${track.id}`);
@@ -48,6 +50,7 @@ beforeEach(() => {
     FakePlaylist.failRelease = false;
     mockSongs.local = new Set(songs.map(s => s.id));
     mockSongs.failing.clear();
+    mockSongs.dir = "";
     mockSongs.pending.clear();
     mockCovers.cover = null;
     mockEqualizer.measureSoon.mockClear();
@@ -95,6 +98,18 @@ describe("loading and the window around the current song", () => {
         mockSongs.pending.get("b")!();
         await flush();
         expect(pl.uris).toEqual(["file:///a", "file:///b"]);
+    });
+
+    it("lines the neighbours up again when their files move, leaving the playing song alone", async () => {
+        const pl = await start(1);
+        mockSongs.dir = "kept/";
+        mockSongs.filesChanged();
+        expect(pl.uris).toEqual(["file:///kept/a", "file:///b", "file:///kept/c"]);
+        expect(pl.currentIndex).toBe(1);
+        // One that was removed leaves the window.
+        mockSongs.local.delete("c");
+        mockSongs.filesChanged();
+        expect(pl.uris).toEqual(["file:///kept/a", "file:///b"]);
     });
 
     it("shows a spinner while the song itself is fetched, and a newer pick wins", async () => {
@@ -450,6 +465,61 @@ describe("a stuck native player", () => {
         await flush();
         // Rebuilt again rather than given up on.
         expect(FakePlaylist.all).toHaveLength(3);
+    });
+
+    it("replaces a player that hit an error at once, playing the song from where its file is now", async () => {
+        jest.spyOn(console, "warn").mockImplementation(() => {});
+        const first = await start(0);
+        first.status({ playing: true, currentTime: 199 });
+        // The next song's file is gone from where it was: the player moves on to it, and fails.
+        mockSongs.dir = "kept/";
+        first.skipTo(1);
+        first.playing = false;
+        first.status({ error: { message: "Source error" } } as never);
+        await flush();
+        expect(first.destroyed).toBe(true);
+        const second = FakePlaylist.last;
+        expect(second).not.toBe(first);
+        expect(second.uris).toContain("file:///kept/b");
+        expect(second.playing).toBe(true);
+        expect(player.getSnapshot().track).toBe(songs[1]);
+
+        // A late event of the old player changes nothing.
+        first.status({ error: { message: "Source error" } } as never);
+        await flush();
+        expect(FakePlaylist.last).toBe(second);
+    });
+
+    it("gives up on a song that fails in a new player too, and plays another in a third", async () => {
+        jest.spyOn(console, "warn").mockImplementation(() => {});
+        const first = await start(0);
+        first.status({ playing: false, error: { message: "Source error" } } as never);
+        await flush();
+        const second = FakePlaylist.last;
+        second.status({ playing: false, error: { message: "Source error" } } as never);
+        await flush();
+        expect(toast()).toBe("Couldn't play “Song a”.");
+        expect(FakePlaylist.last).toBe(second);
+
+        await player.next();
+        expect(FakePlaylist.last).not.toBe(second);
+        expect(FakePlaylist.last.playing).toBe(true);
+        expect(player.getSnapshot().track).toBe(songs[1]);
+    });
+
+    it("waits for play to replace a player that failed while paused", async () => {
+        const first = await start(0);
+        first.currentTime = 30;
+        first.status({ playing: true, currentTime: 30 });
+        player.pause();
+        first.status({ playing: false, currentTime: 30, error: { message: "Source error" } } as never);
+        await flush();
+        expect(FakePlaylist.all).toHaveLength(1);
+        player.play();
+        await flush();
+        expect(FakePlaylist.all).toHaveLength(2);
+        expect(FakePlaylist.last.playing).toBe(true);
+        expect(FakePlaylist.last.calls).toContain("seek 30");
     });
 
     it("doesn't check after a pause", async () => {

@@ -8,7 +8,7 @@ import { settings, updateSettings } from "../settings";
 import { notify } from "../ui/toast-store";
 import { ensureCover } from "./covers";
 import { measureSoon, readyToPlay } from "./equalizer";
-import { ensureSong, localSong } from "./song-cache";
+import { ensureSong, localSong, onSongFilesChanged } from "./song-cache";
 
 /**
  * The phone's player. The queue (`@music/queue`, as on the desktop) decides
@@ -70,6 +70,10 @@ export class PlayerController implements SyncedPlayer {
     private playlist: AudioPlaylist | null = null;
     /** Track ids in the native playlist, in its order. */
     private windowIds: string[] = [];
+    /** What each song in the window plays from: its file can move (kept for a playlist, or let go of). */
+    private windowUris = new Map<string, string>();
+    /** The native player hit an error: it plays nothing more, whatever it's given, until it's replaced. */
+    private broken = false;
     private listeners = new Set<() => void>();
     private snapshot: PlayerSnapshot;
     private nativeStatus: AudioPlaylistStatus | null = null;
@@ -101,6 +105,7 @@ export class PlayerController implements SyncedPlayer {
         this.queue.setLooping(looping);
         this.repeatOne = repeatOne;
         this.snapshot = this.makeSnapshot();
+        onSongFilesChanged(() => this.syncNeighbours());
         // Set at start: the mode is applied asynchronously, and the first play must already use it.
         void setAudioModeAsync({
             playsInSilentMode: true,
@@ -119,7 +124,14 @@ export class PlayerController implements SyncedPlayer {
                 updateInterval: 500,
                 loop: this.nativeLoop(),
             });
-            playlist.addListener("playlistStatusUpdate", status => this.onStatus(status));
+            playlist.addListener("playlistStatusUpdate", status => {
+                // Events of a player already replaced can still arrive.
+                if (playlist !== this.playlist) return;
+                const failed = !!(status as { error?: unknown }).error;
+                if (failed) this.broken = true;
+                this.onStatus(status);
+                if (failed && this.wantsPlaying && !this.loading) this.replaceNative();
+            });
             playlist.setActiveForLockScreen(true, undefined, {
                 showNextTrack: true,
                 showPreviousTrack: true,
@@ -148,7 +160,15 @@ export class PlayerController implements SyncedPlayer {
         const track = this.queue.getCurrentTrack();
         if (!this.playlist || !track || !this.wantsPlaying || this.loading) return;
         const status = this.statusTrackId === track.id ? this.nativeStatus : null;
-        if (status && !status.isBuffering) return;
+        if (!this.broken && status && !status.isBuffering) return;
+        this.replaceNative();
+    }
+
+    /** Plays the current song on in a new native player, or gives up on it if that was tried already. */
+    private replaceNative(): void {
+        const track = this.queue.getCurrentTrack();
+        if (!track) return;
+        const status = this.statusTrackId === track.id ? this.nativeStatus : null;
 
         if (this.rebuiltFor === track.id) {
             // A new player didn't start it either: it's the song, not the player.
@@ -160,7 +180,7 @@ export class PlayerController implements SyncedPlayer {
             return;
         }
 
-        console.warn(`The player didn't start "${track.title}" (${track.id}); making a new one.`);
+        console.warn(`The player ${this.broken ? "failed on" : "didn't start"} "${track.title}" (${track.id}); making a new one.`);
         this.rebuiltFor = track.id;
         const position = status?.currentTime ?? this.pendingPosition ?? 0;
         this.disposeNative();
@@ -171,6 +191,7 @@ export class PlayerController implements SyncedPlayer {
     private disposeNative(): void {
         const playlist = this.playlist;
         this.playlist = null;
+        this.broken = false;
         this.windowIds = [];
         this.nativeStatus = null;
         this.statusTrackId = null;
@@ -291,7 +312,7 @@ export class PlayerController implements SyncedPlayer {
         const previousUri = previous && previous.id !== current.id ? localSong(previous) : null;
 
         // After the current song: exactly the next one.
-        const keepNext = nextUri !== null && this.windowIds[at + 1] === next!.id;
+        const keepNext = nextUri !== null && this.windowIds[at + 1] === next!.id && this.windowUris.get(next!.id) === nextUri;
         for (let i = this.windowIds.length - 1; i > at + (keepNext ? 1 : 0); i--) {
             playlist.remove(i);
             this.windowIds.splice(i, 1);
@@ -299,10 +320,15 @@ export class PlayerController implements SyncedPlayer {
         if (nextUri && !keepNext) {
             playlist.add({ uri: nextUri, name: next!.title });
             this.windowIds.push(next!.id);
+            this.windowUris.set(next!.id, nextUri);
         }
 
         // Before it: exactly the previous one.
-        const keepPrevious = previousUri !== null && at > 0 && this.windowIds[at - 1] === previous!.id;
+        const keepPrevious =
+            previousUri !== null &&
+            at > 0 &&
+            this.windowIds[at - 1] === previous!.id &&
+            this.windowUris.get(previous!.id) === previousUri;
         const removeBefore = keepPrevious ? at - 1 : at;
         for (let i = removeBefore - 1; i >= 0; i--) {
             playlist.remove(i);
@@ -312,6 +338,7 @@ export class PlayerController implements SyncedPlayer {
         if (previousUri && !keepPrevious && at === 0) {
             playlist.insert({ uri: previousUri, name: previous!.title }, 0);
             this.windowIds.unshift(previous!.id);
+            this.windowUris.set(previous!.id, previousUri);
         }
     }
 
@@ -418,10 +445,12 @@ export class PlayerController implements SyncedPlayer {
         if (skipped > 0)
             notify(skipped === 1 ? "Skipped a song that isn't on this phone." : `Skipped ${skipped} songs that aren't on this phone.`);
 
+        if (this.broken) this.disposeNative();
         const playlist = this.native();
         playlist.clear();
         playlist.add({ uri, name: track.title });
         this.windowIds = [track.id];
+        this.windowUris = new Map([[track.id, uri]]);
         this.nativeStatus = null;
         this.statusTrackId = null;
         this.pendingPosition = null;
@@ -474,6 +503,10 @@ export class PlayerController implements SyncedPlayer {
         if (!this.playlist || this.windowIds.length === 0) {
             void this.loadCurrent(true, this.restorePosition);
             this.restorePosition = 0;
+            return;
+        }
+        if (this.broken) {
+            void this.loadCurrent(true, this.snapshot.position);
             return;
         }
         this.wantsPlaying = true;
@@ -542,7 +575,7 @@ export class PlayerController implements SyncedPlayer {
         const current = this.queue.getCurrentTrack();
         const at = current ? this.windowIds.indexOf(current.id) : -1;
 
-        if (this.playlist && at >= 0) {
+        if (this.playlist && at >= 0 && !this.broken) {
             this.playlist.skipTo(at);
             this.wantsPlaying = true;
             this.expect(true, null);

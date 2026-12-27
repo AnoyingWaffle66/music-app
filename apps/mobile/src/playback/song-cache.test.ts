@@ -3,7 +3,7 @@ import { fs } from "../../test/fake-file-system";
 import { ssh } from "../../test/fake-native";
 import { useFolder } from "../library/folder";
 import { updateSettings } from "../settings";
-import { clearCache, ensureSong, isKept, keepSong, keptSongIds, localSong, releaseKeptSongs, removeAllSongs, songFilePlaces, storageUse, trimCache } from "./song-cache";
+import { clearCache, ensureSong, isKept, keepSong, keptSongIds, localSong, onSongFilesChanged, releaseKeptSongs, removeAllSongs, songFilePlaces, storageUse, trimCache } from "./song-cache";
 
 const mockClient = {
     trackFileUrl: jest.fn((id: string, copy: string) => `https://srv/tracks/${id}/file?copy=${copy}`),
@@ -201,6 +201,24 @@ describe("keeping songs for offline playlists", () => {
         useFolder.setState({ paths: new Map([["c", "/m/c.m4a"]]) });
         await keepSong(song("c"));
         expect(fs.files.has(`${KEPT}c.m4a`)).toBe(false);
+    });
+
+    it("tells listeners when songs' files move or go", async () => {
+        const listener = jest.fn();
+        const stop = onSongFilesChanged(listener);
+        fs.put(`${CACHED}a.m4a`);
+        await keepSong(song("a"));
+        expect(listener).toHaveBeenCalledTimes(1);
+        releaseKeptSongs(new Set(["a"]));
+        expect(listener).toHaveBeenCalledTimes(1);
+        releaseKeptSongs(new Set());
+        expect(listener).toHaveBeenCalledTimes(2);
+        updateSettings({ cacheLimitMb: 0 });
+        await trimCache();
+        expect(listener).toHaveBeenCalledTimes(3);
+        stop();
+        clearCache();
+        expect(listener).toHaveBeenCalledTimes(3);
     });
 
     it("skips a song kept while it waited", async () => {

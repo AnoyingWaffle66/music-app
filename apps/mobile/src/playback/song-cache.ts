@@ -35,6 +35,20 @@ function ensureDir(dir: Directory): Directory {
     return dir;
 }
 
+const filesListeners = new Set<() => void>();
+
+/** Calls `listener` when songs' files moved or were removed: an address from `localSong` may be out of date. */
+export function onSongFilesChanged(listener: () => void): () => void {
+    filesListeners.add(listener);
+    return () => {
+        filesListeners.delete(listener);
+    };
+}
+
+function filesChanged(): void {
+    filesListeners.forEach(listener => listener());
+}
+
 type Copy = "original" | "small";
 const COPIES: Copy[] = ["original", "small"];
 
@@ -209,6 +223,7 @@ export async function keepSong(track: Track, onProgress?: (fraction: number) => 
         const cachedCopy = cachedFile(track, copy);
         if (cachedCopy.exists) {
             cachedCopy.moveSync(keptFile(track, copy));
+            filesChanged();
             return;
         }
     }
@@ -223,11 +238,13 @@ export async function keepSong(track: Track, onProgress?: (fraction: number) => 
 export function releaseKeptSongs(wanted: Set<string>): void {
     if (!kept.exists) return;
     ensureDir(cached);
+    let changed = false;
 
     for (const entry of kept.list()) {
         if (!(entry instanceof File)) continue;
         const id = idOfFile(entry.name);
         if (wanted.has(id)) continue;
+        changed = true;
         try {
             const target = new File(cached, entry.name);
             if (target.exists) entry.delete();
@@ -236,6 +253,7 @@ export function releaseKeptSongs(wanted: Set<string>): void {
             entry.delete();
         }
     }
+    if (changed) filesChanged();
     void trimCache();
 }
 
@@ -259,6 +277,7 @@ export async function trimCache(): Promise<void> {
     const limit = settings().cacheLimitMb * 1024 * 1024;
     const files = filesIn(cached).sort((a, b) => (a.modificationTime ?? 0) - (b.modificationTime ?? 0));
     let total = files.reduce((sum, file) => sum + file.size, 0);
+    let changed = false;
 
     for (const file of files) {
         if (total <= limit) break;
@@ -266,7 +285,9 @@ export async function trimCache(): Promise<void> {
         if (file.name.endsWith(".part") || inFlight.has(idOfFile(file.name))) continue;
         total -= file.size;
         file.delete();
+        changed = true;
     }
+    if (changed) filesChanged();
 }
 
 export interface StorageUse {
@@ -292,6 +313,7 @@ export function clearCache(): void {
     for (const file of filesIn(cached)) {
         if (!inFlight.has(idOfFile(file.name))) file.delete();
     }
+    filesChanged();
 }
 
 /** Removes every song from the phone (after signing out). */
