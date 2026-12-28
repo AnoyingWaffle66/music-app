@@ -6,13 +6,9 @@ import net.i2p.crypto.eddsa.EdDSAPublicKey
 import net.i2p.crypto.eddsa.spec.EdDSANamedCurveTable
 import net.i2p.crypto.eddsa.spec.EdDSAPrivateKeySpec
 import net.i2p.crypto.eddsa.spec.EdDSAPublicKeySpec
-import net.schmizz.keepalive.KeepAliveProvider
-import net.schmizz.sshj.DefaultConfig
 import net.schmizz.sshj.SSHClient
 import net.schmizz.sshj.common.Buffer
 import net.schmizz.sshj.common.KeyType
-import net.schmizz.sshj.connection.channel.direct.LocalPortForwarder
-import net.schmizz.sshj.connection.channel.direct.Parameters
 import net.schmizz.sshj.transport.verification.HostKeyVerifier
 import net.schmizz.sshj.userauth.UserAuthException
 import net.schmizz.sshj.userauth.keyprovider.KeyPairWrapper
@@ -26,8 +22,6 @@ import net.schmizz.sshj.userauth.password.Resource
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.UnknownHostException
 import java.security.KeyPair
 import java.security.MessageDigest
@@ -47,7 +41,6 @@ import kotlin.concurrent.thread
  */
 
 private const val CONNECT_TIMEOUT_MS = 15_000
-private const val KEEPALIVE_SECONDS = 30
 private const val EXEC_TIMEOUT_SECONDS = 60L
 
 private var providerInstalled = false
@@ -119,9 +112,7 @@ data class ExecResult(val status: Int?, val stdout: String, val stderr: String)
 
 class SshSession(private val onDisconnected: (String) -> Unit) {
   private var client: SSHClient? = null
-  private var forwarder: LocalPortForwarder? = null
-  private var listener: ServerSocket? = null
-  private var tunnelPort: Int? = null
+  private var tunnel: Tunnel? = null
 
   val isConnected: Boolean
     get() = client?.let { it.isConnected && it.isAuthenticated } ?: false
@@ -138,8 +129,7 @@ class SshSession(private val onDisconnected: (String) -> Unit) {
     installBouncyCastle()
     close()
 
-    val config = DefaultConfig().apply { keepAliveProvider = KeepAliveProvider.KEEP_ALIVE }
-    val ssh = SSHClient(config)
+    val ssh = newSshClient()
     var seen: String? = null
     var seenType: String? = null
 
@@ -188,7 +178,6 @@ class SshSession(private val onDisconnected: (String) -> Unit) {
 
     // After connecting, reads may wait as long as they need (a long exec).
     ssh.timeout = 0
-    ssh.connection.keepAlive.keepAliveInterval = KEEPALIVE_SECONDS
 
     val hostKey = seen ?: run {
       ssh.disconnectQuietly()
@@ -266,42 +255,14 @@ class SshSession(private val onDisconnected: (String) -> Unit) {
   @Synchronized
   fun openTunnel(remotePort: Int): Int {
     val ssh = client ?: throw IOException("Not connected to the server.")
-    tunnelPort?.let { if (forwarder != null) return it }
-
-    val socket = ServerSocket()
-    socket.reuseAddress = true
-    socket.bind(InetSocketAddress("127.0.0.1", 0))
-
-    val params = Parameters("127.0.0.1", socket.localPort, "127.0.0.1", remotePort)
-    val fwd = ssh.newLocalPortForwarder(params, socket)
-
-    thread(name = "ssh-tunnel", isDaemon = true) {
-      try {
-        fwd.listen()
-      } catch (_: IOException) {
-        // Closed.
-      }
-    }
-
-    forwarder = fwd
-    listener = socket
-    tunnelPort = socket.localPort
-    return socket.localPort
+    val open = tunnel ?: Tunnel(ssh, remotePort).also { tunnel = it }
+    return open.port
   }
 
   @Synchronized
   fun close() {
-    try {
-      forwarder?.close()
-    } catch (_: IOException) {
-    }
-    try {
-      listener?.close()
-    } catch (_: IOException) {
-    }
-    forwarder = null
-    listener = null
-    tunnelPort = null
+    tunnel?.close()
+    tunnel = null
 
     val ssh = client
     client = null
