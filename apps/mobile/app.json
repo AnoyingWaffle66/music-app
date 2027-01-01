@@ -2,7 +2,7 @@
   "expo": {
     "name": "Phrog",
     "slug": "music",
-    "version": "0.12.5",
+    "version": "0.12.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -11,7 +11,7 @@
       "bundleIdentifier": "dev.musicapp.mobile"
     },
     "android": {
-      "versionCode": 1205,
+      "versionCode": 1206,
       "adaptiveIcon": {
         "backgroundColor": "#060505",
         "foregroundImage": "./assets/android-icon-foreground.png",
