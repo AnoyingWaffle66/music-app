@@ -7,6 +7,7 @@ import org.apache.sshd.server.forward.AcceptAllForwardingFilter
 import org.apache.sshd.server.keyprovider.SimpleGeneratorHostKeyProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -82,6 +83,23 @@ class TunnelTest {
 
     program(remotePort).use { assertEquals("hi", ask(tunnel.port)) }
     tunnel.close()
+  }
+
+  @Test
+  fun stopsItsThreadWhenClosed() {
+    val tunnel = Tunnel(ssh, program(0).localPort)
+    assertEquals("hi", ask(tunnel.port))
+    tunnel.close()
+    tunnel.worker.join(5_000)
+    assertFalse("the tunnel thread is still running", tunnel.worker.isAlive)
+  }
+
+  @Test
+  fun stopsItsThreadWhenClosedAtOnce() {
+    val tunnel = Tunnel(ssh, program(0).localPort)
+    tunnel.close()
+    tunnel.worker.join(5_000)
+    assertFalse("the tunnel thread is still running", tunnel.worker.isAlive)
   }
 
   @Test

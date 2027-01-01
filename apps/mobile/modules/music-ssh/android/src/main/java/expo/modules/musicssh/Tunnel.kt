@@ -41,26 +41,30 @@ class Tunnel(ssh: SSHClient, remotePort: Int) {
 
   val port: Int = listener.localPort
 
-  init {
-    val forwarder = ssh.newLocalPortForwarder(Parameters("127.0.0.1", port, "127.0.0.1", remotePort), listener)
-    thread(name = "ssh-tunnel", isDaemon = true) {
-      while (!listener.isClosed) {
+  private val forwarder = ssh.newLocalPortForwarder(Parameters("127.0.0.1", port, "127.0.0.1", remotePort), listener)
+
+  /** Forwards connections until closed. Internal so tests can see it end. */
+  internal val worker: Thread = thread(name = "ssh-tunnel", isDaemon = true) {
+    while (!listener.isClosed) {
+      try {
+        forwarder.listen()
+      } catch (_: IOException) {
+        // Closed, or one connection couldn't be forwarded (refused, or no
+        // answer in time). sshj stops listening after that: drop that
+        // connection, and carry on with the next.
         try {
-          forwarder.listen()
+          listener.latest?.close()
         } catch (_: IOException) {
-          // Closed, or one connection couldn't be forwarded (refused, or no
-          // answer in time). sshj stops listening after that: drop that
-          // connection, and carry on with the next.
-          try {
-            listener.latest?.close()
-          } catch (_: IOException) {
-          }
         }
       }
     }
   }
 
   fun close() {
+    // Interrupt first: sshj's listen() only stops when its thread is
+    // interrupted. It ignores accept() failing on a closed socket, so closing
+    // the socket alone leaves it spinning at full CPU forever.
+    worker.interrupt()
     try {
       listener.close()
     } catch (_: IOException) {
