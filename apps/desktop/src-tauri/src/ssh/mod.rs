@@ -16,7 +16,7 @@
 pub mod commands;
 mod setup;
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use russh::{
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse},
@@ -262,19 +262,35 @@ fn is_rsa(key: &PublicKey) -> bool {
 
 /// Signs in with the keys the user's SSH agent holds (that's how a
 /// passphrase-protected key is used without asking for the passphrase).
-async fn sign_in_with_agent<R>(handle: &mut Handle<Client>, user: &str, mut agent: AgentClient<R>, offered: &mut Vec<String>) -> bool
+/// Keys already in `tried` (the same key as a file in `~/.ssh`) are skipped.
+async fn sign_in_with_agent<R>(
+    handle: &mut Handle<Client>,
+    user: &str,
+    mut agent: AgentClient<R>,
+    tried: &mut HashSet<String>,
+    offered: &mut Vec<String>,
+) -> bool
 where
     R: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
 {
     let Ok(identities) = agent.request_identities().await else { return false };
 
     for identity in identities {
+        if handle.is_closed() {
+            break;
+        }
         let AgentIdentity::PublicKey { key, .. } = identity else { continue };
+        if !tried.insert(fingerprint(&key)) {
+            continue;
+        }
         let hash = is_rsa(&key).then_some(HashAlg::Sha512);
 
         match handle.authenticate_publickey_with(user, key, hash, &mut agent).await {
-            Ok(AuthResult::Success) => return true,
-            Ok(AuthResult::Failure { remaining_methods, .. }) => *offered = methods(&remaining_methods),
+            Ok(result) => {
+                if signed_in(result, offered) {
+                    return true;
+                }
+            }
             Err(_) => {}
         }
     }
@@ -283,11 +299,11 @@ where
 }
 
 /// Tries the agent, if one is running.
-async fn try_agent(handle: &mut Handle<Client>, user: &str, offered: &mut Vec<String>) -> bool {
+async fn try_agent(handle: &mut Handle<Client>, user: &str, tried: &mut HashSet<String>, offered: &mut Vec<String>) -> bool {
     #[cfg(unix)]
     {
         if let Ok(agent) = AgentClient::connect_env().await {
-            return sign_in_with_agent(handle, user, agent, offered).await;
+            return sign_in_with_agent(handle, user, agent, tried, offered).await;
         }
     }
 
@@ -295,16 +311,75 @@ async fn try_agent(handle: &mut Handle<Client>, user: &str, offered: &mut Vec<St
     {
         // Windows' own OpenSSH agent, then Pageant.
         if let Ok(agent) = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await {
-            if sign_in_with_agent(handle, user, agent, offered).await {
+            if sign_in_with_agent(handle, user, agent, tried, offered).await {
                 return true;
             }
         }
         if let Ok(agent) = AgentClient::connect_pageant().await {
-            return sign_in_with_agent(handle, user, agent, offered).await;
+            return sign_in_with_agent(handle, user, agent, tried, offered).await;
         }
     }
 
     false
+}
+
+/// Whether an attempt signed in; if not, notes what the server still offers.
+/// A server that hung up answers nothing, which leaves `offered` as it was.
+fn signed_in(result: AuthResult, offered: &mut Vec<String>) -> bool {
+    match result {
+        AuthResult::Success => true,
+        AuthResult::Failure { remaining_methods, .. } => {
+            let remaining = methods(&remaining_methods);
+            if !remaining.is_empty() {
+                *offered = remaining;
+            }
+            false
+        }
+    }
+}
+
+/// The server hung up. OpenSSH does that after `MaxAuthTries` (6 by
+/// default) failed sign-ins, which a computer with several keys reaches.
+fn dropped(error: &russh::Error) -> bool {
+    matches!(error, russh::Error::SendError | russh::Error::Disconnect)
+}
+
+/// An attempt that the server hanging up counts as failed.
+fn attempt(result: Result<AuthResult, russh::Error>, offered: &mut Vec<String>) -> SshResult<bool> {
+    match result {
+        Ok(result) => Ok(signed_in(result, offered)),
+        Err(error) if dropped(&error) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// The password, then keyboard-interactive answered with it.
+async fn sign_in_with_password(handle: &mut Handle<Client>, user: &str, password: &str, offered: &mut Vec<String>) -> Result<Option<SignIn>, russh::Error> {
+    if signed_in(handle.authenticate_password(user, password).await?, offered) {
+        return Ok(Some(SignIn::Password));
+    }
+    if handle.is_closed() {
+        return Err(russh::Error::Disconnect);
+    }
+
+    let mut response = handle.authenticate_keyboard_interactive_start(user, None).await?;
+
+    // Answer every prompt with the password, a few rounds at most.
+    for _ in 0..4 {
+        match response {
+            KeyboardInteractiveAuthResponse::Success => return Ok(Some(SignIn::KeyboardInteractive)),
+            KeyboardInteractiveAuthResponse::Failure { remaining_methods, .. } => {
+                signed_in(AuthResult::Failure { remaining_methods, partial_success: false }, offered);
+                break;
+            }
+            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                let answers = prompts.iter().map(|_| password.to_string()).collect();
+                response = handle.authenticate_keyboard_interactive_respond(answers).await?;
+            }
+        }
+    }
+
+    Ok(None)
 }
 
 fn with_hash(key: &PrivateKey) -> PrivateKeyWithHashAlg {
@@ -316,7 +391,9 @@ fn with_hash(key: &PrivateKey) -> PrivateKeyWithHashAlg {
 /// Connects and signs in: this device's key, then (only when `own_keys`,
 /// while setting up) the user's own keys from `~/.ssh` and their SSH agent,
 /// then no authentication, then the password (as typed, which may be
-/// empty), then keyboard-interactive.
+/// empty), then keyboard-interactive. Each key is offered once; if the
+/// server hangs up on too many of them, the password goes over a new
+/// connection to the same server.
 pub async fn connect(
     target: &Target,
     expected_host_key: Option<String>,
@@ -324,6 +401,89 @@ pub async fn connect(
     own_keys: bool,
     password: Option<&str>,
 ) -> SshResult<Session> {
+    let (mut handle, host_key) = open(target, expected_host_key).await?;
+
+    let user = target.user.as_str();
+    let mut offered = Vec::new();
+    let mut tried = HashSet::new();
+    let mut sign_in = None;
+
+    let user_keys = if own_keys { user_keys() } else { UserKeys { keys: Vec::new(), with_passphrase: 0 } };
+    let keys = device_key
+        .map(|key| (key, SignIn::DeviceKey))
+        .into_iter()
+        .chain(user_keys.keys.iter().map(|key| (key, SignIn::UserKey)));
+
+    for (key, kind) in keys {
+        if sign_in.is_some() || handle.is_closed() {
+            break;
+        }
+        if !tried.insert(fingerprint(key.public_key())) {
+            continue;
+        }
+        if attempt(handle.authenticate_publickey(user, with_hash(key)).await, &mut offered)? {
+            sign_in = Some(kind);
+        }
+    }
+
+    if sign_in.is_none() && own_keys && !handle.is_closed() && try_agent(&mut handle, user, &mut tried, &mut offered).await {
+        sign_in = Some(SignIn::UserKey);
+    }
+
+    if sign_in.is_none() && !handle.is_closed() && attempt(handle.authenticate_none(user).await, &mut offered)? {
+        sign_in = Some(SignIn::None);
+    }
+
+    let accepts_password = |offered: &Vec<String>| offered.is_empty() || offered.iter().any(|m| m != "publickey");
+
+    if let (None, Some(password), true) = (sign_in, password, accepts_password(&offered)) {
+        // Its identity was just checked, so the new connection expects it.
+        let mut fresh = false;
+        if handle.is_closed() {
+            handle = open(target, Some(host_key.clone())).await?.0;
+            fresh = true;
+        }
+
+        sign_in = match sign_in_with_password(&mut handle, user, password, &mut offered).await {
+            Err(error) if dropped(&error) && !fresh => {
+                handle = open(target, Some(host_key.clone())).await?.0;
+                sign_in_with_password(&mut handle, user, password, &mut offered).await?
+            }
+            other => other?,
+        };
+    }
+
+    let Some(sign_in) = sign_in else {
+        let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
+        let keys_only = !offered.is_empty() && offered.iter().all(|m| m == "publickey");
+        return Err(SshError::AuthFailed {
+            message: match (password.is_some(), keys_only) {
+                (true, true) if user_keys.with_passphrase > 0 => format!(
+                    "The server only accepts SSH keys for {}. Your key here has a passphrase and isn't loaded in an SSH agent: run ssh-add, then press Set up server again. Or add this device's key below to the server.",
+                    target.user
+                ),
+                (true, true) => format!(
+                    "The server only accepts SSH keys for {}, and this computer has none it trusts. Add this device's key below to the server, then press Set up server again.",
+                    target.user
+                ),
+                (true, false) => format!("The server refused the login for {}. Check the username and password.", target.user),
+                (false, _) => format!(
+                    "The server no longer accepts this device's login for {}. Set the server up again from Settings.",
+                    target.user
+                ),
+            },
+            methods: offered,
+            public_key: None,
+        });
+    };
+
+    Ok(Session { handle: Arc::new(handle), target: target.clone(), host_key, sign_in })
+}
+
+/// Connects and checks the server's identity (against `expected_host_key`,
+/// else `~/.ssh/known_hosts`, else the user confirms it). Nothing is sent
+/// before that. Returns the connection and the identity's fingerprint.
+async fn open(target: &Target, expected_host_key: Option<String>) -> SshResult<(Handle<Client>, String)> {
     let config = Arc::new(client::Config {
         keepalive_interval: Some(KEEPALIVE),
         inactivity_timeout: None,
@@ -339,7 +499,7 @@ pub async fn connect(
     let seen_public_key = || seen.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let seen_key = || seen_public_key().map(|key| fingerprint(&key));
 
-    let mut handle = match connected {
+    let handle = match connected {
         Err(_) => {
             return Err(SshError::Unreachable {
                 message: format!("{} didn't answer. Check the address, and that Tailscale is on.", target.host),
@@ -390,97 +550,7 @@ pub async fn connect(
         }
     }
 
-    let user = target.user.as_str();
-    let mut offered = Vec::new();
-
-    let done = |result: AuthResult, offered: &mut Vec<String>| match result {
-        AuthResult::Success => true,
-        AuthResult::Failure { remaining_methods, .. } => {
-            *offered = methods(&remaining_methods);
-            false
-        }
-    };
-
-    let mut sign_in = None;
-
-    if let Some(key) = device_key {
-        if done(handle.authenticate_publickey(user, with_hash(key)).await?, &mut offered) {
-            sign_in = Some(SignIn::DeviceKey);
-        }
-    }
-
-    let user_keys = if own_keys { user_keys() } else { UserKeys { keys: Vec::new(), with_passphrase: 0 } };
-
-    for key in &user_keys.keys {
-        if sign_in.is_some() {
-            break;
-        }
-        if done(handle.authenticate_publickey(user, with_hash(key)).await?, &mut offered) {
-            sign_in = Some(SignIn::UserKey);
-        }
-    }
-
-    if sign_in.is_none() && own_keys && try_agent(&mut handle, user, &mut offered).await {
-        sign_in = Some(SignIn::UserKey);
-    }
-
-    if sign_in.is_none() && done(handle.authenticate_none(user).await?, &mut offered) {
-        sign_in = Some(SignIn::None);
-    }
-
-    let accepts_password = |offered: &Vec<String>| offered.is_empty() || offered.iter().any(|m| m != "publickey");
-
-    if let (None, Some(password), true) = (sign_in, password, accepts_password(&offered)) {
-        if done(handle.authenticate_password(user, password).await?, &mut offered) {
-            sign_in = Some(SignIn::Password);
-        } else {
-            let mut response = handle.authenticate_keyboard_interactive_start(user, None).await?;
-
-            // Answer every prompt with the password, a few rounds at most.
-            for _ in 0..4 {
-                match response {
-                    KeyboardInteractiveAuthResponse::Success => {
-                        sign_in = Some(SignIn::KeyboardInteractive);
-                        break;
-                    }
-                    KeyboardInteractiveAuthResponse::Failure { remaining_methods, .. } => {
-                        offered = methods(&remaining_methods);
-                        break;
-                    }
-                    KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                        let answers = prompts.iter().map(|_| password.to_string()).collect();
-                        response = handle.authenticate_keyboard_interactive_respond(answers).await?;
-                    }
-                }
-            }
-        }
-    }
-
-    let Some(sign_in) = sign_in else {
-        let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
-        let keys_only = !offered.is_empty() && offered.iter().all(|m| m == "publickey");
-        return Err(SshError::AuthFailed {
-            message: match (password.is_some(), keys_only) {
-                (true, true) if user_keys.with_passphrase > 0 => format!(
-                    "The server only accepts SSH keys for {}. Your key here has a passphrase and isn't loaded in an SSH agent: run ssh-add, then press Set up server again. Or add this device's key below to the server.",
-                    target.user
-                ),
-                (true, true) => format!(
-                    "The server only accepts SSH keys for {}, and this computer has none it trusts. Add this device's key below to the server, then press Set up server again.",
-                    target.user
-                ),
-                (true, false) => format!("The server refused the login for {}. Check the username and password.", target.user),
-                (false, _) => format!(
-                    "The server no longer accepts this device's login for {}. Set the server up again from Settings.",
-                    target.user
-                ),
-            },
-            methods: offered,
-            public_key: None,
-        });
-    };
-
-    Ok(Session { handle: Arc::new(handle), target: target.clone(), host_key, sign_in })
+    Ok((handle, host_key))
 }
 
 /// What a command printed and how it ended.
