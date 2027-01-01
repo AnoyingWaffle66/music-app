@@ -5,6 +5,15 @@
 - Commit directly to `main`; don't create feature branches. There is one developer.
 - Only commit or push when asked.
 
+## Disk space
+
+Cargo never removes old dev build output, so `target/debug` keeps growing (it once reached 106 GB).
+
+- After Rust work, check its size. Once it's over 30 GB, delete `target/debug` and say how much space that freed. No need to ask first.
+- Don't delete it while it's in use (a running dev app, `cargo` or `tauri dev`) or when something in it is still needed. Wait, or say why you kept it.
+- rust-analyzer may lock a few DLLs in it. Leave those; don't stop rust-analyzer to remove them.
+- Only `target/debug`: `target/release/bundle/` holds the built installers.
+
 ## Versioning
 
 Desktop, server and mobile each have their own version. These rules apply to all three:
